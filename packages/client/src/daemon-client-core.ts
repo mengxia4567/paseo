@@ -1071,6 +1071,7 @@ export interface AgentForkContextOptions {
   boundaryCursor?: FetchAgentTimelineCursor;
   boundaryMessageId?: string;
   requestId?: string;
+  referenceWorkspaceId?: string;
 }
 
 type AgentRefreshedStatusPayload = z.infer<typeof AgentRefreshedStatusPayloadSchema>;
@@ -4179,12 +4180,21 @@ export class DaemonClientCore {
     workspaceId: string,
     patch: Record<string, JsonValue>,
     requestId?: string,
+    expected?: Record<string, JsonValue>,
   ): Promise<Record<string, JsonValue>> {
     this.requireEntityMetadata();
+    if (expected && this.lastServerInfoMessage?.features?.workspaceSessionOrganization !== true) {
+      throw new Error("Update the host to organize workspace sessions.");
+    }
     const payload =
       await this.sendNamespacedCorrelatedSessionRequest<"workspace.metadata.update.response">({
         requestId,
-        message: { type: "workspace.metadata.update.request", workspaceId, patch },
+        message: {
+          type: "workspace.metadata.update.request",
+          workspaceId,
+          patch,
+          ...(expected ? { expected } : {}),
+        },
       });
     if (!payload.accepted || !payload.metadata) {
       throw new Error(payload.error ?? "setWorkspaceMetadata rejected");
@@ -4742,6 +4752,12 @@ export class DaemonClientCore {
     agentId: string,
     options: AgentForkContextOptions = {},
   ): Promise<AgentForkContextPayload> {
+    if (
+      options.referenceWorkspaceId &&
+      this.lastServerInfoMessage?.features?.workspaceSessionReferences !== true
+    ) {
+      throw new Error("Update the host to reference workspace sessions.");
+    }
     const resolvedRequestId = this.createRequestId(options.requestId);
     const message = this.codec.parseInbound({
       type: "agent.fork_context.request",
@@ -4749,6 +4765,9 @@ export class DaemonClientCore {
       requestId: resolvedRequestId,
       ...(options.boundaryCursor ? { boundaryCursor: options.boundaryCursor } : {}),
       ...(options.boundaryMessageId ? { boundaryMessageId: options.boundaryMessageId } : {}),
+      ...(options.referenceWorkspaceId
+        ? { referenceWorkspaceId: options.referenceWorkspaceId }
+        : {}),
     });
 
     const payload = await this.sendRequest({

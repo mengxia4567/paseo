@@ -364,6 +364,7 @@ export function buildAgentForkContextAttachment(input: {
   boundaryMessageId?: string | null;
   agentTitle?: string | null;
   cwd?: string | null;
+  maxChars?: number;
 }): {
   attachment: TextAgentAttachment;
   itemCount: number;
@@ -382,7 +383,9 @@ export function buildAgentForkContextAttachment(input: {
     includeExternalToolInput: false,
   });
   const metadata = { agentTitle: input.agentTitle, cwd: input.cwd };
-  const budget = MAX_FORK_CONTEXT_CHARS - buildForkContextText({ body: "", ...metadata }).length;
+  const budget =
+    (input.maxChars ?? MAX_FORK_CONTEXT_CHARS) -
+    buildForkContextText({ body: "", ...metadata }).length;
   const body =
     entries.length > 0 ? fitForkContextEntries(entries, budget) : "No chat history to display.";
   return {

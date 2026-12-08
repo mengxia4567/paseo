@@ -533,6 +533,7 @@ export const fr: TranslationResources = {
     },
   },
   workspace: {
+    sessionOrganization: en.workspace.sessionOrganization,
     route: {
       loading: "Chargement de l’espace de travail…",
       connecting: "Connexion…",

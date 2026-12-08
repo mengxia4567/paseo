@@ -33,6 +33,9 @@ export default defineConfig({
   reporter: [["list"]],
   use: {
     baseURL,
+    ...(process.env.E2E_CHROMIUM_PATH
+      ? { launchOptions: { executablePath: process.env.E2E_CHROMIUM_PATH } }
+      : {}),
     trace: process.env.CI ? "on-first-retry" : "retain-on-failure",
     screenshot: "only-on-failure",
     video: videoMode(),

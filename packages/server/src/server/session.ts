@@ -127,6 +127,7 @@ import { releaseWorkspaceServicePortPlan } from "./workspace-service-port-regist
 import { getErrorMessage, getErrorMessageOr } from "@getpaseo/protocol/error-utils";
 import { getAgentStatusPriority } from "@getpaseo/protocol/agent-state-bucket";
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
+import { isDeepStrictEqual } from "node:util";
 import { applyRecordPatch } from "./record-patch.js";
 import type { WorkspaceGitRuntimeSnapshot, WorkspaceGitService } from "./workspace-git-service.js";
 import type { ProjectUpdate } from "./workspace-reconciliation-service.js";
@@ -4682,7 +4683,7 @@ export class Session {
   private async handleWorkspaceMetadataUpdateRequest(
     request: Extract<SessionInboundMessage, { type: "workspace.metadata.update.request" }>,
   ): Promise<void> {
-    const { workspaceId, patch, requestId } = request;
+    const { workspaceId, patch, expected, requestId } = request;
     this.sessionLogger.info(
       { workspaceId, requestId },
       "session: workspace.metadata.update.request",
@@ -4694,11 +4695,21 @@ export class Session {
       });
     try {
       const updatedAt = new Date().toISOString();
-      const updated = await this.workspaceRegistry.update(workspaceId, (existing) => ({
-        ...existing,
-        metadata: applyRecordPatch(existing.metadata, patch),
-        updatedAt,
-      }));
+      const updated = await this.workspaceRegistry.update(workspaceId, (existing) => {
+        if (
+          expected &&
+          Object.entries(expected).some(
+            ([key, value]) =>
+              !isDeepStrictEqual(
+                Object.hasOwn(existing.metadata ?? {}, key) ? existing.metadata?.[key] : null,
+                value,
+              ),
+          )
+        ) {
+          throw new Error("Workspace metadata changed. Retry with the current workspace state.");
+        }
+        return { ...existing, metadata: applyRecordPatch(existing.metadata, patch), updatedAt };
+      });
       if (!updated) {
         reject("Workspace not found");
         return;
@@ -9850,9 +9861,18 @@ export class Session {
   ): Promise<void> {
     try {
       const agentPayload = await this.loadAgentHistoryPayload(msg.agentId);
+      if (
+        msg.referenceWorkspaceId !== undefined &&
+        (agentPayload.workspaceId !== msg.referenceWorkspaceId ||
+          agentPayload.archivedAt ||
+          agentPayload.background ||
+          agentPayload.internal)
+      ) {
+        throw new Error("The referenced session is unavailable in this workspace.");
+      }
       const timeline = await this.agentManager.fetchTimeline(msg.agentId, {
         direction: "tail",
-        limit: 0,
+        limit: msg.referenceWorkspaceId === undefined ? 0 : 80,
       });
       const forkContext = buildAgentForkContextAttachment({
         rows: timeline.rows,
@@ -9864,7 +9884,9 @@ export class Session {
           : null,
         boundaryMessageId: msg.boundaryMessageId,
         agentTitle: agentPayload.title,
-        cwd: agentPayload.cwd,
+        ...(msg.referenceWorkspaceId === undefined
+          ? { cwd: agentPayload.cwd }
+          : { maxChars: 5000 }),
       });
 
       this.emit({

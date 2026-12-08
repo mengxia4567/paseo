@@ -29,6 +29,12 @@ import { getOrCreateClientId } from "@/utils/client-id";
 import type { ConfirmDialogInput } from "@/utils/confirm-dialog";
 import { parseWorkspaceTabPersistenceKey, type WorkspaceTabTarget } from "@/workspace-tabs/model";
 import {
+  isFixedSession,
+  isOrganizedSession,
+  readSessionOrganization,
+  SESSION_ORGANIZATION_KEY,
+} from "@/workspace-tabs/session-organization";
+import {
   buildBulkCloseConfirmationMessage,
   classifyBulkClosableTabs,
   closeBulkWorkspaceTabs,
@@ -83,6 +89,16 @@ const BULK_CLOSE_LABELS: BulkCloseConfirmationLabels = {
 
 function getAgent(serverId: string, agentId: string) {
   return useSessionStore.getState().sessions[serverId]?.agents?.get(agentId) ?? null;
+}
+
+function getOrganization(workspaceKey: string) {
+  const identity = parseWorkspaceTabPersistenceKey(workspaceKey);
+  const workspace =
+    identity &&
+    useSessionStore.getState().sessions[identity.serverId]?.workspaces?.get(identity.workspaceId);
+  return readSessionOrganization(
+    workspace ? workspace.metadata?.[SESSION_ORGANIZATION_KEY] : undefined,
+  );
 }
 
 function getLayoutTabs(workspaceKey: string): WorkspaceTabDescriptor[] {
@@ -250,6 +266,9 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
     agentId: string;
   }): Promise<boolean> {
     const { workspaceKey, serverId, tabId, agentId } = input;
+    if (isOrganizedSession(getOrganization(workspaceKey), agentId)) {
+      return removeTab(workspaceKey, serverId, tabId, { kind: "agent", agentId });
+    }
     const agent = getAgent(serverId, agentId);
     let closePolicy = resolveCloseAgentTabPolicy(agent);
 
@@ -346,7 +365,13 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
       return false;
     }
     const { serverId } = identity;
-    const tabsToClose = pickTabs(workspaceKey, tabIds);
+    const organization = getOrganization(workspaceKey);
+    const tabsToClose = pickTabs(workspaceKey, tabIds).filter(
+      ({ target }) =>
+        prompt === "pane" ||
+        target.kind !== "agent" ||
+        !isFixedSession(organization, target.agentId),
+    );
     if (tabsToClose.length === 0) {
       return true;
     }
@@ -354,6 +379,7 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
     const client = ports.getClient(serverId);
 
     const groups = classifyBulkClosableTabs(tabsToClose, (agentId) =>
+      isOrganizedSession(organization, agentId) ||
       resolveCloseAgentTabPolicy(getAgent(serverId, agentId)).kind === "layout-only"
         ? "layout-only"
         : "archive",
@@ -388,6 +414,7 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
         });
       },
       closeLayoutOnlyAgent: async (agentId) => {
+        if (isOrganizedSession(organization, agentId)) return;
         if (!client) {
           throw new Error(i18n.t("common.errors.daemonClientUnavailable"));
         }
@@ -396,7 +423,10 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
           labels: { [getOpenAgentTabLabel(clientId)]: "false" },
         });
         const latestAgent = getAgent(serverId, agentId);
-        if (resolveCloseAgentTabPolicy(latestAgent).kind === "archive-on-close") {
+        if (
+          !isOrganizedSession(getOrganization(workspaceKey), agentId) &&
+          resolveCloseAgentTabPolicy(latestAgent).kind === "archive-on-close"
+        ) {
           await archiveAgent(ports.queryClient, { serverId, agentId });
         }
       },

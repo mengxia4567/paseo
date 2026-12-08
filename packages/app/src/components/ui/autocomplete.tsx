@@ -26,6 +26,7 @@ import { HighlightedText } from "./highlighted-text";
 import { mutedIconColorMapping } from "./icon-color";
 import { LoadingSpinner } from "./loading-spinner";
 import { useRevealActiveFlatListRow } from "./scroll-reveal";
+import MessageSquare from "lucide-react-native/icons/message-square";
 import { StatusBadge } from "./status-badge";
 
 export type AutocompleteOptionIcon =
@@ -34,6 +35,7 @@ export type AutocompleteOptionIcon =
   | "plugin"
   | "archive"
   | "new-draft"
+  | "session"
   | "file"
   | "directory";
 
@@ -69,6 +71,7 @@ const ROW_ICONS = {
   plugin: withUnistyles(Puzzle, mutedIconColorMapping),
   archive: withUnistyles(Archive, mutedIconColorMapping),
   "new-draft": withUnistyles(SquarePen, mutedIconColorMapping),
+  session: withUnistyles(MessageSquare, mutedIconColorMapping),
   file: withUnistyles(File, mutedIconColorMapping),
   directory: withUnistyles(Folder, mutedIconColorMapping),
 } satisfies Record<AutocompleteOptionIcon, unknown>;

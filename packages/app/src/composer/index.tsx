@@ -179,6 +179,10 @@ import { insertAtSelection } from "@/composer/insert-text";
 import { composerWorkspaceAttachment } from "@/composer/attachments/workspace";
 import { forgeItemKey } from "@/composer/attachments/forge-item-key";
 import { RestoredAttachmentPill } from "@/composer/attachments/restored-pill";
+import { resolveWorkspaceSessionAttachments } from "@/composer/attachments/session-references";
+import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
+import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { RestoredQueuedMessage } from "@/composer/queue/actions";
 import { ComposerQueueTrack } from "@/composer/queue/track";
 import { ComposerInputCap } from "@/composer/dock";
@@ -484,6 +488,19 @@ function renderComposerAttachmentPill(args: RenderComposerAttachmentPillArgs): R
       />
     );
   }
+  if (attachment.kind === "workspace_session") {
+    return (
+      <SessionReferencePill
+        key={`session:${attachment.agentId}`}
+        attachment={attachment}
+        index={index}
+        disabled={disabled}
+        onOpen={onOpen}
+        onRemove={onRemove}
+        removeLabel={labels.removeFile}
+      />
+    );
+  }
   if (composerWorkspaceAttachment.is(attachment)) {
     return composerWorkspaceAttachment.renderPill({
       attachment,
@@ -646,6 +663,37 @@ function ComposerKeyboardRegistration(props: ComposerKeyboardActionArgs) {
 function ComposerAutocomplete(props: React.ComponentProps<typeof AutocompletePopover>) {
   const { isActiveComposer } = useComposerKeyboardScope();
   return <AutocompletePopover {...props} visible={isActiveComposer && props.visible} />;
+}
+
+function SessionReferencePill({
+  attachment,
+  index,
+  disabled,
+  onOpen,
+  onRemove,
+  removeLabel,
+}: {
+  attachment: Extract<ComposerAttachment, { kind: "workspace_session" }>;
+  index: number;
+  disabled: boolean;
+  onOpen: (attachment: ComposerAttachment) => void;
+  onRemove: (index: number) => void;
+  removeLabel: string;
+}) {
+  const openReference = useCallback(() => onOpen(attachment), [attachment, onOpen]);
+  const removeReference = useCallback(() => onRemove(index), [index, onRemove]);
+  return (
+    <AttachmentPill
+      testID="composer-session-reference"
+      disabled={disabled}
+      onOpen={openReference}
+      onRemove={removeReference}
+      openAccessibilityLabel={`@${attachment.title}`}
+      removeAccessibilityLabel={removeLabel}
+    >
+      <AttachmentLabel title={`@${attachment.title}`} subtitle={attachment.agentId.slice(0, 8)} />
+    </AttachmentPill>
+  );
 }
 
 function resolveMessageInputPassthroughAction(
@@ -937,6 +985,7 @@ function ComposerAutocompleteBinding({
   show: boolean;
   ref: React.Ref<ComposerAutocompleteHandle>;
 }) {
+  const { t } = useTranslation();
   const userInput = useSyncExternalStore(text.subscribe, text.getSnapshot, text.getSnapshot);
   const cursorIndex = useStore(cursor);
   const autocomplete = useAgentAutocomplete({
@@ -957,6 +1006,35 @@ function ComposerAutocompleteBinding({
     (option: AutocompleteOption) => selectOption(option, inputRef.current?.getInputSnapshot()),
     [selectOption, inputRef],
   );
+  const updateMentionSource = autocomplete.setMentionSource;
+  const setMentionSource = useCallback(
+    (value: "sessions" | "files") => {
+      updateMentionSource(value);
+      inputRef.current?.focus();
+    },
+    [inputRef, updateMentionSource],
+  );
+  const sourceOptions = useMemo(
+    () => [
+      { value: "sessions" as const, label: t("workspace.sessionOrganization.sessions") },
+      { value: "files" as const, label: t("workspace.sessionOrganization.files") },
+    ],
+    [t],
+  );
+  const mentionSource = autocomplete.mentionSource;
+  const toolbar = useMemo(
+    () =>
+      mentionSource ? (
+        <SegmentedControl
+          fill
+          size="sm"
+          value={mentionSource}
+          onValueChange={setMentionSource}
+          options={sourceOptions}
+        />
+      ) : undefined,
+    [mentionSource, setMentionSource, sourceOptions],
+  );
   return (
     <ComposerAutocomplete
       visible={autocomplete.isVisible && isShown}
@@ -965,6 +1043,7 @@ function ComposerAutocompleteBinding({
       selectedIndex={autocomplete.selectedIndex}
       onSelect={onSelect}
       status={autocomplete.status}
+      toolbar={toolbar}
     >
       {children}
     </ComposerAutocomplete>
@@ -1812,13 +1891,19 @@ function ComposerContentImpl({
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(queuedAttachments);
           }
-          await enqueueMessage(queuedText, queuedAttachments);
+          await enqueueMessage(
+            queuedText,
+            await resolveWorkspaceSessionAttachments(queuedAttachments, client, workspaceId),
+          );
         },
         submitMessage: async ({ message: submitText, attachments: submitAttachments }) => {
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(submitAttachments);
           }
-          await submitMessage(submitText, submitAttachments);
+          await submitMessage(
+            submitText,
+            await resolveWorkspaceSessionAttachments(submitAttachments, client, workspaceId),
+          );
         },
         clearDraft,
         getDraftRevision,
@@ -1843,6 +1928,7 @@ function ComposerContentImpl({
       beginSubmit,
       clearDraft,
       completeSubmit,
+      client,
       enqueueMessage,
       getDraftRevision,
       hasExternalContent,
@@ -1853,6 +1939,7 @@ function ComposerContentImpl({
       stagedSwitch,
       submitBehavior,
       submitMessage,
+      workspaceId,
       t,
     ],
   );
@@ -2035,6 +2122,17 @@ function ComposerContentImpl({
 
   const handleOpenAttachment = useCallback(
     (attachment: ComposerAttachment) => {
+      if (attachment.kind === "workspace_session" && workspaceId) {
+        const workspaceKey = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
+        if (workspaceKey)
+          useWorkspaceLayoutStore.getState().openTab({
+            workspaceKey,
+            target: { kind: "agent", agentId: attachment.agentId },
+            intent: "reveal",
+            asTab: true,
+          });
+        return;
+      }
       openComposerAttachment({
         attachment,
         setLightboxMetadata,
@@ -2044,7 +2142,7 @@ function ComposerContentImpl({
         },
       });
     },
-    [openAttachment],
+    [openAttachment, serverId, workspaceId],
   );
 
   const handleCancelAgent = useCallback(() => {
@@ -2445,11 +2543,32 @@ function ComposerContentImpl({
     ],
   );
 
+  const referencedAgentIds = useMemo(
+    () =>
+      attachments.flatMap((attachment) =>
+        attachment.kind === "workspace_session" ? [attachment.agentId] : [],
+      ),
+    [attachments],
+  );
+  const selectSessionReference = useCallback(
+    (sourceAgentId: string, title: string) => {
+      setSelectedAttachments((current) => {
+        const references = current.filter((item) => item.kind === "workspace_session");
+        if (references.some((item) => item.agentId === sourceAgentId)) return current;
+        return [...current, { kind: "workspace_session", agentId: sourceAgentId, title }];
+      });
+    },
+    [setSelectedAttachments],
+  );
+
   const autocompleteConfiguration = useMemo(
     () => ({
       setUserInput: replaceUserInput,
       serverId,
       agentId,
+      workspaceId,
+      referencedAgentIds,
+      onSelectSession: selectSessionReference,
       draft: commandDraft,
       canExecuteClientSlashCommand: buildOutgoingAttachments(attachments).length === 0,
       onClientSlashCommand: runClientSlashCommand,
@@ -2459,6 +2578,9 @@ function ComposerContentImpl({
       replaceUserInput,
       serverId,
       agentId,
+      workspaceId,
+      referencedAgentIds,
+      selectSessionReference,
       commandDraft,
       buildOutgoingAttachments,
       attachments,

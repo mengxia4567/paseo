@@ -31,6 +31,7 @@ interface AutocompletePopoverProps {
   selectedIndex: number;
   onSelect: (option: AutocompleteOption) => void;
   status?: AutocompleteStatus | null;
+  toolbar?: ReactNode;
 }
 
 export function AutocompletePopover({
@@ -41,6 +42,7 @@ export function AutocompletePopover({
   selectedIndex,
   onSelect,
   status,
+  toolbar,
 }: AutocompletePopoverProps): ReactElement | null {
   "use no memo";
   // React Compiler memoizes effect captures by reading SharedValue.value during render.
@@ -131,6 +133,7 @@ export function AutocompletePopover({
               anchorAtRest={anchorAtRest}
               reservedLift={anchor.reservedLift}
             >
+              {toolbar}
               <Autocomplete
                 options={options}
                 selectedIndex={selectedIndex}

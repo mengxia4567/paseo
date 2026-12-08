@@ -532,6 +532,7 @@ export const ptBR: TranslationResources = {
     },
   },
   workspace: {
+    sessionOrganization: en.workspace.sessionOrganization,
     route: {
       loading: "Carregando workspace",
       connecting: "Conectando",

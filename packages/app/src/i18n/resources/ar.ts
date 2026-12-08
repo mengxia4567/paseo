@@ -528,6 +528,7 @@ export const ar: TranslationResources = {
     },
   },
   workspace: {
+    sessionOrganization: en.workspace.sessionOrganization,
     route: {
       loading: "جارٍ تحميل مساحة العمل",
       connecting: "الاتصال",

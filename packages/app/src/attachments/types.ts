@@ -107,6 +107,7 @@ export type UserComposerAttachment =
   | { kind: "image"; metadata: AttachmentMetadata }
   | { kind: "file"; attachment: UploadedFileAttachment }
   | WorkspaceFileComposerAttachment
+  | { kind: "workspace_session"; agentId: string; title: string }
   | PluginResourceComposerAttachment
   // An attachment taken back from a queued message. The host already holds it in wire form.
   | { kind: "agent_attachment"; attachment: AgentAttachment }

@@ -1,4 +1,15 @@
 import { workspaceTabSwitcherPopoverLayout } from "../workspace-tab-layout";
+import { arrangeSessionTabs } from "@/workspace-tabs/session-organization";
+import {
+  ClosedSessionChip,
+  SessionGroupChip,
+  SessionOrganizationButton,
+  SessionPinIcon,
+} from "@/workspace-tabs/session-organization-controls";
+import {
+  useMissingOrganizedTabs,
+  useSessionOrganization,
+} from "@/workspace-tabs/use-session-organization";
 import { memo, useCallback, useMemo, useRef, useState, type ReactElement } from "react";
 import { Keyboard, Pressable, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
@@ -344,6 +355,27 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
   onCloseOtherTabs,
 }: MobileWorkspaceTabSwitcherProps) {
   const { t } = useTranslation();
+  const organization = useSessionOrganization(normalizedServerId, normalizedWorkspaceId);
+  const missing = useMissingOrganizedTabs(
+    organization,
+    normalizedServerId,
+    normalizedWorkspaceId,
+    paneId,
+  );
+  const arranged = useMemo(
+    () =>
+      arrangeSessionTabs({
+        tabs: [...tabs, ...missing],
+        descriptor: (tab) => tab,
+        activeKey: activeTabKey,
+        state: organization.state,
+      }),
+    [activeTabKey, missing, organization.state, tabs],
+  );
+  const arrangedById = useMemo(
+    () => new Map(arranged.map((entry) => [entry.group ? entry.key : entry.item.key, entry])),
+    [arranged],
+  );
   const tabFallbackLabels = useMemo(
     () => ({
       newTab: t("workspace.tabs.actions.newTab"),
@@ -362,12 +394,12 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
 
   const tabSwitcherOptions = useMemo(
     () =>
-      tabs.map((tab) => ({
-        id: tab.key,
-        label: getFallbackTabOptionLabel(tab, tabFallbackLabels),
-        description: getFallbackTabOptionDescription(tab, tabFallbackLabels),
+      arranged.map(({ item: tab, group, key }) => ({
+        id: group ? key : tab.key,
+        label: group?.name ?? getFallbackTabOptionLabel(tab, tabFallbackLabels),
+        description: group ? undefined : getFallbackTabOptionDescription(tab, tabFallbackLabels),
       })),
-    [tabFallbackLabels, tabs],
+    [tabFallbackLabels, arranged],
   );
 
   const tabByKey = useMemo(() => new Map(tabs.map((tab) => [tab.key, tab])), [tabs]);
@@ -400,6 +432,7 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
   const footer = useMemo(
     () => (
       <View style={styles.tabSwitcherFooter}>
+        <SessionOrganizationButton controller={organization} />
         <Button
           testID="workspace-tab-switcher-new-agent"
           style={styles.tabSwitcherFooterButton}
@@ -421,10 +454,34 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
         </Button>
       </View>
     ),
-    [createTerminalDisabled, handleNewAgent, handleNewTerminal, t],
+    [createTerminalDisabled, handleNewAgent, handleNewTerminal, organization, t],
   );
 
   const dismissSwitcher = useCallback(() => setIsOpen(false), []);
+  const switcherOrganization = useMemo(
+    () => ({
+      ...organization,
+      openAgent: (id: string, targetPaneId?: string) => {
+        dismissSwitcher();
+        organization.openAgent(id, targetPaneId);
+      },
+    }),
+    [dismissSwitcher, organization],
+  );
+  const activeEntry = arranged.find(({ item }) => item.key === activeTabKey);
+  const selectedOption = activeEntry?.group ? activeEntry.key : activeTabKey;
+  const selectOption = useCallback(
+    (key: string) => {
+      const entry = arrangedById.get(key);
+      if (
+        (entry?.group || entry?.item.key.startsWith("organized:")) &&
+        entry.item.target.kind === "agent"
+      ) {
+        organization.openAgent(entry.item.target.agentId, paneId);
+      } else onSelectSwitcherTab(key);
+    },
+    [arrangedById, onSelectSwitcherTab, organization, paneId],
+  );
 
   const renderTabOption = useCallback(
     ({
@@ -438,35 +495,70 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
       active: boolean;
       onPress: () => void;
     }) => {
-      const tab = tabByKey.get(option.id);
+      const entry = arrangedById.get(option.id);
+      const tab = entry?.item ?? tabByKey.get(option.id);
       if (!tab) {
         return <View />;
       }
+      if (entry?.group) {
+        return (
+          <View style={styles.organizedRow}>
+            <SessionGroupChip
+              group={entry.group}
+              controller={switcherOrganization}
+              paneId={paneId}
+              fixed={entry.fixed}
+              activeAgentId={
+                activeTabKey === tab.key && tab.target.kind === "agent"
+                  ? tab.target.agentId
+                  : undefined
+              }
+              expandedWidth
+            />
+          </View>
+        );
+      }
       const tabIndex = tabIndexByKey.get(tab.key) ?? -1;
-      if (tabIndex < 0) {
-        return <View />;
+      if (tabIndex < 0 && tab.target.kind === "agent") {
+        const id = tab.target.agentId;
+        return (
+          <View style={styles.organizedRow}>
+            <ClosedSessionChip
+              title={organization.agentsById.get(id)?.title ?? id.slice(0, 8)}
+              fullWidth
+              agentId={id}
+              openAgent={switcherOrganization.openAgent}
+              paneId={paneId}
+            />
+          </View>
+        );
       }
       return (
-        <MobileWorkspaceTabOption
-          tab={tab}
-          tabIndex={tabIndex}
-          tabCount={tabs.length}
-          normalizedServerId={normalizedServerId}
-          normalizedWorkspaceId={normalizedWorkspaceId}
-          selected={selected}
-          active={active}
-          onPress={onPress}
-          onCopyResumeCommand={onCopyResumeCommand}
-          onCopyAgentId={onCopyAgentId}
-          onCopyTerminalId={onCopyTerminalId}
-          onReloadAgent={onReloadAgent}
-          onRenameTab={onRenameTab}
-          onCloseTab={onCloseTab}
-          onCloseTabsAbove={onCloseTabsAbove}
-          onCloseTabsBelow={onCloseTabsBelow}
-          onCloseOtherTabs={onCloseOtherTabs}
-          onDismissSwitcher={dismissSwitcher}
-        />
+        <View style={entry?.fixed ? styles.fixedRow : undefined}>
+          {entry?.fixed ? <SessionPinIcon size={14} /> : null}
+          <View style={styles.optionBody}>
+            <MobileWorkspaceTabOption
+              tab={tab}
+              tabIndex={tabIndex}
+              tabCount={tabs.length}
+              normalizedServerId={normalizedServerId}
+              normalizedWorkspaceId={normalizedWorkspaceId}
+              selected={selected}
+              active={active}
+              onPress={onPress}
+              onCopyResumeCommand={onCopyResumeCommand}
+              onCopyAgentId={onCopyAgentId}
+              onCopyTerminalId={onCopyTerminalId}
+              onReloadAgent={onReloadAgent}
+              onRenameTab={onRenameTab}
+              onCloseTab={onCloseTab}
+              onCloseTabsAbove={onCloseTabsAbove}
+              onCloseTabsBelow={onCloseTabsBelow}
+              onCloseOtherTabs={onCloseOtherTabs}
+              onDismissSwitcher={dismissSwitcher}
+            />
+          </View>
+        </View>
       );
     },
     [
@@ -485,6 +577,11 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
       onCloseTabsBelow,
       onCloseOtherTabs,
       dismissSwitcher,
+      arrangedById,
+      organization,
+      paneId,
+      activeTabKey,
+      switcherOrganization,
     ],
   );
 
@@ -507,8 +604,8 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
       <Combobox
         {...workspaceTabSwitcherPopoverLayout}
         options={tabSwitcherOptions}
-        value={activeTabKey}
-        onSelect={onSelectSwitcherTab}
+        value={selectedOption}
+        onSelect={selectOption}
         searchable={false}
         title={t("workspace.tabs.switcher.title")}
         searchPlaceholder={t("workspace.tabs.switcher.searchPlaceholder")}
@@ -523,6 +620,9 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
 });
 
 const styles = StyleSheet.create((theme) => ({
+  organizedRow: { paddingHorizontal: theme.spacing[4], paddingVertical: theme.spacing[1] },
+  fixedRow: { flexDirection: "row", alignItems: "center", paddingLeft: theme.spacing[4] },
+  optionBody: { flex: 1, minWidth: 0 },
   tabSwitcherFooter: {
     flexDirection: "row",
     gap: theme.spacing[3],

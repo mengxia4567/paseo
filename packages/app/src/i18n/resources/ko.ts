@@ -529,6 +529,7 @@ export const ko: TranslationResources = {
     },
   },
   workspace: {
+    sessionOrganization: en.workspace.sessionOrganization,
     route: {
       loading: "워크스페이스 불러오는 중",
       connecting: "연결 중",

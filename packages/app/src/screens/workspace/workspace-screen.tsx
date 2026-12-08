@@ -86,6 +86,8 @@ import {
 import { openWorkspacePullRequest } from "@/workspace-tabs/open-supporting-view";
 import { traceInstant } from "@/performance/native-trace";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
+import { sessionTabsForBulkClose } from "@/workspace-tabs/session-organization";
+import { useWorkspaceTabOrganization } from "@/workspace-tabs/use-session-organization";
 import {
   collectAllTabs,
   DEFAULT_PANE_ID,
@@ -1074,6 +1076,10 @@ function WorkspaceScreenContent({
     [workspaceId],
   );
   const workspaceDescriptor = useWorkspace(normalizedServerId, normalizedWorkspaceId);
+  const sessionOrganization = useWorkspaceTabOrganization(
+    normalizedServerId,
+    normalizedWorkspaceId,
+  );
   useEffect(() => {
     if (!normalizedServerId || !normalizedWorkspaceId || workspaceDescriptor) return;
     void getHostRuntimeStore()
@@ -2075,13 +2081,12 @@ function WorkspaceScreenContent({
 
   const handleCloseTabsToLeftInPane = useCallback(
     async (tabId: string, paneTabs: WorkspaceTabDescriptor[]) => {
-      const index = paneTabs.findIndex((tab) => tab.tabId === tabId);
-      if (index < 0) {
-        return;
-      }
-      await handleBulkCloseTabs(paneTabs.slice(0, index), "left");
+      await handleBulkCloseTabs(
+        sessionTabsForBulkClose(paneTabs, tabId, sessionOrganization, "left"),
+        "left",
+      );
     },
-    [handleBulkCloseTabs],
+    [handleBulkCloseTabs, sessionOrganization],
   );
 
   const handleCloseTabsToLeft = useCallback(
@@ -2093,13 +2098,12 @@ function WorkspaceScreenContent({
 
   const handleCloseTabsToRightInPane = useCallback(
     async (tabId: string, paneTabs: WorkspaceTabDescriptor[]) => {
-      const index = paneTabs.findIndex((tab) => tab.tabId === tabId);
-      if (index < 0) {
-        return;
-      }
-      await handleBulkCloseTabs(paneTabs.slice(index + 1), "right");
+      await handleBulkCloseTabs(
+        sessionTabsForBulkClose(paneTabs, tabId, sessionOrganization, "right"),
+        "right",
+      );
     },
-    [handleBulkCloseTabs],
+    [handleBulkCloseTabs, sessionOrganization],
   );
 
   const handleCloseTabsToRight = useCallback(
@@ -2112,11 +2116,11 @@ function WorkspaceScreenContent({
   const handleCloseOtherTabsInPane = useCallback(
     async (tabId: string, paneTabs: WorkspaceTabDescriptor[]) => {
       await handleBulkCloseTabs(
-        paneTabs.filter((tab) => tab.tabId !== tabId),
+        sessionTabsForBulkClose(paneTabs, tabId, sessionOrganization, "others"),
         "others",
       );
     },
-    [handleBulkCloseTabs],
+    [handleBulkCloseTabs, sessionOrganization],
   );
 
   const handleCloseOtherTabs = useCallback(

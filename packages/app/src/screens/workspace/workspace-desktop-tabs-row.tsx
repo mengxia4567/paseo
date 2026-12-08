@@ -95,6 +95,24 @@ import {
 } from "@/components/ui/horizontal-scroll-boundary";
 import { useSessionStore } from "@/stores/session-store";
 import { usePostRestoreRevealHold } from "@/screens/workspace/post-restore-reveal-holds";
+import {
+  arrangeSessionTabs,
+  getSessionTabDisplayKey,
+  sessionKey,
+  toggleSessionPin,
+  type SessionGroup,
+} from "@/workspace-tabs/session-organization";
+import {
+  ClosedSessionChip,
+  SessionGroupChip,
+  SessionOrganizationButton,
+  SessionPinIcon,
+} from "@/workspace-tabs/session-organization-controls";
+import {
+  useMissingOrganizedTabs,
+  useSessionOrganization,
+  type SessionOrganizationController,
+} from "@/workspace-tabs/use-session-organization";
 
 const DROPDOWN_WIDTH = 220;
 const DEFAULT_INLINE_ADD_BUTTON_RESERVED_WIDTH = 36;
@@ -464,8 +482,8 @@ function TabContextMenuItem({
   );
 }
 
-function tabKeyExtractor(tab: WorkspaceDesktopTabRowItem) {
-  return `${tab.tab.key}:${tab.tab.kind}`;
+function tabKeyExtractor(tab: ResolvedWorkspaceDesktopTabRowItem) {
+  return `${getSessionTabDisplayKey(tab)}:${tab.tab.kind}`;
 }
 
 export interface WorkspaceDesktopTabRowItem {
@@ -476,6 +494,9 @@ export interface WorkspaceDesktopTabRowItem {
 }
 
 interface ResolvedWorkspaceDesktopTabRowItem extends WorkspaceDesktopTabRowItem {
+  group?: SessionGroup;
+  fixed?: boolean;
+  closed?: boolean;
   presentation: WorkspaceTabPresentation;
 }
 
@@ -483,6 +504,7 @@ interface WorkspaceTabLabel {
   key: string;
   label: string;
   modified: boolean;
+  group: boolean;
 }
 
 interface WorkspaceTabLabelMeasurement {
@@ -513,7 +535,7 @@ function completeWorkspaceTabLabelWidths(
   measurements: Map<string, WorkspaceTabLabelMeasurement>,
 ): number[] | null {
   const widths: number[] = [];
-  for (const { key, label, modified } of labels) {
+  for (const { key, label, modified, group } of labels) {
     const measurement = measurements.get(key);
     if (!measurement || measurement.label !== label || measurement.width <= 0) {
       return null;
@@ -521,7 +543,10 @@ function completeWorkspaceTabLabelWidths(
     // The modified dot sits in the content row, so a modified tab needs that much more width
     // before its label starts truncating.
     const modifiedAllowance = modified ? TAB_CONTENT_GAP + TAB_MODIFIED_DOT_SIZE : 0;
-    widths.push(measurement.width + TAB_LABEL_LAYOUT_ALLOWANCE + modifiedAllowance);
+    const groupAllowance = group ? 36 : 0;
+    widths.push(
+      measurement.width + TAB_LABEL_LAYOUT_ALLOWANCE + modifiedAllowance + groupAllowance,
+    );
   }
   return widths;
 }
@@ -755,6 +780,8 @@ function TabChip({
   onNavigateTab,
   onCloseTab,
   dragHandleProps,
+  fixed,
+  onTogglePin,
 }: {
   serverId: string;
   workspaceId: string;
@@ -777,6 +804,8 @@ function TabChip({
   onNavigateTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => Promise<void> | void;
   dragHandleProps: DraggableListDragHandleProps | undefined;
+  fixed?: boolean;
+  onTogglePin?: () => void;
 }) {
   const { closeButtonTestId, contextMenuTestId, menuEntries } = resolvedTab;
   const { t } = useTranslation();
@@ -918,6 +947,7 @@ function TabChip({
               accessibilityState={tabAccessibilityState}
               aria-selected={isActive}
             >
+              {fixed ? <SessionPinIcon size={12} /> : null}
               <TabHandleContent
                 presentation={presentation}
                 isHighlighted={isHighlighted}
@@ -996,6 +1026,15 @@ function TabChip({
           pages={openWith.pages}
           testID={contextMenuTestId}
         >
+          {onTogglePin ? (
+            <ContextMenuItem onSelect={onTogglePin}>
+              {t(
+                fixed
+                  ? "workspace.sessionOrganization.unpinTab"
+                  : "workspace.sessionOrganization.pinTab",
+              )}
+            </ContextMenuItem>
+          ) : null}
           {tabMenuEntries.map((entry) => {
             if (entry.kind === "separator") return <ContextMenuSeparator key={entry.key} />;
             if (entry.kind === "file-actions") {
@@ -1123,6 +1162,56 @@ function ResolvedWorkspaceDesktopTabsRow({
   onExitFocusMode,
 }: ResolvedWorkspaceDesktopTabsRowProps) {
   const { t } = useTranslation();
+  const organization = useSessionOrganization(normalizedServerId, normalizedWorkspaceId);
+  const organizeTabs = canOrganizeTabs(host, organization.supported);
+  const organizationButton = useMemo(
+    () => (organizeTabs ? <SessionOrganizationButton controller={organization} /> : null),
+    [organization, organizeTabs],
+  );
+  const missing = useMissingOrganizedTabs(
+    organization,
+    normalizedServerId,
+    normalizedWorkspaceId,
+    paneId,
+  );
+  const presentedTabs = useMemo(
+    () =>
+      !organizeTabs
+        ? tabs
+        : arrangeSessionTabs<ResolvedWorkspaceDesktopTabRowItem>({
+            tabs: [
+              ...tabs,
+              ...missing.map(
+                (tab): ResolvedWorkspaceDesktopTabRowItem => ({
+                  tab,
+                  closed: true,
+                  isActive: false,
+                  isCloseHovered: false,
+                  isClosingTab: false,
+                  presentation: {
+                    key: tab.key,
+                    kind: tab.kind,
+                    label:
+                      tab.target.kind === "agent"
+                        ? (organization.agentsById.get(tab.target.agentId)?.title ?? "")
+                        : "",
+                    tooltip: "",
+                    subtitle: "",
+                    titleState: "ready",
+                    modified: false,
+                    showCloseButton: false,
+                    icon: () => null,
+                    statusBucket: null,
+                  },
+                }),
+              ),
+            ],
+            descriptor: ({ tab }) => tab,
+            activeKey: tabs.find(({ isActive }) => isActive)?.tab.key ?? "",
+            state: organization.state,
+          }).map(({ item, group, fixed }) => Object.assign({}, item, { group, fixed })),
+    [missing, organization.agentsById, organization.state, organizeTabs, tabs],
+  );
   const isCompact = useIsCompactFormFactor();
   const newTabKeys = useShortcutKeys("paseo/workspace.tab.menu.open");
   const [tabsContainerWidth, setTabsContainerWidth] = useState<number>(0);
@@ -1151,6 +1240,7 @@ function ResolvedWorkspaceDesktopTabsRow({
       actionsReservedWidth: Math.max(
         0,
         DEFAULT_INLINE_ADD_BUTTON_RESERVED_WIDTH +
+          (organizeTabs ? 34 : 0) +
           (focusModeEnabled ? exitFocusModeWidth : 0) +
           (showPaneSplitActions ? PANE_SPLIT_ACTIONS_RESERVED_WIDTH : 0) +
           (showPaneMaximizeAction ? PANE_MAXIMIZE_ACTION_RESERVED_WIDTH : 0),
@@ -1164,7 +1254,13 @@ function ResolvedWorkspaceDesktopTabsRow({
       tabHorizontalPadding: TAB_CHIP_HORIZONTAL_PADDING,
       closeButtonWidth: TAB_CLOSE_BUTTON_RESERVED_WIDTH,
     }),
-    [exitFocusModeWidth, focusModeEnabled, showPaneMaximizeAction, showPaneSplitActions],
+    [
+      exitFocusModeWidth,
+      focusModeEnabled,
+      showPaneMaximizeAction,
+      showPaneSplitActions,
+      organizeTabs,
+    ],
   );
 
   const panePanelKinds = useMemo(() => tabs.map(({ tab }) => tab.kind), [tabs]);
@@ -1201,14 +1297,19 @@ function ResolvedWorkspaceDesktopTabsRow({
   );
   const tabLabels = useMemo(
     () =>
-      tabs.map((tab) => {
-        const label =
-          tab.presentation.titleState === "loading"
-            ? getFallbackTabLabel(tab.tab, fallbackTabLabels)
-            : tab.presentation.label;
-        return { key: tab.tab.key, label, modified: tab.presentation.modified };
+      presentedTabs.map((tab) => {
+        let label = tab.presentation.label;
+        if (tab.group) label = `${tab.group.name} ${tab.group.members.length}`;
+        else if (tab.presentation.titleState === "loading")
+          label = getFallbackTabLabel(tab.tab, fallbackTabLabels);
+        return {
+          key: getSessionTabDisplayKey(tab),
+          label,
+          modified: !tab.group && tab.presentation.modified,
+          group: Boolean(tab.group),
+        };
       }),
-    [fallbackTabLabels, tabs],
+    [fallbackTabLabels, presentedTabs],
   );
   const tabLabelSignature = useMemo(() => workspaceTabLabelSignature(tabLabels), [tabLabels]);
   const currentTabLabelKeys = useMemo(() => new Set(tabLabels.map(({ key }) => key)), [tabLabels]);
@@ -1243,12 +1344,12 @@ function ResolvedWorkspaceDesktopTabsRow({
       }
       return {
         signature: tabLabelSignature,
-        tabs,
+        tabs: presentedTabs,
         labels: tabLabels,
         labelWidths,
       };
     });
-  }, [labelMeasurements, tabLabelSignature, tabLabels, tabs, tabsContainerWidth]);
+  }, [labelMeasurements, tabLabelSignature, tabLabels, presentedTabs, tabsContainerWidth]);
 
   useLayoutEffect(() => {
     publishMeasuredTrack();
@@ -1279,13 +1380,16 @@ function ResolvedWorkspaceDesktopTabsRow({
       return EMPTY_RESOLVED_TAB_ROWS;
     }
     const currentTabs = new Map(
-      tabs.map((tab, index) => [tab.tab.key, { tab, label: tabLabels[index]?.label }]),
+      presentedTabs.map((tab, index) => [
+        getSessionTabDisplayKey(tab),
+        { tab, label: tabLabels[index]?.label },
+      ]),
     );
     return trackSnapshot.tabs.map((snapshotTab, index) => {
-      const current = currentTabs.get(snapshotTab.tab.key);
+      const current = currentTabs.get(getSessionTabDisplayKey(snapshotTab));
       return current?.label === trackSnapshot.labels[index]?.label ? current.tab : snapshotTab;
     });
-  }, [tabLabels, tabs, trackSnapshot]);
+  }, [tabLabels, presentedTabs, trackSnapshot]);
 
   const { layout } = useWorkspaceTabLayout({
     tabLabelWidths: trackSnapshot?.labelWidths ?? [],
@@ -1312,18 +1416,24 @@ function ResolvedWorkspaceDesktopTabsRow({
 
   const handleDragEnd = useCallback(
     (nextTabs: ResolvedWorkspaceDesktopTabRowItem[]) => {
-      onReorderTabs(nextTabs.map((tab) => tab.tab));
+      const movable = nextTabs.filter(({ fixed, closed, group }) => !fixed && !closed && !group);
+      const shown = new Set(movable.map(({ tab }) => tab.key));
+      let index = 0;
+      onReorderTabs(tabs.map(({ tab }) => (shown.has(tab.key) ? movable[index++]!.tab : tab)));
     },
-    [onReorderTabs],
+    [onReorderTabs, tabs],
   );
 
   const getTabDragData = useMemo(() => {
     if (!paneId) return undefined;
-    return (tab: ResolvedWorkspaceDesktopTabRowItem) => ({
-      kind: "workspace-tab" as const,
-      paneId,
-      tabId: tab.tab.tabId,
-    });
+    return (tab: ResolvedWorkspaceDesktopTabRowItem): Record<string, unknown> =>
+      tab.closed || tab.group || tab.fixed
+        ? {}
+        : {
+            kind: "workspace-tab" as const,
+            paneId,
+            tabId: tab.tab.tabId,
+          };
   }, [paneId]);
 
   const createNewTab = useCallback(() => onCreateNewTab({ paneId }), [onCreateNewTab, paneId]);
@@ -1351,6 +1461,35 @@ function ResolvedWorkspaceDesktopTabsRow({
         tabDropPreviewIndex === displayedTabs.length &&
         index === displayedTabs.length - 1;
 
+      if (item.group) {
+        return (
+          <SessionGroupChip
+            group={item.group}
+            controller={organization}
+            paneId={paneId}
+            width={resolvedTabWidth}
+            fixed={Boolean(item.fixed)}
+            activeAgentId={
+              item.isActive && item.tab.target.kind === "agent"
+                ? item.tab.target.agentId
+                : undefined
+            }
+          />
+        );
+      }
+      if (item.closed && item.tab.target.kind === "agent") {
+        const id = item.tab.target.agentId;
+        return (
+          <ClosedSessionChip
+            title={item.presentation.label}
+            width={resolvedTabWidth}
+            agentId={id}
+            openAgent={organization.openAgent}
+            paneId={paneId}
+          />
+        );
+      }
+
       return (
         <ResolvedDesktopTabChip
           key={`${item.tab.key}:${item.tab.kind}`}
@@ -1377,9 +1516,10 @@ function ResolvedWorkspaceDesktopTabsRow({
           onNavigateTab={onNavigateTab}
           onCloseTab={onCloseTab}
           labels={tabMenuLabels}
-          dragHandleProps={dragHandleProps}
+          dragHandleProps={item.fixed ? undefined : dragHandleProps}
           showDropIndicatorBefore={showDropIndicatorBefore}
           showDropIndicatorAfter={showDropIndicatorAfter}
+          organization={host === "explorer" ? undefined : organization}
         />
       );
     },
@@ -1405,6 +1545,9 @@ function ResolvedWorkspaceDesktopTabsRow({
       tabMenuLabels,
       tabDropPreviewIndex,
       displayedTabs.length,
+      organization,
+      host,
+      paneId,
     ],
   );
 
@@ -1489,6 +1632,7 @@ function ResolvedWorkspaceDesktopTabsRow({
           rightStyle={tabScrollBoundary.rightShadeStyle}
         />
       </View>
+      {organizationButton}
       <WorkspacePaneToolbarActions
         panePanelKinds={panePanelKinds}
         host={host}
@@ -1509,6 +1653,10 @@ function ResolvedWorkspaceDesktopTabsRow({
 
   return <RenderProfile id="WorkspaceDesktopTabsRow">{row}</RenderProfile>;
 }
+function canOrganizeTabs(host: PaneHost, supported: boolean) {
+  return supported && host !== "explorer";
+}
+
 function ResolvedDesktopTabChip({
   serverId,
   workspaceId,
@@ -1536,6 +1684,7 @@ function ResolvedDesktopTabChip({
   dragHandleProps,
   showDropIndicatorBefore,
   showDropIndicatorAfter,
+  organization,
 }: {
   serverId: string;
   workspaceId: string;
@@ -1563,9 +1712,16 @@ function ResolvedDesktopTabChip({
   dragHandleProps: DraggableListDragHandleProps | undefined;
   showDropIndicatorBefore: boolean;
   showDropIndicatorAfter: boolean;
+  organization?: SessionOrganizationController;
 }) {
   const { t } = useTranslation();
   const presentation = item.presentation;
+  const agentId = item.tab.target.kind === "agent" ? item.tab.target.agentId : undefined;
+  const togglePin = useCallback(() => {
+    if (agentId && organization)
+      void organization.save(toggleSessionPin(organization.state, sessionKey(agentId)));
+  }, [agentId, organization]);
+  const canTogglePin = agentId && organization?.supported && organization.agentsById.has(agentId);
   const resolvedTab = useMemo(
     () =>
       buildWorkspaceDesktopTabActions({
@@ -1637,6 +1793,8 @@ function ResolvedDesktopTabChip({
         onNavigateTab={onNavigateTab}
         onCloseTab={onCloseTab}
         dragHandleProps={dragHandleProps}
+        fixed={item.fixed}
+        onTogglePin={canTogglePin ? togglePin : undefined}
       />
       {showDropIndicatorAfter ? (
         <View style={[styles.tabDropIndicator, styles.tabDropIndicatorAfter]} />

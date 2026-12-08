@@ -2501,6 +2501,8 @@ export class VoiceAssistantWebSocketServer {
         ownedSubscriptions: true,
         providerOptionControls: true,
         entityMetadata: true,
+        workspaceSessionOrganization: true,
+        workspaceSessionReferences: true,
         diffSubscription: true,
         binaryChunkingV1: true,
         ...(this.frameCodecs.length > 0

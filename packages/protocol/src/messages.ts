@@ -1227,6 +1227,7 @@ export const WorkspaceMetadataUpdateRequestSchema = z.object({
   workspaceId: z.string(),
   // Top-level keys replace; null removes the key.
   patch: EntityMetadataSchema,
+  expected: EntityMetadataSchema.optional(),
   requestId: z.string(),
 });
 
@@ -2374,6 +2375,7 @@ export const AgentForkContextRequestMessageSchema = z.object({
   agentId: z.string(),
   boundaryCursor: AgentTimelineCursorSchema.optional(),
   boundaryMessageId: z.string().optional(),
+  referenceWorkspaceId: z.string().optional(),
   requestId: z.string(),
 });
 
@@ -4506,6 +4508,8 @@ export const ServerInfoStatusPayloadSchema = z
         ownedSubscriptions: z.boolean().optional(),
         providerOptionControls: z.boolean().optional(),
         entityMetadata: z.boolean().optional(),
+        workspaceSessionOrganization: z.boolean().optional(),
+        workspaceSessionReferences: z.boolean().optional(),
         diffSubscription: z.boolean().optional(),
         binaryChunkingV1: z.boolean().optional(),
         // COMPAT(frameCodecs): added in v0.20.0, keep optional while older daemons omit frame codecs.

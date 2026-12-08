@@ -45,6 +45,9 @@ export function splitComposerAttachmentsForSubmit(
       : buildForgeAttachmentFromSearchItem;
 
   for (const attachment of attachments) {
+    if (attachment.kind === "workspace_session") {
+      throw new Error("Resolve workspace session references before submitting attachments.");
+    }
     if (attachment.kind === "image") {
       images.push(attachment.metadata);
       continue;

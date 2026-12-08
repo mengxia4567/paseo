@@ -532,6 +532,7 @@ export const ru: TranslationResources = {
     },
   },
   workspace: {
+    sessionOrganization: en.workspace.sessionOrganization,
     route: {
       loading: "Загрузка рабочего пространства",
       connecting: "Подключение",
