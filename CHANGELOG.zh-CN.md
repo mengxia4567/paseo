@@ -1,9 +1,21 @@
 # Changelog
 
+## 0.20.2 - 2026-12-08
+
+### 修复
+
+- 修复处于受控模式（如 Claude `auto`、`default` 或 `acceptEdits`）的 Agent 通过 MCP 工具创建 Pi 或跨提供商 Agent 时被拦截的问题，将跨 Agent 授权交由调用方自身权限机制处理，同时继续阻止 Agent 自我提权 ([#12446](https://github.com/getpaseo/paseo/pull/12446))
+
+## 0.20.1 - 2026-12-07
+
+### 修复
+
+- 修复 Docker 安装因已发布包之间的 `zod` 版本不一致而无法列出 Paseo MCP 工具的问题 ([#12399](https://github.com/getpaseo/paseo/pull/12399))
+
 ## 0.20.0 - 2026-12-07
 
 - **LaTeX 数学公式**：对话、计划、文件预览和 PR 现已默认渲染行内和块级 LaTeX 数学公式，覆盖桌面端、网页端和移动端。([#11966](https://github.com/getpaseo/paseo/pull/11966))
-- **快速切换工作区**：轻按快捷键即可切回上一个工作区，按住则弹出悬浮切换器，从最近访问的工作区中快速选择。([#12116](https://github.com/getpaseo/paseo/pull/12116))
+- **快速切换工作区**：轻按 `Ctrl+Tab`（网页端为 `` Alt+` ``）即可切回上一个工作区，按住则弹出 Arc 风格的悬浮切换器，从最近访问的工作区中选择。([#12116](https://github.com/getpaseo/paseo/pull/12116))
 - **实时管理 daemon 密码**：无需重启即可在 **设备** 页面或 CLI 中设置、修改或移除 daemon 密码，密码轮换后无需离开当前工作区即可就地重新输入。([#11892](https://github.com/getpaseo/paseo/pull/11892), [#11895](https://github.com/getpaseo/paseo/pull/11895))
 - **命令中心子列表**：在命令中心中新增模型、配置文件、文件和主题的专用子列表，避免在常规搜索时误触发切换。([#12115](https://github.com/getpaseo/paseo/pull/12115), [#12215](https://github.com/getpaseo/paseo/pull/12215), [#12235](https://github.com/getpaseo/paseo/pull/12235))
 - **插件键盘快捷键**：插件现可注册键盘快捷键并与内置快捷键统一管理，**快捷键** 设置会提示按键冲突，命令中心也会显示快捷键徽章。([#12122](https://github.com/getpaseo/paseo/pull/12122))

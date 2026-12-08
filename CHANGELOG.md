@@ -1,9 +1,21 @@
 # Changelog
 
+## 0.20.2 - 2026-12-08
+
+### Fixed
+
+- Fixed agents in supervised modes (such as Claude `auto`, `default`, or `acceptEdits`) being blocked from creating Pi or cross-provider agents through MCP tools, leaving cross-agent approval to the caller's harness while keeping self-escalation blocked ([#12446](https://github.com/getpaseo/paseo/pull/12446))
+
+## 0.20.1 - 2026-12-07
+
+### Fixed
+
+- Fixed Docker installs failing to list Paseo MCP tools due to mismatched `zod` versions across published packages ([#12399](https://github.com/getpaseo/paseo/pull/12399))
+
 ## 0.20.0 - 2026-12-07
 
 - **LaTeX math formulas:** Inline and display LaTeX math now renders by default in chats, plans, file previews and pull requests on desktop, web and mobile. ([#11966](https://github.com/getpaseo/paseo/pull/11966))
-- **Fast workspace switcher:** Flip to your last workspace with a quick shortcut tap, or hold to pick from recent workspaces in a floating switcher. ([#12116](https://github.com/getpaseo/paseo/pull/12116))
+- **Fast workspace switcher:** Tap `Ctrl+Tab` (`` Alt+` `` on web) to flip to your last workspace, or hold to pick from recent workspaces in an Arc-style floating switcher. ([#12116](https://github.com/getpaseo/paseo/pull/12116))
 - **Live daemon passwords:** Set, change or remove a daemon password from Devices or the CLI without restarting, and re-enter a rotated password without leaving your workspace. ([#11892](https://github.com/getpaseo/paseo/pull/11892), [#11895](https://github.com/getpaseo/paseo/pull/11895))
 - **Command Center sub-lists:** Drill into dedicated lists for models, profiles, files and themes from Command Center without accidentally triggering them during search. ([#12115](https://github.com/getpaseo/paseo/pull/12115), [#12215](https://github.com/getpaseo/paseo/pull/12215), [#12235](https://github.com/getpaseo/paseo/pull/12235))
 - **Plugin keyboard shortcuts:** Plugins can now register keyboard shortcuts alongside built-in shortcuts, with collision warnings in Shortcuts settings and shortcut badges in Command Center. ([#12122](https://github.com/getpaseo/paseo/pull/12122))
