@@ -1,0 +1,257 @@
+name: Personal Mac
+
+on:
+  push:
+    branches: [custom]
+  workflow_dispatch:
+    inputs:
+      release_run_id:
+        description: Personal Release workflow run ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: personal-mac-${{ inputs.release_run_id || github.sha }}
+  cancel-in-progress: false
+
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+
+jobs:
+  version:
+    if: github.repository == 'mengxia4567/paseo' && github.ref == 'refs/heads/custom'
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.build.outputs.sha }}
+      number: ${{ steps.build.outputs.number }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            # Both workflows start from the same push, but the Release run may not be visible yet.
+            for attempt in {1..6}; do
+              candidate="$(gh api -X GET \
+                "repos/$GITHUB_REPOSITORY/actions/workflows/personal-release.yml/runs" \
+                -f branch=custom -f event=push -f "head_sha=$GITHUB_SHA" -F per_page=20 \
+                --jq '[.workflow_runs[] | select(.conclusion != "cancelled")][0].id // empty')"
+              if [[ -n "$candidate" ]]; then
+                RELEASE_RUN_ID="$candidate"
+                break
+              fi
+              sleep 10
+            done
+            if [[ -z "$RELEASE_RUN_ID" ]]; then
+              # Workflow-only fixes reuse the latest successful product build.
+              RELEASE_RUN_ID="$(gh api -X GET \
+                "repos/$GITHUB_REPOSITORY/actions/workflows/personal-release.yml/runs" \
+                -f branch=custom -f event=push -F per_page=20 \
+                --jq '[.workflow_runs[] | select(.conclusion == "success")][0].id // empty')"
+              if [[ ! "$RELEASE_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+                echo "::error::No successful Personal Release run is available for a workflow-only build"
+                exit 1
+              fi
+              fallback_sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID" --jq .head_sha)"
+              git fetch --no-tags --depth=1 origin "$fallback_sha"
+              changed_files="$(git diff --name-only "$fallback_sha" "$GITHUB_SHA")"
+              product_changes="$(grep -Ev '^\.github/workflows/' <<< "$changed_files" || true)"
+              if [[ -z "$changed_files" || -n "$product_changes" ]]; then
+                echo "::error::Cannot reuse a release across product-code changes"
+                git diff --name-status "$fallback_sha" "$GITHUB_SHA" >&2
+                exit 1
+              fi
+              echo "Reusing Personal Release run $RELEASE_RUN_ID from $fallback_sha"
+              export ALLOW_RELEASE_FALLBACK=true
+              echo "ALLOW_RELEASE_FALLBACK=true" >> "$GITHUB_ENV"
+            fi
+          fi
+          if [[ ! "$RELEASE_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::No matching Personal Release run ID"
+            exit 1
+          fi
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID")"
+          jq -e '
+            .event == "push" and .head_branch == "custom" and
+            .path == ".github/workflows/personal-release.yml" and
+            .head_repository.full_name == env.GITHUB_REPOSITORY and
+            (
+              env.GITHUB_EVENT_NAME != "push" or
+              .head_sha == env.GITHUB_SHA or
+              env.ALLOW_RELEASE_FALLBACK == "true"
+            )
+          ' <<< "$run" >/dev/null
+          jq -r '"sha=" + .head_sha, "number=" + (.run_number | tostring)' <<< "$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ steps.build.outputs.sha }}
+          persist-credentials: false
+      - id: version
+        env:
+          RELEASE_BUILD: ${{ steps.build.outputs.number }}
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          echo "version=$version-mx.$RELEASE_BUILD" >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Use the checked-in ICNS so the macOS 15 ARM pool does not
+          # depend on Xcode 26 actool compiling Icon Composer data.
+          - runner: macos-15
+            arch: arm64
+            developer_dir: ""
+          - runner: macos-26-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    env:
+      PERSONAL_VERSION: ${{ needs.version.outputs.version }}
+      EXPO_PUBLIC_PASEO_PERSONAL_RELEASE: ${{ needs.version.outputs.number }}
+      NODE_OPTIONS: --max-old-space-size=${{ matrix.arch == 'x64' && '8192' || '4096' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: node scripts/npm-retry.mjs ci
+      - name: Package macOS DMG
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          MAC_ARCH: ${{ matrix.arch }}
+          MAC_DEVELOPER_DIR: ${{ matrix.developer_dir }}
+        run: |
+          if [[ -n "$MAC_DEVELOPER_DIR" ]]; then
+            export DEVELOPER_DIR="$MAC_DEVELOPER_DIR"
+          fi
+          xcodebuild -version
+          npm pkg set "version=$PERSONAL_VERSION" --workspace=@getpaseo/desktop
+          npm run build:desktop -- --publish never --mac "--$MAC_ARCH" \
+            -c.mac.icon=assets/icon.icns \
+            -c.mac.identity=- -c.mac.notarize=false -c.mac.hardenedRuntime=false
+          mkdir release-assets
+          cp "packages/desktop/release/Paseo-$PERSONAL_VERSION-$MAC_ARCH.dmg" \
+            "release-assets/Paseo-mac-$MAC_ARCH.dmg"
+          cp "packages/desktop/release/Paseo-$PERSONAL_VERSION-$MAC_ARCH.zip" \
+            "release-assets/Paseo-mac-$MAC_ARCH.zip"
+          app="$(find packages/desktop/release -type d -name Paseo.app -print -quit)"
+          test -n "$app"
+          file "$app/Contents/MacOS/Paseo" | grep -F "$(uname -m)"
+          codesign --verify --deep --strict "$app"
+          hdiutil verify "release-assets/Paseo-mac-$MAC_ARCH.dmg"
+          extract_dir="$(mktemp -d)"
+          trap 'rm -rf "$extract_dir"' EXIT
+          ditto -x -k "release-assets/Paseo-mac-$MAC_ARCH.zip" "$extract_dir"
+          test -d "$extract_dir/Paseo.app"
+          plutil -extract CFBundleIdentifier raw -o - \
+            "$extract_dir/Paseo.app/Contents/Info.plist" | grep -Fx "sh.paseo.desktop"
+          plutil -extract CFBundleShortVersionString raw -o - \
+            "$extract_dir/Paseo.app/Contents/Info.plist" | grep -Fx "$PERSONAL_VERSION"
+          lipo -archs "$extract_dir/Paseo.app/Contents/MacOS/Paseo" | grep -F "$(uname -m)"
+          shasum -a 256 release-assets/Paseo-mac-"$MAC_ARCH".dmg \
+            release-assets/Paseo-mac-"$MAC_ARCH".zip > "release-assets/SHA256SUMS-mac-$MAC_ARCH.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: personal-mac-${{ matrix.arch }}
+          path: release-assets/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: [version, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    permissions:
+      contents: write
+      actions: read
+    env:
+      PERSONAL_VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      - name: Download Mac artifacts
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            -n personal-mac-arm64 -n personal-mac-x64
+      - name: Attach Mac assets and update manifest
+        run: |
+          tag="personal-v$PERSONAL_VERSION"
+          release_ready=false
+          for attempt in {1..300}; do
+            release_json="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" \
+              --json isDraft,assets 2>/dev/null || true)"
+            if [[ -n "$release_json" ]] &&
+              jq -e '.isDraft == false and any(.assets[]; .name == "paseo-update.json" and .state == "uploaded")' \
+                <<< "$release_json" >/dev/null; then
+              release_ready=true
+              break
+            fi
+            sleep 10
+          done
+          [[ "$release_ready" == "true" ]] || {
+            echo "::error::Timed out waiting for the Personal Release"
+            exit 1
+          }
+
+          mkdir release-meta
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
+            --pattern paseo-update.json --pattern SHA256SUMS.txt --dir release-meta
+          cp personal-mac-arm64/Paseo-mac-arm64.dmg .
+          cp personal-mac-arm64/Paseo-mac-arm64.zip .
+          cp personal-mac-arm64/SHA256SUMS-mac-arm64.txt .
+          cp personal-mac-x64/Paseo-mac-x64.dmg .
+          cp personal-mac-x64/Paseo-mac-x64.zip .
+          cp personal-mac-x64/SHA256SUMS-mac-x64.txt .
+
+          arm_sha="$(shasum -a 256 Paseo-mac-arm64.zip | awk '{print $1}')"
+          arm_size="$(wc -c < Paseo-mac-arm64.zip | tr -d ' ')"
+          x64_sha="$(shasum -a 256 Paseo-mac-x64.zip | awk '{print $1}')"
+          x64_size="$(wc -c < Paseo-mac-x64.zip | tr -d ' ')"
+          jq \
+            --arg version "$PERSONAL_VERSION" \
+            --arg arm_sha "$arm_sha" \
+            --argjson arm_size "$arm_size" \
+            --arg x64_sha "$x64_sha" \
+            --argjson x64_size "$x64_size" \
+            '.mac = {
+              arm64: {
+                url: ("https://github.com/mengxia4567/paseo/releases/download/personal-v" + $version + "/Paseo-mac-arm64.zip"),
+                sha256: $arm_sha,
+                size: $arm_size
+              },
+              x64: {
+                url: ("https://github.com/mengxia4567/paseo/releases/download/personal-v" + $version + "/Paseo-mac-x64.zip"),
+                sha256: $x64_sha,
+                size: $x64_size
+              }
+            }' release-meta/paseo-update.json > paseo-update.json
+
+          grep -Ev 'Paseo-mac-(arm64|x64)\.(dmg|zip)$|SHA256SUMS-mac-(arm64|x64)\.txt$|paseo-update\.json$' \
+            release-meta/SHA256SUMS.txt > SHA256SUMS.txt || true
+          shasum -a 256 paseo-update.json Paseo-mac-arm64.dmg Paseo-mac-arm64.zip \
+            Paseo-mac-x64.dmg Paseo-mac-x64.zip SHA256SUMS-mac-arm64.txt \
+            SHA256SUMS-mac-x64.txt >> SHA256SUMS.txt
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber \
+            Paseo-mac-arm64.dmg Paseo-mac-arm64.zip Paseo-mac-x64.dmg \
+            Paseo-mac-x64.zip SHA256SUMS-mac-arm64.txt SHA256SUMS-mac-x64.txt \
+            paseo-update.json SHA256SUMS.txt

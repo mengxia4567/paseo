@@ -3165,6 +3165,18 @@ export const es: TranslationResources = {
         alertTitle: "Error",
         alertMessage: "No se puede abrir el cuadro de diálogo de confirmación de actualización.",
       },
+      personalUpdates: {
+        check: "Buscar actualizaciones",
+        current: "Tienes la versión más reciente.",
+        checkError: "No se pudo buscar actualizaciones. Inténtalo de nuevo.",
+        available: "La versión {{version}} está disponible.",
+        reload: "Recargar para actualizar",
+        progress: "Descargando {{percent}} %",
+        downloadError: "No se pudo descargar o verificar la actualización. Descárgala de nuevo.",
+        installError: "No se pudo abrir el instalador. Descarga la actualización de nuevo.",
+        permission:
+          "Permite las instalaciones desde Paseo en los ajustes de Android y vuelve para instalar.",
+      },
     },
     appearance: {
       theme: {

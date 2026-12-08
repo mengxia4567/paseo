@@ -28,7 +28,7 @@ def paseoArchitectures = (findProperty("reactNativeArchitectures") ?: "")
     .collect { it.trim() }
     .findAll { !it.isEmpty() }
 
-if (paseoArchitectures.size() == 1) {
+if (paseoArchitectures.size() == 1 && !providers.gradleProperty("paseoPersonalApk").isPresent()) {
     def paseoAbi = paseoArchitectures[0]
     def paseoAbiVersionCode = paseoAbiVersionCodes[paseoAbi]
     if (paseoAbiVersionCode == null) {
@@ -77,6 +77,10 @@ function withFdroidAutolinking(config) {
             ...autolinking,
             android: {
               ...android,
+              nativeModulesDir: path.resolve(
+                modConfig.modRequest.projectRoot,
+                android.nativeModulesDir ?? autolinking.nativeModulesDir ?? "modules",
+              ),
               buildFromSource: [".*"],
               exclude: EXCLUDED_ANDROID_MODULES,
             },

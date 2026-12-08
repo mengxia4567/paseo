@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { cp, mkdir, readdir, rm, stat } from "node:fs/promises";
+import { cp, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { precompressAssets } from "./precompress-assets.mjs";
@@ -36,7 +36,17 @@ async function exportBrowserWebApp() {
   console.log("Exporting browser web app...");
   await run("npm", ["run", "build:web", "--workspace=@getpaseo/app"], {
     cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      EXPO_PUBLIC_PASEO_PERSONAL_RELEASE: process.env.PASEO_PERSONAL_RELEASE ?? "",
+    },
   });
+  if (process.env.PASEO_PERSONAL_RELEASE) {
+    await writeFile(
+      path.join(SOURCE_DIST, "paseo-web-release.json"),
+      JSON.stringify({ version: process.env.PASEO_PERSONAL_RELEASE }),
+    );
+  }
 }
 
 async function cleanTarget() {

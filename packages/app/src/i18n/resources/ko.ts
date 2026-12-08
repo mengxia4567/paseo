@@ -3117,6 +3117,17 @@ export const ko: TranslationResources = {
         alertTitle: "오류",
         alertMessage: "업데이트 확인 대화 상자를 열 수 없습니다.",
       },
+      personalUpdates: {
+        check: "업데이트 확인",
+        current: "최신 버전을 사용 중입니다.",
+        checkError: "업데이트를 확인할 수 없습니다. 다시 시도하세요.",
+        available: "{{version}} 버전을 사용할 수 있습니다.",
+        reload: "새로고침하여 업데이트",
+        progress: "다운로드 중 {{percent}}%",
+        downloadError: "업데이트를 다운로드하거나 확인할 수 없습니다. 다시 다운로드하세요.",
+        installError: "설치 프로그램을 열 수 없습니다. 업데이트를 다시 다운로드하세요.",
+        permission: "Android 설정에서 Paseo의 앱 설치를 허용한 후 돌아와 설치하세요.",
+      },
     },
     appearance: {
       theme: {

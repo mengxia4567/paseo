@@ -4,6 +4,7 @@ ARG NODE_IMAGE=node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220a
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS source-pack
 
 ARG PASEO_VERSION
+ARG PASEO_PERSONAL_RELEASE
 
 ENV ONNXRUNTIME_NODE_INSTALL=skip
 
@@ -15,7 +16,13 @@ RUN set -eux; \
       test "$(node -p "require('./package.json').version")" = "${PASEO_VERSION}"; \
     fi; \
     node -e 'const fs=require("node:fs"); const pkg=JSON.parse(fs.readFileSync("package.json","utf8")); delete pkg.scripts.prepare; fs.writeFileSync("package.json", `${JSON.stringify(pkg)}\n`);'; \
-    npm ci
+    npm ci; \
+    if [ -n "${PASEO_PERSONAL_RELEASE:-}" ]; then \
+      app_version="$(node -p "require('./packages/app/package.json').version")"; \
+      npm pkg set "version=$PASEO_PERSONAL_RELEASE"; \
+      npm run version:sync-internal; \
+      npm pkg set "version=$app_version" --workspace=@getpaseo/app; \
+    fi
 
 RUN set -eux; \
     mkdir -p /tmp/paseo-packs; \
@@ -29,7 +36,10 @@ RUN set -eux; \
 
 FROM ${NODE_IMAGE}
 
+ARG PASEO_PERSONAL_RELEASE
+
 ENV HOME=/home/paseo \
+    PASEO_PERSONAL_RELEASE=${PASEO_PERSONAL_RELEASE} \
     PASEO_HOME=/home/paseo/.paseo \
     PASEO_LISTEN=0.0.0.0:6767 \
     PASEO_WEB_UI_ENABLED=true \

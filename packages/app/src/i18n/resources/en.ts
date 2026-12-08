@@ -3252,6 +3252,17 @@ export const en = {
         alertTitle: "Error",
         alertMessage: "Unable to open the update confirmation dialog.",
       },
+      personalUpdates: {
+        check: "Check for updates",
+        current: "You have the latest version.",
+        checkError: "Could not check for updates. Try again.",
+        available: "Version {{version}} is available.",
+        reload: "Reload to update",
+        progress: "Downloading {{percent}}%",
+        downloadError: "The update could not be downloaded or verified. Try downloading again.",
+        installError: "The installer could not open. Try downloading the update again.",
+        permission: "Allow installs from Paseo in Android settings, then return to install.",
+      },
     },
     appearance: {
       theme: {

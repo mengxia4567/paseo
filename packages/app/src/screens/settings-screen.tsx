@@ -5,7 +5,14 @@ import { useHardwareKeyboardPresent } from "@/keyboard";
 import { useAddHost } from "@/hosts/add-host";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, ReactNode } from "react";
-import { Alert, Pressable, ScrollView, View, type PressableStateCallbackType } from "react-native";
+import {
+  Alert,
+  Platform,
+  Pressable,
+  ScrollView,
+  View,
+  type PressableStateCallbackType,
+} from "react-native";
 import { useNavigation, useRouter } from "expo-router";
 import { useFocusEffect, usePreventRemove } from "expo-router/react-navigation";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -84,6 +91,7 @@ import { useDesktopSettings, type DesktopUpdateMode } from "@/desktop/settings/d
 import { useDesktopAppUpdater } from "@/desktop/updates/use-desktop-app-updater";
 import { formatVersionWithPrefix } from "@/desktop/updates/desktop-updates";
 import { resolveAppVersion } from "@/utils/app-version";
+import { PersonalUpdateRow } from "@/updates/personal-update-row";
 import { openChangelog } from "@/changelog";
 import { useAppDiagnosticStore } from "@/diagnostics/store";
 import { settingsStyles } from "@/styles/settings";
@@ -569,6 +577,20 @@ interface AboutSectionProps {
 
 function AboutSection({ appVersionText, isDesktopApp, diagnostics }: AboutSectionProps) {
   const { t } = useTranslation();
+  const release = process.env.EXPO_PUBLIC_PASEO_PERSONAL_RELEASE;
+  const build = Number(/^(?:\d+\.\d+\.\d+-mx\.)?([1-9]\d*)$/.exec(release ?? "")?.[1]);
+  let updateRow: ReactNode = null;
+  if (isDesktopApp) {
+    updateRow = <DesktopAppUpdateRow />;
+  } else if (Number.isSafeInteger(build) && (Platform.OS === "android" || Platform.OS === "web")) {
+    updateRow = <PersonalUpdateRow platform={Platform.OS} build={build} />;
+  }
+  let displayedVersion = appVersionText;
+  if (release?.includes("-mx.")) {
+    displayedVersion = formatVersionWithPrefix(release);
+  } else if (Platform.OS === "android" && Number.isSafeInteger(build)) {
+    displayedVersion = `${appVersionText}-mx.${build}`;
+  }
   return (
     <>
       <SettingsSection title={t("settings.about.title")}>
@@ -578,10 +600,10 @@ function AboutSection({ appVersionText, isDesktopApp, diagnostics }: AboutSectio
               <Text style={settingsStyles.rowTitle}>{t("settings.about.appVersion")}</Text>
               <Text style={settingsStyles.rowHint}>{t("settings.about.thisDevice")}</Text>
             </View>
-            <Text style={styles.aboutValue}>{appVersionText}</Text>
+            <Text style={styles.aboutValue}>{displayedVersion}</Text>
           </View>
           <WhatsNewRow />
-          {isDesktopApp ? <DesktopAppUpdateRow /> : null}
+          {updateRow}
         </View>
       </SettingsSection>
       <DiagnosticsSection {...diagnostics} />

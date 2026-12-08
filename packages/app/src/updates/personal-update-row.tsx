@@ -1,0 +1,166 @@
+import { useCallback, useRef, useState } from "react";
+import { View } from "react-native";
+import { useTranslation } from "react-i18next";
+import { AppearanceText as Text } from "@/appearance/text";
+import { Button } from "@/components/ui/button";
+import { settingsStyles } from "@/styles/settings";
+import {
+  checkAndroidUpdate,
+  checkWebUpdate,
+  type AndroidUpdate,
+  type PersonalUpdate,
+} from "./personal-release";
+
+type Update = (PersonalUpdate & { platform: "web" }) | (AndroidUpdate & { platform: "android" });
+
+type UpdateState =
+  | { status: "idle" | "checking" | "current" | "checkError" }
+  | { status: "available"; update: Update }
+  | { status: "downloading"; percent: number }
+  | {
+      status: "downloadError" | "ready" | "permission" | "installing" | "installError";
+      update: AndroidUpdate;
+    };
+
+export function PersonalUpdateRow({
+  platform,
+  build,
+}: {
+  platform: "web" | "android";
+  build: number;
+}) {
+  const { t } = useTranslation();
+  const [state, setState] = useState<UpdateState>({ status: "idle" });
+  const busy = useRef(false);
+
+  const check = useCallback(async () => {
+    setState({ status: "checking" });
+    try {
+      const update: Update | null =
+        platform === "web"
+          ? await checkWebUpdate(build).then((value) => value && { ...value, platform })
+          : await checkAndroidUpdate(build).then((value) => value && { ...value, platform });
+      setState(update ? { status: "available", update } : { status: "current" });
+    } catch {
+      setState({ status: "checkError" });
+    }
+  }, [build, platform]);
+
+  const download = useCallback(async (update: AndroidUpdate) => {
+    setState({ status: "downloading", percent: 0 });
+    try {
+      const { downloadAndroidUpdate } = await import("./android-install");
+      await downloadAndroidUpdate(update, (percent) =>
+        setState({ status: "downloading", percent }),
+      );
+      setState({ status: "ready", update });
+    } catch {
+      setState({ status: "downloadError", update });
+    }
+  }, []);
+
+  const install = useCallback(async (update: AndroidUpdate) => {
+    setState({ status: "installing", update });
+    try {
+      const { installAndroidUpdate } = await import("./android-install");
+      const openedInstaller = await installAndroidUpdate(update);
+      setState({ status: openedInstaller ? "ready" : "permission", update });
+    } catch {
+      setState({ status: "installError", update });
+    }
+  }, []);
+
+  const pressAction = useCallback(async () => {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      switch (state.status) {
+        case "available":
+          if (state.update.platform === "web") {
+            window.location.reload();
+          } else {
+            await download(state.update);
+          }
+          break;
+        case "downloadError":
+        case "installError":
+          await download(state.update);
+          break;
+        case "ready":
+        case "permission":
+          await install(state.update);
+          break;
+        default:
+          await check();
+      }
+    } finally {
+      busy.current = false;
+    }
+  }, [check, download, install, state]);
+
+  let hint: string | undefined;
+  let label = t("settings.about.personalUpdates.check");
+  let disabled = false;
+  let failed = false;
+  switch (state.status) {
+    case "checking":
+      label = t("settings.about.updates.checking");
+      disabled = true;
+      break;
+    case "current":
+      hint = t("settings.about.personalUpdates.current");
+      break;
+    case "checkError":
+      hint = t("settings.about.personalUpdates.checkError");
+      failed = true;
+      break;
+    case "available":
+      hint = t("settings.about.personalUpdates.available", { version: state.update.version });
+      label =
+        state.update.platform === "web"
+          ? t("settings.about.personalUpdates.reload")
+          : t("settings.about.updates.download");
+      break;
+    case "downloading":
+      label = t("settings.about.personalUpdates.progress", { percent: state.percent });
+      disabled = true;
+      break;
+    case "downloadError":
+    case "installError":
+      hint = t(`settings.about.personalUpdates.${state.status}`);
+      label = t("settings.about.updates.download");
+      failed = true;
+      break;
+    case "permission":
+      hint = t("settings.about.personalUpdates.permission");
+      label = t("settings.about.updates.installConfirm");
+      break;
+    case "ready":
+      hint = t("settings.about.updates.readyToInstall", { version: state.update.version });
+      label = t("settings.about.updates.installConfirm");
+      break;
+    case "installing":
+      label = t("settings.about.updates.installing");
+      disabled = true;
+      break;
+  }
+
+  return (
+    <View style={[settingsStyles.row, settingsStyles.rowBorder]} testID="personal-update-row">
+      <View style={settingsStyles.rowContent}>
+        <Text style={settingsStyles.rowTitle}>{t("settings.about.updates.label")}</Text>
+        {hint ? (
+          <Text
+            accessibilityLiveRegion="polite"
+            style={failed ? settingsStyles.rowError : settingsStyles.rowHint}
+          >
+            {hint}
+          </Text>
+        ) : null}
+      </View>
+      <Button variant="secondary" disabled={disabled} onPress={pressAction}>
+        {label}
+      </Button>
+    </View>
+  );
+}

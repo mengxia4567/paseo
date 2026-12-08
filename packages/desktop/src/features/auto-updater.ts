@@ -147,7 +147,7 @@ function resolveProgressBarValue(progress: AppUpdateDownloadProgress | null): nu
   return Math.max(0, Math.min(1, progress.percent / 100));
 }
 
-function broadcastDownloadProgress(progress: AppUpdateDownloadProgress | null): void {
+export function broadcastDownloadProgress(progress: AppUpdateDownloadProgress | null): void {
   const normalizedBar = resolveProgressBarValue(progress);
   const useWindowProgressBar = shouldUseWindowProgressBar(process.platform);
   for (const win of BrowserWindow.getAllWindows()) {

@@ -3063,6 +3063,17 @@ export const zhCN: TranslationResources = {
         alertTitle: "错误",
         alertMessage: "无法打开更新确认对话框。",
       },
+      personalUpdates: {
+        check: "检查更新",
+        current: "当前已是最新版本。",
+        checkError: "无法检查更新，请重试。",
+        available: "版本 {{version}} 已可用。",
+        reload: "刷新更新",
+        progress: "正在下载 {{percent}}%",
+        downloadError: "下载或校验更新失败，请重新下载。",
+        installError: "无法打开安装器，请重新下载更新。",
+        permission: "请在 Android 设置中允许 Paseo 安装应用，然后返回安装。",
+      },
     },
     appearance: {
       theme: {

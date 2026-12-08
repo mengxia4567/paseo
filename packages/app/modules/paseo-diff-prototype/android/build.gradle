@@ -15,6 +15,11 @@ android {
   ndkVersion rootProject.ext.ndkVersion
   namespace "sh.paseo.diffprototype"
   defaultConfig {
+    if (providers.gradleProperty("paseoPersonalApk").isPresent()) {
+      ndk {
+        abiFilters.addAll(providers.gradleProperty("reactNativeArchitectures").get().split(",") as List)
+      }
+    }
     externalNativeBuild {
       cmake {
         arguments "-DSKIA_PACKAGE=${skiaPackage.absolutePath}"

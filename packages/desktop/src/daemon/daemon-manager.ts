@@ -23,6 +23,11 @@ import {
   type AppReleaseChannel,
 } from "../features/auto-updater.js";
 import {
+  checkPersonalMacAppUpdate,
+  downloadAndInstallPersonalMacAppUpdate,
+  isPersonalMacVersion,
+} from "../features/personal-mac-updater.js";
+import {
   getBundledCliShimPath,
   getCliInstallStatus,
   installCli,
@@ -562,6 +567,9 @@ export function createDaemonCommandHandlers(options?: {
     },
     check_app_update: async (args) => {
       const currentVersion = resolveDesktopAppVersion();
+      if (isPersonalMacVersion(currentVersion)) {
+        return checkPersonalMacAppUpdate(currentVersion);
+      }
       const releaseChannel = await resolveRequestedReleaseChannel(args);
       const intent = parseAppUpdateCheckIntent(args);
       return checkForAppUpdate({
@@ -572,6 +580,14 @@ export function createDaemonCommandHandlers(options?: {
     },
     install_app_update: async (args) => {
       const currentVersion = resolveDesktopAppVersion();
+      if (isPersonalMacVersion(currentVersion)) {
+        return downloadAndInstallPersonalMacAppUpdate({
+          currentVersion,
+          onBeforeQuit: async () => {
+            await stopDesktopDaemon("app_update");
+          },
+        });
+      }
       return downloadAndInstallUpdate(
         { currentVersion, releaseChannel: await resolveRequestedReleaseChannel(args) },
         async () => {

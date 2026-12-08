@@ -3147,6 +3147,18 @@ export const ptBR: TranslationResources = {
         alertTitle: "Erro",
         alertMessage: "Não foi possível abrir o diálogo de confirmação da atualização.",
       },
+      personalUpdates: {
+        check: "Verificar atualizações",
+        current: "Você está na versão mais recente.",
+        checkError: "Não foi possível verificar atualizações. Tente novamente.",
+        available: "A versão {{version}} está disponível.",
+        reload: "Recarregar para atualizar",
+        progress: "Baixando {{percent}}%",
+        downloadError: "Não foi possível baixar ou verificar a atualização. Baixe novamente.",
+        installError: "Não foi possível abrir o instalador. Baixe a atualização novamente.",
+        permission:
+          "Permita instalações pelo Paseo nas configurações do Android e volte para instalar.",
+      },
     },
     appearance: {
       theme: {

@@ -3134,6 +3134,17 @@ export const ar: TranslationResources = {
         alertTitle: "خطأ",
         alertMessage: "غير قادر على فتح مربع حوار تأكيد التحديث.",
       },
+      personalUpdates: {
+        check: "التحقق من التحديثات",
+        current: "لديك أحدث إصدار.",
+        checkError: "تعذر التحقق من التحديثات. حاول مرة أخرى.",
+        available: "الإصدار {{version}} متاح.",
+        reload: "إعادة التحميل للتحديث",
+        progress: "جارٍ التنزيل {{percent}}%",
+        downloadError: "تعذر تنزيل التحديث أو التحقق منه. أعد التنزيل.",
+        installError: "تعذر فتح المثبّت. أعد تنزيل التحديث.",
+        permission: "اسمح بالتثبيت من Paseo في إعدادات Android، ثم عُد للتثبيت.",
+      },
     },
     appearance: {
       theme: {

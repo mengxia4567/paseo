@@ -3167,6 +3167,19 @@ export const fr: TranslationResources = {
         alertTitle: "Erreur",
         alertMessage: "Impossible d’ouvrir la boîte de dialogue de confirmation de mise à jour.",
       },
+      personalUpdates: {
+        check: "Rechercher des mises à jour",
+        current: "Vous avez la dernière version.",
+        checkError: "Impossible de rechercher les mises à jour. Réessayez.",
+        available: "La version {{version}} est disponible.",
+        reload: "Recharger pour mettre à jour",
+        progress: "Téléchargement {{percent}} %",
+        downloadError:
+          "Impossible de télécharger ou de vérifier la mise à jour. Téléchargez-la à nouveau.",
+        installError: "Impossible d’ouvrir l’installeur. Téléchargez de nouveau la mise à jour.",
+        permission:
+          "Autorisez les installations depuis Paseo dans les paramètres Android, puis revenez pour installer.",
+      },
     },
     appearance: {
       theme: {

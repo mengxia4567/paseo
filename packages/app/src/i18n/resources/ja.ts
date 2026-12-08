@@ -3126,6 +3126,20 @@ export const ja: TranslationResources = {
         alertTitle: "エラー",
         alertMessage: "更新確認ダイアログを開けません。",
       },
+      personalUpdates: {
+        check: "アップデートを確認",
+        current: "最新バージョンを使用しています。",
+        checkError: "アップデートを確認できませんでした。もう一度お試しください。",
+        available: "バージョン {{version}} が利用できます。",
+        reload: "再読み込みして更新",
+        progress: "ダウンロード中 {{percent}}%",
+        downloadError:
+          "アップデートをダウンロードまたは検証できませんでした。再度ダウンロードしてください。",
+        installError:
+          "インストーラーを開けませんでした。アップデートを再度ダウンロードしてください。",
+        permission:
+          "Android の設定で Paseo からのインストールを許可し、戻ってインストールしてください。",
+      },
     },
     appearance: {
       theme: {

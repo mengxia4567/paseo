@@ -1,0 +1,234 @@
+name: Personal Release
+
+on:
+  push:
+    branches: [custom]
+    paths-ignore:
+      - .github/workflows/personal-mac.yml
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: personal-release
+  cancel-in-progress: false
+
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+
+jobs:
+  version:
+    if: github.repository == 'mengxia4567/paseo'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: version
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          echo "version=${version}-mx.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "build=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+  android:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PASEO_FDROID_BUILD: "1"
+      APP_VARIANT: production
+      EXPO_PUBLIC_PASEO_PERSONAL_RELEASE: ${{ github.run_number }}
+      PERSONAL_VERSION: ${{ needs.version.outputs.version }}
+      NODE_OPTIONS: --max-old-space-size=4096
+      CI: "1"
+      PASEO_GRADLE_WORKERS: "4"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/app/package.json') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+      - run: |
+          java -version
+          node scripts/npm-retry.mjs ci
+          npm run build:app-deps
+      - name: Generate Android sources
+        working-directory: packages/app
+        run: npx expo prebuild --platform android --clean --no-install --non-interactive
+      - name: Build APK
+        run: bash scripts/build-personal-apk.sh
+      - name: Stage APK for offline signing
+        run: |
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          apk="$(find packages/app/android/app/build/outputs/apk/release -name 'app-release-unsigned.apk' -print -quit)"
+          test -f "$apk"
+          if "$tools/apksigner" verify "$apk" >/dev/null 2>&1; then
+            echo "::error::Expected an unsigned APK"
+            exit 1
+          fi
+          mkdir release-assets
+          cp "$apk" release-assets/Paseo-android-unsigned.apk
+          badging="$("$tools/aapt" dump badging "$apk")"
+          grep -F "package: name='sh.paseo' versionCode='$((100000000 + GITHUB_RUN_NUMBER))' versionName='$PERSONAL_VERSION'" <<< "$badging"
+          grep -Ex "native-code: 'arm64-v8a'[[:blank:]]*" <<< "$badging"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: personal-android
+          path: release-assets/
+          if-no-files-found: error
+          compression-level: 0
+  linux:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PERSONAL_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: docker/base/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          tags: ghcr.io/mengxia4567/paseo:${{ env.PERSONAL_VERSION }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/mengxia4567/paseo
+            org.opencontainers.image.revision=${{ github.sha }}
+          push: true
+          build-args: |
+            PASEO_PERSONAL_RELEASE=${{ env.PERSONAL_VERSION }}
+          cache-from: type=gha,scope=personal-paseo
+          cache-to: type=gha,scope=personal-paseo,mode=max
+      - name: Extract systemd distribution and start isolated daemon
+        run: bash scripts/package-personal-daemon.sh "ghcr.io/mengxia4567/paseo:$PERSONAL_VERSION"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: personal-linux
+          path: release-assets/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [version, android, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    env:
+      PERSONAL_VERSION: ${{ needs.version.outputs.version }}
+      PERSONAL_BUILD: ${{ needs.version.outputs.build }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Download Linux and Android artifacts
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            -n personal-android -n personal-linux
+      - name: Prepare Android signing material
+        env:
+          ANDROID_KEY_HEX: ${{ secrets.PASEO_ANDROID_KEY_HEX }}
+          ANDROID_CERT_HEX: ${{ secrets.PASEO_ANDROID_CERT_HEX }}
+          ANDROID_PASSPHRASE_HEX: ${{ secrets.PASEO_ANDROID_PASSPHRASE_HEX }}
+        run: |
+          signing="$RUNNER_TEMP/paseo-signing"
+          mkdir -p "$signing"
+          chmod 700 "$signing"
+          printf '%s' "$ANDROID_KEY_HEX" | xxd -r -p > "$signing/android-key.pem"
+          printf '%s' "$ANDROID_CERT_HEX" | xxd -r -p > "$signing/android-cert.pem"
+          printf '%s' "$ANDROID_PASSPHRASE_HEX" | xxd -r -p > "$signing/android-passphrase"
+          chmod 600 "$signing"/*
+          echo "PASEO_SIGNING_DIR=$signing" >> "$GITHUB_ENV"
+      - name: Sign Android APK
+        run: |
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          export PATH="$tools:$PATH"
+          echo "$tools" >> "$GITHUB_PATH"
+          mkdir release-assets
+          UNSIGNED_APK=personal-android/Paseo-android-unsigned.apk \
+          SIGNED_APK=release-assets/Paseo-android.apk \
+          BUILD_NUMBER="$PERSONAL_BUILD" \
+          bash scripts/sign-personal-apk.sh
+      - name: Generate release manifest and checksums
+        run: |
+          cp personal-linux/Paseo-daemon-linux-x64.tar.gz release-assets/
+          cd release-assets
+          android_sha="$(shasum -a 256 Paseo-android.apk | awk '{print $1}')"
+          android_size="$(wc -c < Paseo-android.apk | tr -d ' ')"
+          linux_sha="$(shasum -a 256 Paseo-daemon-linux-x64.tar.gz | awk '{print $1}')"
+          linux_size="$(wc -c < Paseo-daemon-linux-x64.tar.gz | tr -d ' ')"
+          jq -n \
+            --arg version "$PERSONAL_VERSION" \
+            --argjson build "$PERSONAL_BUILD" \
+            --arg android_sha "$android_sha" \
+            --argjson android_size "$android_size" \
+            --arg linux_sha "$linux_sha" \
+            --argjson linux_size "$linux_size" \
+            --arg published_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{
+              schema: 1,
+              version: $version,
+              build: $build,
+              publishedAt: $published_at,
+              android: {
+                url: ("https://github.com/mengxia4567/paseo/releases/download/personal-v" + $version + "/Paseo-android.apk"),
+                sha256: $android_sha,
+                size: $android_size
+              },
+              mac: {},
+              linuxDaemon: {
+                url: ("https://github.com/mengxia4567/paseo/releases/download/personal-v" + $version + "/Paseo-daemon-linux-x64.tar.gz"),
+                sha256: $linux_sha,
+                size: $linux_size
+              }
+            }' > paseo-update.json
+          shasum -a 256 Paseo-android.apk Paseo-daemon-linux-x64.tar.gz paseo-update.json \
+            > SHA256SUMS.txt
+      - name: Publish GitHub Release
+        run: |
+          tag="personal-v$PERSONAL_VERSION"
+          cd release-assets
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json targetCommitish >/dev/null 2>&1; then
+            test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" \
+              --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --draft \
+              --title "Paseo Personal $PERSONAL_VERSION" \
+              --notes "Docker image (amd64 / arm64): ghcr.io/$GITHUB_REPOSITORY:$PERSONAL_VERSION"
+          fi
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber \
+            Paseo-android.apk Paseo-daemon-linux-x64.tar.gz paseo-update.json SHA256SUMS.txt
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest

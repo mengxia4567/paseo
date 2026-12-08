@@ -15,6 +15,7 @@ const appVariant = process.env.APP_VARIANT ?? "production";
 const isFdroidBuild = process.env.PASEO_FDROID_BUILD === "1";
 const isWatchdogBuild = process.env.PASEO_WATCHDOG_BUILD === "1";
 const isProfileBuild = process.env.PASEO_PROFILE_BUILD === "1";
+const isPersonalBuild = /^[1-9]\d*$/.test(process.env.EXPO_PUBLIC_PASEO_PERSONAL_RELEASE ?? "");
 
 const buildProfile = isFdroidBuild
   ? {
@@ -134,7 +135,10 @@ export default {
       softwareKeyboardLayoutMode: "resize",
       // Allow HTTP connections for local network hosts (required for release builds)
       usesCleartextTraffic: true,
-      permissions: buildProfile.androidPermissions,
+      permissions: [
+        ...buildProfile.androidPermissions,
+        ...(isPersonalBuild ? ["android.permission.REQUEST_INSTALL_PACKAGES"] : []),
+      ],
       package: variant.packageId,
       versionCode: nativeReleaseVersion.androidVersionCode,
       ...(variant.googleServicesFile ? { googleServicesFile: variant.googleServicesFile } : {}),

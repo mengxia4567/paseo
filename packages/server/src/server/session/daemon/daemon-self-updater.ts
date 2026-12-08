@@ -56,6 +56,13 @@ export class DaemonSelfUpdater {
     if (input.desktopManaged) {
       return { success: false, error: DESKTOP_MANAGED_UPDATE_ERROR, newVersion: null };
     }
+    if (process.env.PASEO_PERSONAL_RELEASE) {
+      return {
+        success: false,
+        error: "Install the daemon package or Docker image from the Paseo Personal release page.",
+        newVersion: null,
+      };
+    }
 
     if (this.inProgress) {
       throw new DaemonSelfUpdateInProgressError();
