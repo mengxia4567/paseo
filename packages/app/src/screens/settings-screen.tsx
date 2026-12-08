@@ -48,6 +48,7 @@ import { HostPicker as SharedHostPicker } from "@/components/hosts/host-picker";
 import { HostStatusIcon } from "@/hosts/host-status-icon";
 import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
 import { SettingsCard, SettingsRow, SettingsSection, SettingsSwitch } from "@/components/settings";
+import { usesPersonalWebLogin, signOutPersonal } from "@/utils/personal-web-session";
 import { AppearanceSection } from "@/screens/settings/appearance/appearance-section";
 import { OpenLocationSection } from "@/screens/settings/open-location/open-location-section";
 import { TerminalSection } from "@/screens/settings/terminal/terminal-section";
@@ -368,8 +369,32 @@ function GeneralSection({ settings, handleLanguageChange }: GeneralSectionProps)
         {isNative ? null : <ShowSetupAgainRow />}
         <PluginExecutionBypassRow />
         {getExternalProtocolApprovalsHandle() ? <ExternalAppLinksRow /> : null}
+        {usesPersonalWebLogin() ? <PersonalSignOutRow /> : null}
       </SettingsCard>
     </SettingsSection>
+  );
+}
+
+function PersonalSignOutRow() {
+  const [working, setWorking] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const handleSignOut = useCallback(() => {
+    setWorking(true);
+    setFailed(false);
+    void signOutPersonal()
+      .catch(() => setFailed(true))
+      .finally(() => setWorking(false));
+  }, []);
+  return (
+    <View style={settingsStyles.row}>
+      <View style={settingsStyles.rowContent}>
+        <Text style={settingsStyles.rowTitle}>Paseo</Text>
+        {failed ? <Text style={settingsStyles.rowHint}>暂时无法退出登录，请重试。</Text> : null}
+      </View>
+      <Button variant="secondary" disabled={working} onPress={handleSignOut}>
+        退出登录
+      </Button>
+    </View>
   );
 }
 

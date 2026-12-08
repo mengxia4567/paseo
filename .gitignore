@@ -66,6 +66,7 @@ CLAUDE.local.md
 .debug/
 .dev/
 .paseo/
+personal-access.json
 .wrangler/
 **/.wrangler/
 **/.tanstack/

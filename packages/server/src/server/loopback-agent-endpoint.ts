@@ -87,6 +87,7 @@ export function createTerminalActivityUrl(listenTarget: ListenTarget | null): st
 }
 
 interface LoopbackAgentEndpointOptions {
+  forceDedicated?: boolean;
   handleAgentMcpRequest: express.RequestHandler;
   handleTerminalActivityRequest: express.RequestHandler;
 }
@@ -128,7 +129,9 @@ export function createLoopbackAgentEndpoint(
   ): Promise<StartedLoopbackAgentEndpoint> => {
     await stop();
 
-    const reused = resolvePrimaryLoopbackTarget(primaryListenTarget);
+    const reused = options.forceDedicated
+      ? null
+      : resolvePrimaryLoopbackTarget(primaryListenTarget);
     if (reused) {
       target = reused;
       return { target: reused, dedicated: false };

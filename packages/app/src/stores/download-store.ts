@@ -4,7 +4,7 @@ import * as LegacyFileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import type { HostProfile } from "@/types/host-connection";
 import { buildDaemonWebSocketUrl } from "@/utils/daemon-endpoints";
-import { isWeb } from "@/constants/platform";
+import { getIsElectron, isWeb } from "@/constants/platform";
 import { i18n } from "@/i18n/i18next";
 
 interface DownloadProgress {
@@ -148,7 +148,11 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
       const downloadUrl = buildDownloadUrl(downloadTarget.baseUrl, tokenResponse.token);
 
       if (isWeb) {
-        const file = await fetchDownload(fetchFile, downloadUrl);
+        const file = await fetchDownload(
+          fetchFile,
+          downloadUrl,
+          getIsElectron() ? downloadTarget.authHeader : null,
+        );
         saveBrowserFile(file, resolvedFileName);
         get().completeDownload(id);
         return;
@@ -186,10 +190,7 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
         },
       );
 
-      const result = await downloadResumable.downloadAsync();
-      if (!result) {
-        throw new Error(i18n.t("downloads.cancelled"));
-      }
+      const result = requireNativeDownload(await downloadResumable.downloadAsync());
 
       get().completeDownload(id);
 
@@ -320,11 +321,26 @@ function resolveDaemonDownloadTarget(
   parsed.pathname = parsed.pathname.replace(/\/ws\/?$/, "/");
 
   const baseUrl = parsed.origin;
-  const authHeader = authCredentials
-    ? `Basic ${btoa(`${authCredentials.username}:${authCredentials.password}`)}`
-    : null;
+  let authHeader: string | null = null;
+  if (authCredentials) {
+    authHeader = `Basic ${btoa(`${authCredentials.username}:${authCredentials.password}`)}`;
+  } else if (
+    parsed.protocol === "https:" &&
+    daemon?.password &&
+    /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(daemon.password)
+  ) {
+    authHeader = `Bearer ${daemon.password}`;
+  }
 
   return { baseUrl, authHeader };
+}
+
+function requireNativeDownload(result: LegacyFileSystem.FileSystemDownloadResult | undefined) {
+  if (!result) throw new Error(i18n.t("downloads.cancelled"));
+  if (result.status < 200 || result.status >= 300) {
+    throw new Error(i18n.t("downloads.httpFailed", { status: result.status }));
+  }
+  return result;
 }
 
 function buildDownloadUrl(baseUrl: string, token: string): string {
@@ -338,13 +354,21 @@ function buildDownloadUrl(baseUrl: string, token: string): string {
  * (paseo://app on desktop), so a link to the download URL navigates the whole window, and any
  * response that is not the file (a proxy's 401 page, a 404) replaces the app.
  */
-async function fetchDownload(fetchFile: typeof fetch, url: string): Promise<Blob> {
+async function fetchDownload(
+  fetchFile: typeof fetch,
+  url: string,
+  authHeader: string | null,
+): Promise<Blob> {
   let response: Response;
   try {
     // Send the same cookies the host's WebSocket handshake sends, so a proxy in front of the
     // host lets the download through. Refuse redirects: a proxy that redirects to a login page
     // would otherwise be saved as the file.
-    response = await fetchFile(url, { credentials: "include", redirect: "error" });
+    response = await fetchFile(url, {
+      credentials: "include",
+      redirect: "error",
+      ...(authHeader ? { headers: { Authorization: authHeader } } : {}),
+    });
   } catch {
     throw new Error(i18n.t("downloads.failed"));
   }

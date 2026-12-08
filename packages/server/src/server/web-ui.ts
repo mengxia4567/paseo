@@ -160,11 +160,12 @@ export interface WebUiMiddlewareOptions {
   enabled: boolean;
   distDir: string | null;
   label: string;
+  protectedAccess?: boolean;
   logger: Logger;
 }
 
 export function createWebUiMiddleware(options: WebUiMiddlewareOptions): RequestHandler {
-  const { enabled, distDir, label, logger } = options;
+  const { enabled, distDir, label, logger, protectedAccess } = options;
   const childLogger = logger.child({ module: "web-ui" });
 
   if (!enabled || !distDir) {
@@ -192,7 +193,7 @@ export function createWebUiMiddleware(options: WebUiMiddlewareOptions): RequestH
       return;
     }
 
-    serveWebUiFile({ distDir, requestPath: req.path, label, req, res });
+    serveWebUiFile({ distDir, requestPath: req.path, label, req, res, protectedAccess });
   };
 }
 
@@ -202,10 +203,11 @@ interface ServeWebUiFileOptions {
   label: string;
   req: Parameters<RequestHandler>[0];
   res: Parameters<RequestHandler>[1];
+  protectedAccess?: boolean;
 }
 
 function serveWebUiFile(options: ServeWebUiFileOptions): void {
-  const { distDir, requestPath, label, req, res } = options;
+  const { distDir, requestPath, label, req, res, protectedAccess } = options;
 
   const wellKnown = isWellKnownPath(requestPath);
   const target = resolveTargetFile({ distDir, requestPath, spaFallback: !wellKnown });
@@ -227,7 +229,7 @@ function serveWebUiFile(options: ServeWebUiFileOptions): void {
     res.setHeader("Content-Encoding", contentEncoding);
     res.setHeader("Vary", "Accept-Encoding");
   }
-  setResponseCacheHeaders(res, isIndexHtml, resolvedFile);
+  if (!protectedAccess) setResponseCacheHeaders(res, isIndexHtml, resolvedFile);
 
   if (req.method === "HEAD") {
     res.status(200).end();
@@ -235,7 +237,7 @@ function serveWebUiFile(options: ServeWebUiFileOptions): void {
   }
 
   if (isIndexHtml) {
-    sendIndexHtml(res, finalFile, req, label);
+    sendIndexHtml(res, finalFile, req, label, protectedAccess);
     return;
   }
 
@@ -255,10 +257,11 @@ function sendIndexHtml(
   filePath: string,
   req: Parameters<RequestHandler>[0],
   label: string,
+  protectedAccess?: boolean,
 ): void {
   try {
     const html = readFileSync(filePath, "utf-8");
-    const injected = injectConnectionHint(html, req, label);
+    const injected = injectConnectionHint(html, req, label, protectedAccess);
     res.status(200).send(injected);
   } catch {
     res.status(500).end();
@@ -292,6 +295,7 @@ function injectConnectionHint(
   html: string,
   req: Parameters<RequestHandler>[0],
   label: string,
+  protectedAccess?: boolean,
 ): string {
   const host = typeof req.headers.host === "string" ? req.headers.host : "";
   const useTls = req.protocol === "https";
@@ -308,7 +312,10 @@ function injectConnectionHint(
     useTls,
     label,
   };
-  const script = `<script>window.__PASEO_INITIAL_DAEMON_CONNECTION__=${serializeInlineScriptJson(hint)}</script>`;
+  const guard = protectedAccess
+    ? '<script>window.__PASEO_PERSONAL_ACCESS__=true</script><script src="/api/personal-access/web.js" defer></script>'
+    : "";
+  const script = `<script>window.__PASEO_INITIAL_DAEMON_CONNECTION__=${serializeInlineScriptJson(hint)}</script>${guard}`;
   const headClose = /<\/head>/i;
   if (headClose.test(html)) {
     return html.replace(headClose, `${script}</head>`);

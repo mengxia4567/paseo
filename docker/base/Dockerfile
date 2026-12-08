@@ -110,6 +110,6 @@ EXPOSE 6767
 VOLUME ["/home/paseo"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD node -e "const listen=process.env.PASEO_LISTEN||'0.0.0.0:6767'; const m=listen.match(/:(\\d+)$/); const port=m?Number(m[1]):6767; require('http').get({hostname:'127.0.0.1',port,path:'/api/health'},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
+  CMD node -e "const listen=process.env.PASEO_LISTEN||'0.0.0.0:6767'; const m=listen.match(/:(\\d+)$/); const port=m?Number(m[1]):6767; const fs=require('fs'); const file=require('path').join(process.env.PASEO_HOME||require('path').join(require('os').homedir(),'.paseo'),'local-credential'); const headers=fs.existsSync(file)?{Authorization:'Bearer '+fs.readFileSync(file,'utf8').trim()}:{}; require('http').get({hostname:'127.0.0.1',port,path:'/api/health',headers},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/paseo-docker-entrypoint"]

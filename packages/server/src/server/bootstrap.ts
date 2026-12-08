@@ -212,11 +212,21 @@ import { withTimeout } from "../utils/promise-timeout.js";
 import { isHostnameAllowed, type HostnamesConfig } from "./hostnames.js";
 import {
   createRequireBearerMiddleware,
+  extractHttpBearerToken,
   isAgentMcpRequestAuthorized,
   type DaemonAuthConfig,
 } from "./auth.js";
 import { DaemonPasswordStore } from "./auth/daemon-password-store.js";
-import { deleteLocalCredential, writeLocalCredential } from "./local-credential.js";
+import {
+  createPersonalAccess,
+  loadPersonalAccessSettings,
+  personalAccessSchema,
+} from "./auth/personal-access.js";
+import {
+  deleteLocalCredential,
+  matchesLocalCredential,
+  writeLocalCredential,
+} from "./local-credential.js";
 import { createWebUiMiddleware } from "./web-ui.js";
 import { WorkspaceAutoName } from "./workspace-auto-name.js";
 import { createGitMutationService } from "./session/git-mutation/git-mutation-service.js";
@@ -506,12 +516,18 @@ async function reconcileManagedProcessLedger(
   }
 }
 
-function mountWebUi(app: express.Application, config: PaseoDaemonConfig, logger: Logger): void {
+function mountWebUi(
+  app: express.Application,
+  config: PaseoDaemonConfig,
+  logger: Logger,
+  protectedAccess: boolean,
+): void {
   app.use(
     createWebUiMiddleware({
       enabled: config.webUi?.enabled ?? false,
       distDir: config.webUi?.distDir ?? null,
       label: getHostName(),
+      protectedAccess,
       logger,
     }),
   );
@@ -519,6 +535,41 @@ function mountWebUi(app: express.Application, config: PaseoDaemonConfig, logger:
 
 function resolveExpressTrustProxySetting(config: PaseoDaemonConfig): true | string[] {
   return config.trustedProxies ?? ["loopback"];
+}
+
+function configurePersonalAccess(input: {
+  app: express.Application;
+  config: PaseoDaemonConfig;
+  database: DaemonDatabase;
+  personalSettings: PaseoDaemonAssembly["personalSettings"];
+  daemonConfigStore: DaemonConfigStore;
+  localCredential: () => string | null;
+}) {
+  const { app, config, personalSettings, daemonConfigStore, database, localCredential } = input;
+  app.set("trust proxy", resolveExpressTrustProxySetting(config));
+  if (!personalSettings) {
+    daemonConfigStore.onFieldChange("trustedProxies", (value) => {
+      app.set("trust proxy", value ?? ["loopback"]);
+    });
+  }
+  const passwordStore =
+    config.auth?.passwordStore ??
+    new DaemonPasswordStore({
+      initialHash: config.auth?.password,
+      managedByEnv: config.auth?.managedByEnv === true,
+      persistHash: (hash) => daemonConfigStore.persistAuthPasswordHash(hash),
+    });
+  daemonConfigStore.attachPasswordOwner(passwordStore);
+  const personalAccess = personalSettings
+    ? createPersonalAccess({
+        settings: personalSettings,
+        database,
+        localCredential,
+        passwordStore,
+        trustProxy: app.get("trust proxy fn"),
+      })
+    : null;
+  return { passwordStore, personalAccess };
 }
 
 function createInitialRelayConfig(config: ResolvedDaemonSettings): MutableDaemonConfig["relay"] {
@@ -622,9 +673,32 @@ export async function createPaseoDaemon(
     );
   });
   await mkdir(config.paseoHome, { recursive: true });
+  const personalSettings = await loadPersonalAccessSettings(
+    config.paseoHome,
+    resolveReloadEnv(config).PASEO_PERSONAL_ACCESS_REQUIRED === "1",
+  );
+  if (personalSettings && config.trustedProxies === true) {
+    throw new Error("Personal access requires explicitly trusted proxy addresses");
+  }
+  if (personalSettings && (!config.webUi?.enabled || !config.webUi.distDir)) {
+    throw new Error("Personal access requires the bundled Web UI");
+  }
+  if (
+    personalSettings &&
+    (config.auth?.passwordStore
+      ? !config.auth.passwordStore.getStatus().managedByEnv ||
+        !config.auth.passwordStore.getPasswordHash()
+      : !config.auth?.managedByEnv || !config.auth.password)
+  ) {
+    throw new Error("Personal access requires a server-managed PASEO_PASSWORD");
+  }
   const database = openDaemonDatabase({
     path: path.join(config.paseoHome, "paseo.db"),
-    modules: [timelineSchema, agentMessageQueueSchema],
+    modules: [
+      timelineSchema,
+      agentMessageQueueSchema,
+      ...(personalSettings ? [personalAccessSchema] : []),
+    ],
     logger: rootLogger.child({ module: "database" }),
   });
   const timeline = createStoredAgentTimeline(database);
@@ -638,6 +712,7 @@ export async function createPaseoDaemon(
       database,
       timeline,
       agentMessageQueueStore,
+      personalSettings,
     });
   } catch (error) {
     await timeline.close();
@@ -655,6 +730,7 @@ interface PaseoDaemonAssembly {
   database: DaemonDatabase;
   timeline: AgentTimeline;
   agentMessageQueueStore: AgentMessageQueueStore;
+  personalSettings: Awaited<ReturnType<typeof loadPersonalAccessSettings>>;
 }
 
 async function assemblePaseoDaemon({
@@ -665,11 +741,14 @@ async function assemblePaseoDaemon({
   database,
   timeline,
   agentMessageQueueStore,
+  personalSettings,
 }: PaseoDaemonAssembly): Promise<PaseoDaemon> {
   const bootstrapStart = performance.now();
   const elapsed = () => `${(performance.now() - bootstrapStart).toFixed(0)}ms`;
   const daemonVersion = config.daemonVersion ?? resolveDaemonVersion(import.meta.url);
-  const initialMutableConfig = createInitialMutableDaemonConfig(config);
+  const protectRelay = (settings: ResolvedDaemonSettings) =>
+    personalSettings ? { ...settings, relayEnabled: false } : settings;
+  const initialMutableConfig = createInitialMutableDaemonConfig(protectRelay(config));
   const speechService =
     dependencies.speechService ??
     createSpeechService({
@@ -679,7 +758,7 @@ async function assemblePaseoDaemon({
     });
   logger.info({ elapsed: elapsed() }, "Speech service created");
   const daemonConfigStore = new DaemonConfigStore(config.paseoHome, initialMutableConfig, logger, {
-    relayEnabledMutable: config.relayEnabledMutable ?? true,
+    relayEnabledMutable: !personalSettings && (config.relayEnabledMutable ?? true),
     startupPersisted: config.configReload?.startupPersisted,
     speech: createSpeechSettingsOwner({
       paseoHome: config.paseoHome,
@@ -694,7 +773,7 @@ async function assemblePaseoDaemon({
           relayEnabledFallback: config.configReload?.relayEnabledFallback,
         });
         return {
-          mutable: createInitialMutableDaemonConfig(reloaded),
+          mutable: createInitialMutableDaemonConfig(protectRelay(reloaded)),
           listen: config.configReload
             ? resolveListenAddress(resolveReloadEnv(config), config.configReload.cli, persisted)
             : persisted.daemon?.listen,
@@ -758,9 +837,14 @@ async function assemblePaseoDaemon({
   const listenTarget = parseListenString(splitListen(config.listen)[0]);
 
   const app = express();
-  app.set("trust proxy", resolveExpressTrustProxySetting(config));
-  daemonConfigStore.onFieldChange("trustedProxies", (value) => {
-    app.set("trust proxy", value ?? ["loopback"]);
+  let localCredential: string | null = null;
+  const { personalAccess, passwordStore } = configurePersonalAccess({
+    app,
+    config,
+    database,
+    personalSettings,
+    daemonConfigStore,
+    localCredential: () => localCredential,
   });
   let boundListenTarget: ListenTarget | null = null;
   let loopbackAgentEndpoint: LoopbackAgentEndpoint | null = null;
@@ -851,7 +935,12 @@ async function assemblePaseoDaemon({
 
   app.use((req, res, next) => {
     const origin = req.headers.origin;
-    if (origin && isDaemonOriginAllowed(origin, req.headers.host ?? null, allowedOrigins)) {
+    const allowed =
+      origin &&
+      (personalSettings
+        ? origin === personalSettings.publicOrigin || origin === "paseo://app"
+        : isDaemonOriginAllowed(origin, req.headers.host ?? null, allowedOrigins));
+    if (allowed) {
       res.setHeader("Access-Control-Allow-Origin", origin);
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
       res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
@@ -866,23 +955,18 @@ async function assemblePaseoDaemon({
 
   const handleTerminalActivityRequest = createTerminalActivityRouteHandler(terminalManager);
 
-  // Local, harmless, and token-gated; deliberately skips daemon auth.
-  app.post("/api/terminal-activity", express.json(), handleTerminalActivityRequest);
+  if (personalAccess) {
+    app.use(personalAccess.middleware);
+  } else {
+    // The protected deployment serves this only on the dedicated agent listener.
+    app.post("/api/terminal-activity", express.json(), handleTerminalActivityRequest);
+  }
 
   // Serve the bundled browser web UI when enabled. Mounted after host/CORS
   // handling, but before daemon bearer auth, so static app files load without
   // the daemon password while API/WebSocket calls remain protected.
-  mountWebUi(app, config, logger);
+  mountWebUi(app, config, logger, Boolean(personalAccess));
 
-  let localCredential: string | null = null;
-  const passwordStore =
-    config.auth?.passwordStore ??
-    new DaemonPasswordStore({
-      initialHash: config.auth?.password,
-      managedByEnv: config.auth?.managedByEnv === true,
-      persistHash: (hash) => daemonConfigStore.persistAuthPasswordHash(hash),
-    });
-  daemonConfigStore.attachPasswordOwner(passwordStore);
   const daemonAuth: DaemonAuthConfig = {
     getPasswordHash: () => passwordStore.getPasswordHash(),
     verifyPassword: (token) => passwordStore.verify(token),
@@ -890,11 +974,13 @@ async function assemblePaseoDaemon({
     managedByEnv: passwordStore.getStatus().managedByEnv,
     passwordStore,
   };
-  app.use(
-    createRequireBearerMiddleware(daemonAuth, (context) => {
-      logger.warn(context, "Rejected HTTP request with invalid daemon password");
-    }),
-  );
+  if (!personalAccess) {
+    app.use(
+      createRequireBearerMiddleware(daemonAuth, (context) => {
+        logger.warn(context, "Rejected HTTP request with invalid daemon password");
+      }),
+    );
+  }
 
   app.use(express.json());
 
@@ -1438,6 +1524,7 @@ async function assemblePaseoDaemon({
     retryPolicy: dependencies.hubRelationshipRetryPolicy,
     createDaemonId: dependencies.createHubDaemonId,
     attachSocket: async (socket, options) => {
+      if (personalAccess) throw new Error("Hub transport is disabled with personal access");
       if (!wsServer) throw new Error("WebSocket server is not running");
       await wsServer.attachExternalSocket(
         socket,
@@ -1808,6 +1895,20 @@ async function assemblePaseoDaemon({
       return { handler };
     };
 
+    function authorizeAgentMcpRequest(req: express.Request): Promise<boolean> | boolean {
+      const authorizationHeader = req.header("authorization");
+      if (personalAccess) {
+        const token = extractHttpBearerToken(authorizationHeader);
+        return token !== null && matchesLocalCredential(agentMcpAuthToken, token);
+      }
+      return isAgentMcpRequestAuthorized({
+        password: passwordStore.getPasswordHash(),
+        verifyPassword: (token) => passwordStore.verify(token),
+        capabilityToken: agentMcpAuthToken,
+        authorizationHeader,
+      });
+    }
+
     const runAgentMcpRequest = async (
       req: express.Request,
       res: express.Response,
@@ -1830,14 +1931,7 @@ async function assemblePaseoDaemon({
       // authenticates here using the injected capability token (or a valid
       // daemon password). Without this, a password-protected daemon would be
       // wide open on its agent control plane.
-      if (
-        !(await isAgentMcpRequestAuthorized({
-          password: passwordStore.getPasswordHash(),
-          verifyPassword: (token) => passwordStore.verify(token),
-          capabilityToken: agentMcpAuthToken,
-          authorizationHeader: req.header("authorization"),
-        }))
-      ) {
+      if (!(await authorizeAgentMcpRequest(req))) {
         res.status(401).json({ error: "Unauthorized" });
         return;
       }
@@ -1902,12 +1996,15 @@ async function assemblePaseoDaemon({
       void runAgentMcpRequest(req, res);
     };
 
-    app.post(agentMcpRoute, handleAgentMcpRequest);
-    app.get(agentMcpRoute, handleAgentMcpRequest);
-    app.delete(agentMcpRoute, handleAgentMcpRequest);
+    if (!personalAccess) {
+      app.post(agentMcpRoute, handleAgentMcpRequest);
+      app.get(agentMcpRoute, handleAgentMcpRequest);
+      app.delete(agentMcpRoute, handleAgentMcpRequest);
+    }
     logger.info({ route: agentMcpRoute, enabled: mcpEnabled }, "Agent MCP route mounted");
 
     loopbackAgentEndpoint = createLoopbackAgentEndpoint({
+      forceDedicated: Boolean(personalAccess),
       handleAgentMcpRequest,
       handleTerminalActivityRequest,
     });
@@ -1984,7 +2081,7 @@ async function assemblePaseoDaemon({
             daemonConfigStore.onFieldChange("appendSystemPrompt", (value) => {
               agentManager.setAppendSystemPrompt(typeof value === "string" ? value : "");
             });
-            const relayEnabled = config.relayEnabled ?? true;
+            const relayEnabled = !personalAccess && (config.relayEnabled ?? true);
             const relayEndpoint = config.relayEndpoint ?? "relay.paseo.sh:443";
             const relayPublicEndpoint = config.relayPublicEndpoint ?? relayEndpoint;
             const relayUseTls = config.relayUseTls ?? relayEndpoint === "relay.paseo.sh:443";
@@ -2024,11 +2121,12 @@ async function assemblePaseoDaemon({
               daemonConfigStore,
               mcpBaseUrl,
               {
-                getAllowedOrigins: () => allowedOrigins,
+                getAllowedOrigins: () => personalAccess?.clientOrigins ?? allowedOrigins,
                 getHostnames: () => configuredHostnames,
                 daemonStatusRpc: dependencies.serverFeatureOverrides?.daemonStatusRpc,
                 relayConfig: dependencies.serverFeatureOverrides?.relayConfig,
                 startPaused: true,
+                personalAccess,
               },
               workspaceAutoName,
               workspaceRuntimeStore,
@@ -2139,9 +2237,9 @@ async function assemblePaseoDaemon({
               serverId,
             });
             daemonConfigStore.onFieldChange("relay.enabled", (value) => {
-              relayRuntime?.setEnabled(value === true);
+              relayRuntime?.setEnabled(!personalAccess && value === true);
             });
-            await hubRelationships.start();
+            if (!personalAccess) await hubRelationships.start();
           };
 
           logAndResolve().then(resolve, reject);
@@ -2165,6 +2263,7 @@ async function assemblePaseoDaemon({
       scriptHealthMonitor.start();
     } catch (error) {
       localCredential = null;
+      personalAccess?.close();
       await deleteLocalCredential(config.paseoHome);
       unsubscribePluginProviders();
       unsubscribeServiceTunnelStatus();
@@ -2186,6 +2285,7 @@ async function assemblePaseoDaemon({
   };
 
   const stop = async (options?: { keepTerminals?: boolean }) => {
+    personalAccess?.close();
     try {
       const keepTerminals = options?.keepTerminals === true;
       let terminalShutdownError: unknown = null;

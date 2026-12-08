@@ -1,6 +1,8 @@
 import { WebSocket } from "ws";
 import { hash } from "bcryptjs";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { request as httpRequest, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -11,6 +13,284 @@ import { formatHelloRejectedFrame } from "./websocket-server.js";
 
 const originalEnv = { ...process.env };
 const CORRECT_PASSWORD_HASH = "$2b$12$OLxyuuP9uLK30Uzc4wQX0O6liuU/Q1t5P2b0Ebf36mULvpVK3DRZW";
+
+async function readTestResponse(res: IncomingMessage): Promise<Response> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of res) chunks.push(Buffer.from(chunk));
+  const status = res.statusCode ?? 500;
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(res.headers)) {
+    if (value !== undefined) headers.set(name, String(value));
+  }
+  return new Response(status === 204 ? null : Buffer.concat(chunks), { status, headers });
+}
+
+describe("personal access on a protected daemon", () => {
+  const publicOrigin = "https://personal.example.test";
+  const otherOrigin = "https://other.example.test";
+  const loginRoute = "/api/personal-access";
+
+  test("gates direct clients on Web activation, keeps daemon passwords mandatory and revokes Web sessions", async () => {
+    const root = await mkdtemp(join(tmpdir(), "paseo-personal-test-"));
+    const home = join(root, ".paseo");
+    const distDir = join(root, "dist");
+    const auth = { username: "tester", passwordHash: await hash("test-only-password", 10) };
+    const clientPassword = "synthetic-client-password";
+    const clientHash = await hash(clientPassword, 10);
+    await mkdir(home, { recursive: true });
+    await mkdir(distDir, { recursive: true });
+    await writeFile(
+      join(distDir, "index.html"),
+      "<html><head></head><body>protected-workspace</body></html>",
+    );
+    await writeFile(
+      join(home, "personal-access.json"),
+      JSON.stringify({
+        publicOrigin,
+        web: auth,
+      }),
+      { mode: 0o600 },
+    );
+    const launch = () =>
+      createTestPaseoDaemon({
+        paseoHomeRoot: root,
+        cleanup: false,
+        mcpEnabled: false,
+        staticDir: distDir,
+        webUi: { enabled: true, distDir },
+        auth: { password: clientHash, managedByEnv: true },
+      });
+    let daemon = await launch();
+    const target = () => `http://127.0.0.1:${daemon.port}`;
+    const proxy = { Host: new URL(publicOrigin).host, "X-Forwarded-Proto": "https" };
+    const request = (path: string, init?: RequestInit, port = daemon.port) =>
+      new Promise<Response>((resolve, reject) => {
+        const req = httpRequest(
+          `http://127.0.0.1:${port}${path}`,
+          {
+            method: init?.method,
+            headers: { ...proxy, ...init?.headers },
+          },
+          (res) => {
+            void readTestResponse(res).then(resolve, reject);
+          },
+        );
+        req.on("error", reject);
+        req.end(init?.body);
+      });
+    const login = (ip: string, password: string) =>
+      request(`${loginRoute}/login`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Forwarded-For": ip,
+          Origin: publicOrigin,
+        },
+        body: JSON.stringify({ username: "tester", password }),
+      });
+    const websocket = (
+      headers: Record<string, string> = {},
+      protocols?: string[],
+      port = daemon.port,
+    ) =>
+      new WebSocket(`ws://127.0.0.1:${port}/ws`, protocols, { headers: { ...proxy, ...headers } });
+    const closeResult = (ws: WebSocket) =>
+      new Promise<{ code: number; reason: string }>((resolve, reject) => {
+        ws.once("close", (code, reason) => resolve({ code, reason: reason.toString() }));
+        ws.once("error", reject);
+      });
+    const connectClient = async (
+      password?: string,
+      check?: (client: DaemonClient) => Promise<void>,
+    ) => {
+      const client = new DaemonClient({
+        url: `ws://127.0.0.1:${daemon.port}/ws`,
+        clientId: "web-activation-test",
+        clientType: "mobile",
+        password,
+        reconnect: { enabled: false },
+        webSocketFactory: (_url, options) =>
+          websocket({ ...options?.headers, Origin: `${publicOrigin}:443` }, options?.protocols),
+      });
+      try {
+        await client.connect();
+        await check?.(client);
+        return client.getLastServerInfoMessage()?.serverId;
+      } finally {
+        await client.close();
+      }
+    };
+    const clientHeaders = {
+      Authorization: `Bearer ${clientPassword}`,
+      "X-Forwarded-For": "198.51.100.30",
+    };
+    try {
+      const landing = await request("/h/test/workspace/123");
+      expect(await landing.text()).toContain("登录 Paseo");
+      expect(landing.headers.get("cache-control")).toBe("no-store");
+      expect(await request("/api/status")).toHaveProperty("status", 401);
+      expect(await request("/api/files/download?token=invalid")).toHaveProperty("status", 401);
+      expect(await request("/mcp/agents", { method: "POST" })).toHaveProperty("status", 401);
+      expect(await request("/api/status", { headers: clientHeaders })).toHaveProperty(
+        "status",
+        403,
+      );
+      const blockedSocket = closeResult(websocket(clientHeaders));
+      await expect(blockedSocket).resolves.toEqual({
+        code: 4408,
+        reason: "系统未登录，请先使用 Web 页面登录",
+      });
+      await expect(connectClient(clientPassword)).rejects.toThrow(
+        "系统未登录，请先使用 Web 页面登录",
+      );
+      const local = (await readFile(join(home, "local-credential"), "utf8")).trim();
+      expect(await fetch(`${target()}/api/health`)).toHaveProperty("status", 401);
+      expect(
+        await fetch(`${target()}/api/health`, { headers: { Authorization: `Bearer ${local}` } }),
+      ).toHaveProperty("status", 200);
+      expect(
+        await fetch(`${target()}/api/status`, { headers: { Authorization: `Bearer ${local}` } }),
+      ).toHaveProperty("status", 200);
+      expect(
+        await request("/api/status", { headers: { Authorization: `Bearer ${local}` } }),
+      ).toHaveProperty("status", 403);
+
+      const blocked = "198.51.100.10";
+      for (const status of [401, 401, 429])
+        expect(await login(blocked, "bad")).toHaveProperty("status", status);
+      await daemon.close();
+      daemon = await launch();
+      const throttled = await login(blocked, "test-only-password");
+      expect(throttled.status).toBe(429);
+      expect(Number(throttled.headers.get("Retry-After"))).toBeGreaterThan(3500);
+      const web = await login("198.51.100.20", "test-only-password");
+      expect(web.status).toBe(204);
+      expect(web.headers.get("set-cookie")).toMatch(
+        /__Host-paseo-session=.+; Path=\/.*HttpOnly; Secure; SameSite=Strict/,
+      );
+      const cookie = web.headers.get("set-cookie")!.split(";")[0];
+      const shell = await request("/", { headers: { Cookie: cookie } });
+      expect(await shell.text()).toContain("protected-workspace");
+      expect(await request("/api/status", { headers: { Cookie: cookie } })).toHaveProperty(
+        "status",
+        200,
+      );
+      const blockedAgain = await login(blocked, "test-only-password");
+      expect(blockedAgain.status).toBe(429);
+      expect(
+        await request(`${loginRoute}/logout`, { method: "POST", headers: { Cookie: cookie } }),
+      ).toHaveProperty("status", 403);
+
+      expect(await request("/api/status")).toHaveProperty("status", 401);
+      expect(await request("/api/status", { headers: clientHeaders })).toHaveProperty(
+        "status",
+        200,
+      );
+      expect(
+        await request("/api/status", {
+          headers: {
+            Authorization: `Bearer ${local}`,
+            "X-Forwarded-For": "198.51.100.31",
+          },
+        }),
+      ).toHaveProperty("status", 401);
+      await expect(connectClient()).rejects.toThrow(/password/i);
+      await expect(connectClient("wrong-password")).rejects.toThrow(/password/i);
+      await expect(connectClient(clientPassword)).resolves.toBe(daemon.daemon.getServerId());
+      expect(await request(`${loginRoute}/native/login`, { method: "POST" })).toHaveProperty(
+        "status",
+        403,
+      );
+      expect(
+        await request("/api/status", { headers: { Cookie: cookie, Origin: otherOrigin } }),
+      ).toHaveProperty("status", 401);
+      expect(await request("/api/files/download?token=invalid")).toHaveProperty("status", 401);
+      expect(
+        await request("/api/files/download?token=invalid", {
+          headers: { ...clientHeaders, Origin: "paseo://app" },
+        }),
+      ).toHaveProperty("status", 403);
+      await writeFile(join(root, "download.txt"), "authenticated file");
+      await connectClient(clientPassword, async (client) => {
+        const { token } = await client.requestDownloadToken(root, "download.txt");
+        expect(token).toBeTruthy();
+        const path = `/api/files/download?token=${token}`;
+        expect(await request(path)).toHaveProperty("status", 401);
+        const response = await request(path, { headers: clientHeaders });
+        expect(response.status).toBe(200);
+        expect(await response.text()).toBe("authenticated file");
+      });
+
+      const otherRoot = join(root, "other");
+      const otherHome = join(otherRoot, ".paseo");
+      await mkdir(otherHome, { recursive: true });
+      await writeFile(
+        join(otherHome, "personal-access.json"),
+        JSON.stringify({ publicOrigin: otherOrigin, web: auth }),
+      );
+      const other = await createTestPaseoDaemon({
+        paseoHomeRoot: otherRoot,
+        cleanup: false,
+        mcpEnabled: false,
+        staticDir: distDir,
+        webUi: { enabled: true, distDir },
+        auth: { password: clientHash, managedByEnv: true },
+      });
+      try {
+        const otherHeaders = { ...clientHeaders, Host: new URL(otherOrigin).host, Cookie: cookie };
+        expect(await request("/api/status", { headers: otherHeaders }, other.port)).toHaveProperty(
+          "status",
+          403,
+        );
+        await expect(
+          closeResult(websocket(otherHeaders, undefined, other.port)),
+        ).resolves.toHaveProperty("code", 4408);
+      } finally {
+        await other.close();
+      }
+
+      const socket = websocket({ Origin: publicOrigin, Cookie: cookie });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          socket.once("open", resolve);
+          socket.once("error", reject);
+        });
+        const disconnected = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+        expect(
+          await request(`${loginRoute}/logout`, {
+            method: "POST",
+            headers: { Cookie: cookie, Origin: publicOrigin },
+          }),
+        ).toHaveProperty("status", 204);
+        await disconnected;
+      } finally {
+        socket.terminate();
+      }
+      expect(await request("/api/status", { headers: { Cookie: cookie } })).toHaveProperty(
+        "status",
+        401,
+      );
+      await daemon.close();
+      daemon = await launch();
+      await expect(connectClient(clientPassword)).resolves.toBe(daemon.daemon.getServerId());
+      await daemon.close();
+      await writeFile(
+        join(home, "personal-access.json"),
+        JSON.stringify({
+          publicOrigin,
+          web: { ...auth, passwordHash: await hash("rotated-test-password", 10) },
+        }),
+      );
+      daemon = await launch();
+      await expect(connectClient(clientPassword)).rejects.toThrow(
+        "系统未登录，请先使用 Web 页面登录",
+      );
+    } finally {
+      await daemon.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
 
 function connectWebSocket(params: {
   port: number;
