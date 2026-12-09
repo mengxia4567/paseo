@@ -1,17 +1,25 @@
 import { workspaceTabSwitcherPopoverLayout } from "../workspace-tab-layout";
-import { arrangeSessionTabs } from "@/workspace-tabs/session-organization";
+import {
+  arrangeSessionTabs,
+  groupForAgent,
+  sessionKey,
+  toggleSessionPin,
+} from "@/workspace-tabs/session-organization";
 import {
   ClosedSessionChip,
   SessionGroupChip,
+  SessionJoinDialog,
   SessionOrganizationButton,
   SessionPinIcon,
 } from "@/workspace-tabs/session-organization-controls";
 import {
   useMissingOrganizedTabs,
   useSessionOrganization,
+  type SessionOrganizationController,
 } from "@/workspace-tabs/use-session-organization";
 import { memo, useCallback, useMemo, useRef, useState, type ReactElement } from "react";
 import { Keyboard, Pressable, Text, View } from "react-native";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import SquarePen from "lucide-react-native/icons/square-pen";
 import SquareTerminal from "lucide-react-native/icons/square-terminal";
@@ -36,6 +44,40 @@ import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-
 
 // The trigger draws at 32pt beside its island neighbours, so only vertical slop is free.
 const TAB_SWITCHER_TRIGGER_HIT_SLOP = { top: 8, bottom: 8 } as const;
+
+function sessionLeadingEntries(
+  tab: WorkspaceTabDescriptor,
+  organization: SessionOrganizationController,
+  setJoiningAgentId: (agentId: string) => void,
+  t: TFunction,
+): WorkspaceTabMenuEntry[] | undefined {
+  if (tab.target.kind !== "agent" || !organization.supported) return undefined;
+  const { agentId } = tab.target;
+  if (groupForAgent(organization.state, agentId)) return undefined;
+  const pinned = organization.state.pinned.includes(sessionKey(agentId));
+  return [
+    {
+      kind: "item",
+      key: "pin",
+      label: t(
+        pinned ? "workspace.sessionOrganization.unpinTab" : "workspace.sessionOrganization.pinTab",
+      ),
+      icon: pinned ? "pin-off" : "pin",
+      testID: `${tab.tabId}-pin`,
+      onSelect: () => {
+        void organization.save(toggleSessionPin(organization.state, sessionKey(agentId)));
+      },
+    },
+    {
+      kind: "item",
+      key: "join",
+      label: t("workspace.sessionOrganization.joinGroup"),
+      icon: "layers",
+      testID: `${tab.tabId}-join`,
+      onSelect: () => setJoiningAgentId(agentId),
+    },
+  ];
+}
 
 function getFallbackTabOptionLabel(
   tab: WorkspaceTabDescriptor,
@@ -223,6 +265,7 @@ function MobileWorkspaceTabOption({
   onCloseTabsBelow,
   onCloseOtherTabs,
   onDismissSwitcher,
+  leadingEntries,
 }: {
   tab: WorkspaceTabDescriptor;
   tabIndex: number;
@@ -242,6 +285,7 @@ function MobileWorkspaceTabOption({
   onCloseTabsBelow: (tabId: string) => Promise<void> | void;
   onCloseOtherTabs: (tabId: string) => Promise<void> | void;
   onDismissSwitcher: () => void;
+  leadingEntries?: WorkspaceTabMenuEntry[];
 }) {
   const { t } = useTranslation();
   const tabMenuLabels = useMemo<WorkspaceTabMenuLabels>(
@@ -262,7 +306,7 @@ function MobileWorkspaceTabOption({
     [t],
   );
   const menuTestIDBase = `workspace-tab-menu-${tab.tabId}`;
-  const menuEntries = buildWorkspaceTabMenuEntries({
+  const menuEntries = [...(leadingEntries ?? []), ...buildWorkspaceTabMenuEntries({
     surface: "mobile",
     tab,
     index: tabIndex,
@@ -278,7 +322,7 @@ function MobileWorkspaceTabOption({
     onCloseTabsAfter: onCloseTabsBelow,
     onCloseOtherTabs,
     labels: tabMenuLabels,
-  });
+  })];
 
   const fallbackLabels = useMemo(
     () => ({
@@ -356,6 +400,7 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
 }: MobileWorkspaceTabSwitcherProps) {
   const { t } = useTranslation();
   const organization = useSessionOrganization(normalizedServerId, normalizedWorkspaceId);
+  const [joiningAgentId, setJoiningAgentId] = useState<string | null>(null);
   const missing = useMissingOrganizedTabs(
     organization,
     normalizedServerId,
@@ -556,6 +601,7 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
               onCloseTabsBelow={onCloseTabsBelow}
               onCloseOtherTabs={onCloseOtherTabs}
               onDismissSwitcher={dismissSwitcher}
+              leadingEntries={sessionLeadingEntries(tab, organization, setJoiningAgentId, t)}
             />
           </View>
         </View>
@@ -582,6 +628,8 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
       paneId,
       activeTabKey,
       switcherOrganization,
+      setJoiningAgentId,
+      t,
     ],
   );
 
@@ -614,6 +662,11 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
         anchorRef={anchorRef}
         renderOption={renderTabOption}
         footer={footer}
+      />
+      <SessionJoinDialog
+        controller={organization}
+        agentId={joiningAgentId}
+        onClose={() => setJoiningAgentId(null)}
       />
     </>
   );

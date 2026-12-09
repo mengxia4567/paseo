@@ -27,11 +27,13 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactElement,
 } from "react";
 import { useTranslation } from "react-i18next";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import Check from "lucide-react-native/icons/check";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
+import Trash2 from "lucide-react-native/icons/trash-2";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { BottomSheetFlatList, type BottomSheetFlatListMethods } from "@gorhom/bottom-sheet";
 import { resolveAgentLabel } from "@/agent-presentation";
@@ -43,6 +45,7 @@ import {
   type ArchivedWorkspace,
 } from "@/archived-workspaces";
 import { useArchivedAgentsCommandCenterList } from "@/archived-agents";
+import { useDeleteArchivedAgents } from "@/archived-agents/internal/delete";
 import { ArchivedBadge } from "@/components/archived-mark";
 import { StatusIcon } from "@/components/status-icon";
 import { useWorkspaceStatus } from "@/workspace-status";
@@ -124,6 +127,7 @@ import { createCommandCenterInteraction, type CommandCenterInteraction } from ".
 import { useWorkspaceFileSearch } from "./workspace-file-search";
 
 const ThemedCheck = withUnistyles(Check, (theme) => ({ color: theme.colors.foreground }));
+const ThemedTrash = withUnistyles(Trash2, (theme) => ({ color: theme.colors.foregroundMuted }));
 const ThemedChevronRight = withUnistyles(ChevronRight, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
@@ -464,6 +468,7 @@ function useCommandCenterState(
   listMetrics: CommandCenterListMetrics,
   interaction: CommandCenterInteraction,
   getInputHandle: () => EditingTextInputHandle | null,
+  selectGuard: { current: ((result: CommandCenterResult) => boolean) | null },
 ): CommandCenterState {
   const actionRegistry = useActionRegistry();
   const { t } = useTranslation();
@@ -622,6 +627,7 @@ function useCommandCenterState(
   }, [activeSublist, close, exitSublist, requestedSublist?.openedDirectly]);
   const select = useCallback(
     (result: CommandCenterResult) => {
+      if (selectGuard.current?.(result)) return;
       if (result.kind === "contribution" && result.contribution.sublist) {
         enterSublist(result.contribution.sublist.id);
         return;
@@ -629,7 +635,7 @@ function useCommandCenterState(
       setOpen(false);
       void result.run?.();
     },
-    [enterSublist, setOpen],
+    [enterSublist, selectGuard, setOpen],
   );
   const hostListPending = archived.listPending || archivedAgents.pending;
   const loading =
@@ -758,6 +764,7 @@ interface ResultRowProps {
   active: boolean;
   pointerHoverEnabled: boolean;
   onSelect(result: CommandCenterResult): void;
+  accessory?: ReactElement | null;
 }
 
 export const CommandCenterResultRow = memo(function ResultRow({
@@ -767,6 +774,7 @@ export const CommandCenterResultRow = memo(function ResultRow({
   active,
   pointerHoverEnabled,
   onSelect,
+  accessory,
 }: ResultRowProps) {
   recordRenderProfileReasons(`CommandCenterResultRow:${result.id}`, ["render"]);
   const press = useCallback(() => onSelect(result), [onSelect, result]);
@@ -794,6 +802,7 @@ export const CommandCenterResultRow = memo(function ResultRow({
     [active, height, pointerHoverEnabled],
   );
   return (
+    <View style={{ height }}>
     <Pressable
       style={style}
       onPress={press}
@@ -819,6 +828,8 @@ export const CommandCenterResultRow = memo(function ResultRow({
         return <ResultContent result={result} query={query} backdrop={backdrop} />;
       }}
     </Pressable>
+    {accessory ? <View style={styles.rowAccessory}>{accessory}</View> : null}
+    </View>
   );
 });
 
@@ -1186,6 +1197,18 @@ const TAB_PLACEHOLDER_KEYS = {
   actions: "shell.commandCenter.actionPlaceholder",
 } as const satisfies Record<CommandCenterTab, string>;
 
+function archivedAgentTarget(
+  result: CommandCenterResult,
+): { id: string; name: string } | null {
+  if (result.kind !== "contribution" || !result.id.startsWith("archived-agent:")) return null;
+  const presentation = result.contribution.presentation;
+  if (presentation.kind !== "action") return null;
+  const rest = result.id.slice("archived-agent:".length);
+  const split = rest.indexOf(":");
+  if (split < 0) return null;
+  return { id: rest.slice(split + 1), name: presentation.title };
+}
+
 export function CommandCenter() {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
@@ -1204,11 +1227,23 @@ export function CommandCenter() {
       list?.scrollToOffset({ offset, animated: false });
     }),
   );
+  const selectGuard = useRef<((result: CommandCenterResult) => boolean) | null>(null);
   const state = useCommandCenterState(
     isCompact ? COMMAND_CENTER_LIST_METRICS.compact : COMMAND_CENTER_LIST_METRICS.desktop,
     interaction,
     getInputHandle,
+    selectGuard,
   );
+  const workspace = useActiveWorkspaceSelection();
+  const deleteArchivedAgents = useDeleteArchivedAgents(workspace);
+  const [pickingArchived, setPickingArchived] = useState(false);
+  const [pickedArchived, setPickedArchived] = useState<Map<string, string>>(() => new Map());
+  const managingArchived = state.activeSublist?.kind === "archived-agents";
+  useEffect(() => {
+    if (managingArchived) return;
+    setPickingArchived(false);
+    setPickedArchived(new Map());
+  }, [managingArchived]);
   const modalLayer = useGlobalOverlayLayer("modal", state.open);
   const { sheetRef, handleSheetChange, handleSheetDismiss } = useIsolatedBottomSheetVisibility({
     visible: state.open,
@@ -1234,11 +1269,36 @@ export function CommandCenter() {
     return () => clearTimeout(timer);
   }, [showBottomSheet, state.open]);
 
+  selectGuard.current = (result) => {
+    if (!pickingArchived) return false;
+    const agent = archivedAgentTarget(result);
+    if (!agent) return false;
+    setPickedArchived((current) => {
+      const next = new Map(current);
+      if (next.has(agent.id)) next.delete(agent.id);
+      else next.set(agent.id, agent.name);
+      return next;
+    });
+    return true;
+  };
   const renderItem = useCallback(
-    ({ item }: ListRenderItemInfo<CommandCenterListRow>) =>
-      item.kind === "section" ? (
-        <SectionRow row={item} />
+    ({ item }: ListRenderItemInfo<CommandCenterListRow>) => {
+      if (item.kind === "section") return <SectionRow row={item} />;
+      const agent = managingArchived ? archivedAgentTarget(item.result) : null;
+      const accessory = !agent ? null : pickingArchived ? (
+        pickedArchived.has(agent.id) ? <ThemedCheck size={16} /> : <View style={styles.pickSlot} />
       ) : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("archivedAgents.deleteAction")}
+          hitSlop={8}
+          onPress={() => void deleteArchivedAgents([agent])}
+          testID={`command-center-archived-delete-${agent.id}`}
+        >
+          <ThemedTrash size={16} />
+        </Pressable>
+      );
+      return (
         <CommandCenterResultRow
           result={item.result}
           height={item.height}
@@ -1246,9 +1306,21 @@ export function CommandCenter() {
           active={item.result.id === state.activeId}
           pointerHoverEnabled={state.pointerHoverEnabled}
           onSelect={state.select}
+          accessory={accessory}
         />
-      ),
-    [state.activeId, state.pointerHoverEnabled, state.query, state.select],
+      );
+    },
+    [
+      deleteArchivedAgents,
+      managingArchived,
+      pickedArchived,
+      pickingArchived,
+      state.activeId,
+      state.pointerHoverEnabled,
+      state.query,
+      state.select,
+      t,
+    ],
   );
   const getItemLayout = useCallback(
     (_data: ArrayLike<CommandCenterListRow> | null | undefined, index: number) => ({
@@ -1268,6 +1340,31 @@ export function CommandCenter() {
       ),
     [state.archivedListPending, state.emptyText, state.searchError, state.fileSearchLoading],
   );
+  const deleteBar =
+    managingArchived && pickingArchived ? (
+      <View style={styles.deleteBar}>
+        <Text style={styles.deleteCount}>
+          {t("archivedAgents.selectedCount", { count: pickedArchived.size })}
+        </Text>
+        <Button
+          size="sm"
+          variant="destructive"
+          disabled={pickedArchived.size === 0}
+          onPress={() => {
+            void deleteArchivedAgents(
+              [...pickedArchived].map(([id, name]) => ({ id, name })),
+            ).then((deleted) => {
+              if (!deleted) return;
+              setPickedArchived(new Map());
+              setPickingArchived(false);
+            });
+          }}
+          testID="command-center-archived-delete-selected"
+        >
+          {t("archivedAgents.deleteAction")}
+        </Button>
+      </View>
+    ) : null;
   const searchError = useMemo(
     () =>
       state.searchError ? (
@@ -1358,6 +1455,19 @@ export function CommandCenter() {
       >
         {state.activeSublist.title}
       </Button>
+      {managingArchived ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          onPress={() => {
+            setPickingArchived((current) => !current);
+            setPickedArchived(new Map());
+          }}
+          testID="command-center-archived-select"
+        >
+          {t(pickingArchived ? "archivedAgents.cancelSelect" : "archivedAgents.select")}
+        </Button>
+      ) : null}
     </View>
   ) : (
     <CommandCenterTabPills options={tabOptions} value={state.tab} onValueChange={state.selectTab} />
@@ -1396,6 +1506,7 @@ export function CommandCenter() {
             <View style={styles.tabBar}>{scopeBar}</View>
             {searchError}
             <BottomSheetFlatList ref={bottomSheetListRef} {...commonListProps} />
+            {deleteBar}
           </ActionScope>
         </OverlayLayerProvider>
       </IsolatedBottomSheetModal>
@@ -1432,6 +1543,7 @@ export function CommandCenter() {
               <View style={styles.tabBar}>{scopeBar}</View>
               {searchError}
               <FlatList ref={listRef} {...commonListProps} />
+              {deleteBar}
             </View>
           </View>
         </ActionScope>
@@ -1631,6 +1743,28 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: theme.spacing[4],
+  },
+  rowAccessory: {
+    position: "absolute",
+    right: theme.spacing[3],
+    top: 0,
+    bottom: 0,
+    justifyContent: "center",
+  },
+  pickSlot: { width: 16, height: 16 },
+  deleteBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: theme.spacing[3],
+    paddingHorizontal: theme.spacing[4],
+    paddingVertical: theme.spacing[3],
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.border,
+  },
+  deleteCount: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
   },
   // Overhang into the bar's padding so the back arrow's ink lands on the content rail.
   sublistBackButton: {

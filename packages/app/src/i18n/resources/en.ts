@@ -344,6 +344,17 @@ export const en = {
     showAll: "Show all",
     loading: "Loading...",
     loadFailed: "Could not load archived agents: {{message}}",
+    deleteTitle: "Delete permanently",
+    deleteOne:
+      "Delete “{{name}}”. Its conversation is removed from this daemon and cannot be restored.",
+    deleteMany:
+      "Delete these {{count}} archived sessions. Their conversations are removed from this daemon and cannot be restored.",
+    deleteConfirm: "Delete permanently",
+    deleteAction: "Delete",
+    select: "Select",
+    cancelSelect: "Cancel",
+    selectedCount: "{{count}} selected",
+    deleteFailed: "Could not delete: {{reason}}",
   },
   agentList: {
     fallbackTitle: "New session",
@@ -529,6 +540,9 @@ export const en = {
       moveEarlier: "Move {{name}} earlier",
       moveLater: "Move {{name}} later",
       dissolve: "Ungroup",
+      renameGroup: "Rename group",
+      joinGroup: "Add to group",
+      hiddenArchived: "{{count}} archived sessions stay out of this group",
       save: "Save group",
       back: "Back",
       saveError: "Could not save session organization: {{reason}}",

@@ -47,6 +47,9 @@ export type WorkspaceTabMenuEntry =
         | "arrow-right-to-line"
         | "copy-x"
         | "pencil"
+        | "pin"
+        | "pin-off"
+        | "layers"
         | "x";
       hint?: string;
       tooltip?: string;

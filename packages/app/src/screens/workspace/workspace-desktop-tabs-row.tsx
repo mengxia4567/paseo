@@ -26,6 +26,9 @@ import Rows2 from "lucide-react-native/icons/rows-2";
 import Ellipsis from "lucide-react-native/icons/ellipsis";
 import Maximize from "lucide-react-native/icons/maximize";
 import Minimize from "lucide-react-native/icons/minimize";
+import Layers from "lucide-react-native/icons/layers";
+import Pin from "lucide-react-native/icons/pin";
+import PinOff from "lucide-react-native/icons/pin-off";
 import Plus from "lucide-react-native/icons/plus";
 import X from "lucide-react-native/icons/x";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -98,6 +101,7 @@ import { usePostUnarchiveRevealHold } from "@/screens/workspace/post-unarchive-r
 import {
   arrangeSessionTabs,
   getSessionTabDisplayKey,
+  groupForAgent,
   sessionKey,
   toggleSessionPin,
   type SessionGroup,
@@ -105,6 +109,7 @@ import {
 import {
   ClosedSessionChip,
   SessionGroupChip,
+  SessionJoinDialog,
   SessionOrganizationButton,
   SessionPinIcon,
 } from "@/workspace-tabs/session-organization-controls";
@@ -153,6 +158,9 @@ const ThemedArrowLeftToLine = withUnistyles(ArrowLeftToLine);
 const ThemedArrowRightToLine = withUnistyles(ArrowRightToLine);
 const ThemedCopyX = withUnistyles(CopyX);
 const ThemedPencil = withUnistyles(Pencil);
+const ThemedPin = withUnistyles(Pin);
+const ThemedPinOff = withUnistyles(PinOff);
+const ThemedLayers = withUnistyles(Layers);
 const ThemedPlus = withUnistyles(Plus);
 const ThemedColumns2 = withUnistyles(Columns2);
 const ThemedRows2 = withUnistyles(Rows2);
@@ -457,6 +465,12 @@ function TabContextMenuItem({
         return <ThemedCopyX size={16} uniProps={mutedColorMapping} />;
       case "pencil":
         return <ThemedPencil size={16} uniProps={mutedColorMapping} />;
+      case "pin":
+        return <ThemedPin size={16} uniProps={mutedColorMapping} />;
+      case "pin-off":
+        return <ThemedPinOff size={16} uniProps={mutedColorMapping} />;
+      case "layers":
+        return <ThemedLayers size={16} uniProps={mutedColorMapping} />;
       case "x":
         return <ThemedX size={16} uniProps={mutedColorMapping} />;
       default:
@@ -782,6 +796,7 @@ function TabChip({
   dragHandleProps,
   fixed,
   onTogglePin,
+  onJoinGroup,
 }: {
   serverId: string;
   workspaceId: string;
@@ -806,6 +821,7 @@ function TabChip({
   dragHandleProps: DraggableListDragHandleProps | undefined;
   fixed?: boolean;
   onTogglePin?: () => void;
+  onJoinGroup?: () => void;
 }) {
   const { closeButtonTestId, contextMenuTestId, menuEntries } = resolvedTab;
   const { t } = useTranslation();
@@ -1027,12 +1043,25 @@ function TabChip({
           testID={contextMenuTestId}
         >
           {onTogglePin ? (
-            <ContextMenuItem onSelect={onTogglePin}>
+            <ContextMenuItem
+              leading={
+                fixed ? <ThemedPinOff size={16} uniProps={mutedColorMapping} /> : <ThemedPin size={16} uniProps={mutedColorMapping} />
+              }
+              onSelect={onTogglePin}
+            >
               {t(
                 fixed
                   ? "workspace.sessionOrganization.unpinTab"
                   : "workspace.sessionOrganization.pinTab",
               )}
+            </ContextMenuItem>
+          ) : null}
+          {onJoinGroup ? (
+            <ContextMenuItem
+              leading={<ThemedLayers size={16} uniProps={mutedColorMapping} />}
+              onSelect={onJoinGroup}
+            >
+              {t("workspace.sessionOrganization.joinGroup")}
             </ContextMenuItem>
           ) : null}
           {tabMenuEntries.map((entry) => {
@@ -1163,6 +1192,7 @@ function ResolvedWorkspaceDesktopTabsRow({
 }: ResolvedWorkspaceDesktopTabsRowProps) {
   const { t } = useTranslation();
   const organization = useSessionOrganization(normalizedServerId, normalizedWorkspaceId);
+  const [joiningAgentId, setJoiningAgentId] = useState<string | null>(null);
   const organizeTabs = canOrganizeTabs(host, organization.supported);
   const organizationButton = useMemo(
     () => (organizeTabs ? <SessionOrganizationButton controller={organization} /> : null),
@@ -1520,6 +1550,7 @@ function ResolvedWorkspaceDesktopTabsRow({
           showDropIndicatorBefore={showDropIndicatorBefore}
           showDropIndicatorAfter={showDropIndicatorAfter}
           organization={host === "explorer" ? undefined : organization}
+          onJoinGroup={host === "explorer" ? undefined : setJoiningAgentId}
         />
       );
     },
@@ -1548,6 +1579,7 @@ function ResolvedWorkspaceDesktopTabsRow({
       organization,
       host,
       paneId,
+      setJoiningAgentId,
     ],
   );
 
@@ -1633,6 +1665,11 @@ function ResolvedWorkspaceDesktopTabsRow({
         />
       </View>
       {organizationButton}
+      <SessionJoinDialog
+        controller={organization}
+        agentId={joiningAgentId}
+        onClose={() => setJoiningAgentId(null)}
+      />
       <WorkspacePaneToolbarActions
         panePanelKinds={panePanelKinds}
         host={host}
@@ -1685,6 +1722,7 @@ function ResolvedDesktopTabChip({
   showDropIndicatorBefore,
   showDropIndicatorAfter,
   organization,
+  onJoinGroup,
 }: {
   serverId: string;
   workspaceId: string;
@@ -1713,6 +1751,7 @@ function ResolvedDesktopTabChip({
   showDropIndicatorBefore: boolean;
   showDropIndicatorAfter: boolean;
   organization?: SessionOrganizationController;
+  onJoinGroup?: (agentId: string) => void;
 }) {
   const { t } = useTranslation();
   const presentation = item.presentation;
@@ -1722,6 +1761,12 @@ function ResolvedDesktopTabChip({
       void organization.save(toggleSessionPin(organization.state, sessionKey(agentId)));
   }, [agentId, organization]);
   const canTogglePin = agentId && organization?.supported && organization.agentsById.has(agentId);
+  const canJoin = Boolean(
+    agentId &&
+      onJoinGroup &&
+      organization?.supported &&
+      !groupForAgent(organization.state, agentId),
+  );
   const resolvedTab = useMemo(
     () =>
       buildWorkspaceDesktopTabActions({
@@ -1795,6 +1840,7 @@ function ResolvedDesktopTabChip({
         dragHandleProps={dragHandleProps}
         fixed={item.fixed}
         onTogglePin={canTogglePin ? togglePin : undefined}
+        onJoinGroup={canJoin && agentId && onJoinGroup ? () => onJoinGroup(agentId) : undefined}
       />
       {showDropIndicatorAfter ? (
         <View style={[styles.tabDropIndicator, styles.tabDropIndicatorAfter]} />

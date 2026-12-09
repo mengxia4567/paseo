@@ -15,9 +15,14 @@ import {
 } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import {
+  addAgentToSessionGroup,
+  dissolveSessionGroup,
   readSessionOrganization,
   missingOrganizedTabs,
+  removeOrganizedAgents,
+  renameSessionGroup,
   SESSION_ORGANIZATION_KEY,
+  writeSessionGroup,
   type SessionOrganization,
 } from "./session-organization";
 
@@ -90,6 +95,46 @@ export function useSessionOrganization(serverId: string, workspaceId: string) {
     [client, pending, raw, t, toast, workspaceId],
   );
 
+  const renameGroup = useCallback(
+    (groupId: string, name: string) => save(renameSessionGroup(state, groupId, name)),
+    [save, state],
+  );
+  const dissolveGroup = useCallback(
+    (groupId: string) => save(dissolveSessionGroup(state, groupId)),
+    [save, state],
+  );
+  const addToGroup = useCallback(
+    (groupId: string, agentId: string) => save(addAgentToSessionGroup(state, groupId, agentId)),
+    [save, state],
+  );
+  const createGroup = useCallback(
+    (name: string, memberIds: string[]) =>
+      save(
+        writeSessionGroup(state, {
+          id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          name,
+          members: memberIds,
+        }),
+      ),
+    [save, state],
+  );
+  const renameAgent = useCallback(
+    async (agentId: string, name: string) => {
+      if (!client) return false;
+      await client.updateAgent(agentId, { name: name.trim() });
+      return true;
+    },
+    [client],
+  );
+  const forgetAgents = useCallback(
+    (agentIds: readonly string[]) => {
+      const next = removeOrganizedAgents(state, agentIds);
+      if (equal(next, state)) return Promise.resolve(true);
+      return save(next);
+    },
+    [save, state],
+  );
+
   const openAgent = useCallback(
     (agentId: string, paneId?: string) => {
       if (!workspaceKey || !agentsById.has(agentId)) return;
@@ -115,7 +160,22 @@ export function useSessionOrganization(serverId: string, workspaceId: string) {
     [agentsById, workspaceKey],
   );
 
-  return { supported, state, raw, pending, agents, agentsById, save, openAgent };
+  return {
+    supported,
+    state,
+    raw,
+    pending,
+    agents,
+    agentsById,
+    save,
+    openAgent,
+    renameGroup,
+    dissolveGroup,
+    addToGroup,
+    createGroup,
+    renameAgent,
+    forgetAgents,
+  };
 }
 
 export type SessionOrganizationController = ReturnType<typeof useSessionOrganization>;

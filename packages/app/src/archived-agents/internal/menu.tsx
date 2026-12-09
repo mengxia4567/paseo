@@ -1,7 +1,8 @@
 import { useCallback, useMemo, type ReactElement } from "react";
-import { Text } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import ArchiveRestore from "lucide-react-native/icons/archive-restore";
+import Trash2 from "lucide-react-native/icons/trash-2";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import {
   DropdownMenuHint,
@@ -16,6 +17,7 @@ import { COMMAND_CENTER_ARCHIVED_AGENTS_SUBLIST_ID } from "@/command-center/subl
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { formatCompactTimeAgo } from "@/utils/time";
 import type { ArchivedAgent } from "./fetch";
+import { useDeleteArchivedAgents } from "./delete";
 import { openArchivedAgent } from "./open";
 import {
   useArchivedAgents,
@@ -27,6 +29,7 @@ import {
 export const ARCHIVED_AGENTS_MENU_LIMIT = 5;
 const PAGE_ID = "archived-agents";
 const ThemedArchiveRestore = withUnistyles(ArchiveRestore);
+const ThemedTrash = withUnistyles(Trash2, (theme) => ({ color: theme.colors.foregroundMuted }));
 const TRIGGER_ICON = (
   <ThemedArchiveRestore size={16} uniProps={(theme) => ({ color: theme.colors.foregroundMuted })} />
 );
@@ -38,9 +41,16 @@ export function showAllArchivedAgents(): void {
     .setCommandCenterOpen(true, { sublistId: COMMAND_CENTER_ARCHIVED_AGENTS_SUBLIST_ID });
 }
 
-function ArchivedAgentRow({ agent }: { agent: ArchivedAgent }) {
+function ArchivedAgentRow({
+  agent,
+  onDelete,
+}: {
+  agent: ArchivedAgent;
+  onDelete: (agent: ArchivedAgent) => void;
+}) {
   const { t } = useTranslation();
   const open = useCallback(() => openArchivedAgent(agent), [agent]);
+  const remove = useCallback(() => onDelete(agent), [agent, onDelete]);
   const Icon = getCommandCenterIcon(useProviderIcon(agent.provider, agent.serverId));
   const leading = useMemo(() => <Icon size={16} />, [Icon]);
   const trailing = useMemo(
@@ -52,14 +62,28 @@ function ArchivedAgentRow({ agent }: { agent: ArchivedAgent }) {
     [agent.archivedAt],
   );
   return (
-    <DropdownMenuItem
-      testID={`archived-agents-menu-agent-${agent.id}`}
-      leading={leading}
-      trailing={trailing}
-      onSelect={open}
-    >
-      {agent.title || t("agentList.fallbackTitle")}
-    </DropdownMenuItem>
+    <View style={styles.agentRow}>
+      <View style={styles.agentRowMain}>
+        <DropdownMenuItem
+          testID={`archived-agents-menu-agent-${agent.id}`}
+          leading={leading}
+          trailing={trailing}
+          onSelect={open}
+        >
+          {agent.title || t("agentList.fallbackTitle")}
+        </DropdownMenuItem>
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t("archivedAgents.deleteAction")}
+        hitSlop={8}
+        onPress={remove}
+        style={styles.trash}
+        testID={`archived-agents-menu-delete-${agent.id}`}
+      >
+        <ThemedTrash size={16} />
+      </Pressable>
+    </View>
   );
 }
 
@@ -72,6 +96,13 @@ function ArchivedAgentsPage({ serverId, workspaceId }: WorkspaceRef) {
     pageSize: ARCHIVED_AGENTS_MENU_LIMIT,
     enabled: true,
   });
+  const removeAgents = useDeleteArchivedAgents(workspace);
+  const deleteAgent = useCallback(
+    (agent: ArchivedAgent) => {
+      void removeAgents([{ id: agent.id, name: agent.title || t("agentList.fallbackTitle") }]);
+    },
+    [removeAgents, t],
+  );
   if (list.error) {
     return (
       <DropdownMenuHint testID="archived-agents-menu-error">
@@ -89,7 +120,7 @@ function ArchivedAgentsPage({ serverId, workspaceId }: WorkspaceRef) {
   return (
     <>
       {list.agents.map((agent) => (
-        <ArchivedAgentRow key={agent.id} agent={agent} />
+        <ArchivedAgentRow key={agent.id} agent={agent} onDelete={deleteAgent} />
       ))}
       <DropdownMenuSeparator />
       <DropdownMenuItem testID="archived-agents-menu-show-all" onSelect={showAllArchivedAgents}>
@@ -142,5 +173,19 @@ const styles = StyleSheet.create((theme) => ({
   time: {
     fontSize: theme.fontSize.sm,
     color: theme.colors.foregroundMuted,
+  },
+  agentRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  agentRowMain: {
+    flex: 1,
+    minWidth: 0,
+  },
+  trash: {
+    width: 32,
+    height: 32,
+    alignItems: "center",
+    justifyContent: "center",
   },
 }));
