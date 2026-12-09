@@ -297,6 +297,7 @@ function AutocompleteRows({
     ),
     [isCompact, onSelect, selectedRow],
   );
+  const listStyle = useMemo(() => [styles.scrollView, { maxHeight }], [maxHeight]);
 
   return (
     <FlatList
@@ -308,6 +309,7 @@ function AutocompleteRows({
       // The first commit fills the tallest popover, so the popover never opens short and grows.
       initialNumToRender={Math.ceil(maxHeight / ROW_MIN_HEIGHT) + 1}
       removeClippedSubviews={false}
+      nestedScrollEnabled
       viewabilityConfig={reveal.viewabilityConfig}
       onViewableItemsChanged={reveal.onViewableItemsChanged}
       onLayout={reveal.onLayout}
@@ -316,7 +318,7 @@ function AutocompleteRows({
       // The list's padding. As a header and footer it counts in the list's own scroll positions.
       ListHeaderComponent={ListPadding}
       ListFooterComponent={ListPadding}
-      style={styles.scrollView}
+      style={listStyle}
       keyboardShouldPersistTaps="always"
     />
   );

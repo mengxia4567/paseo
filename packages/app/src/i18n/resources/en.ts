@@ -551,6 +551,13 @@ export const en = {
       sessions: "Sessions",
       files: "Files",
       noSessions: "No matching sessions",
+      projectScope: "Project · {{name}}",
+      workspaceScope: "Workspace · {{name}}",
+      chooseProject: "Choose a project",
+      currentProject: "Current project",
+      currentWorkspace: "Current workspace",
+      noProjects: "No matching projects",
+      noWorkspaces: "No matching workspaces",
       referenceUnavailable: "Could not read “{{name}}”. Remove the reference or try again.",
     },
     route: {

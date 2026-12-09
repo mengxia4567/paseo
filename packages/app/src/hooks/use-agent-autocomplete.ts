@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
+import equal from "fast-deep-equal";
+import { useStoreWithEqualityFn } from "zustand/traditional";
 import type { AutocompleteOption, AutocompleteStatus } from "@/components/ui/autocomplete";
 import { findHighlightRanges } from "@/components/ui/highlighted-text-segments";
 import {
@@ -12,7 +14,21 @@ import {
 } from "@/agent-commands";
 import { orderAutocompleteOptions } from "@/components/ui/autocomplete-utils";
 import { useAutocomplete } from "./use-autocomplete";
-import { useSessionStore } from "@/stores/session-store";
+import { useSessionStore, type Agent, type SessionState } from "@/stores/session-store";
+import {
+  backSessionMentionPicker,
+  buildSessionMentionLists,
+  initialSessionMentionPicker,
+  openSessionMentionProjects,
+  openSessionMentionWorkspaces,
+  selectSessionMentionProject,
+  selectSessionMentionWorkspace,
+  sessionMentionOptionsPosition,
+  type MentionProjectInput,
+  type MentionSessionInput,
+  type MentionWorkspaceInput,
+  type SessionMentionPanel,
+} from "@/composer/session-mention";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { pluginDisplayName, usePluginList } from "@/plugins/plugin-list";
@@ -20,7 +36,6 @@ import { resolveProviderLabel } from "@/utils/provider-definitions";
 import { CLIENT_SLASH_COMMANDS, type ClientSlashCommand } from "@/client-slash-commands";
 import type { PluginClientSlashCommand } from "@/plugins/client-slash-commands";
 import { mergeSlashCommandSources } from "@/plugins/client-slash-commands/model";
-import { useWorkspaceSessions } from "@/workspace-tabs/use-session-organization";
 import { useHostFeature } from "@/runtime/host-features";
 import {
   applySlashCommandReplacement,
@@ -43,7 +58,7 @@ interface UseAgentAutocompleteInput {
   agentId: string;
   workspaceId?: string | null;
   referencedAgentIds?: readonly string[];
-  onSelectSession?: (id: string, title: string) => void;
+  onSelectSession?: (id: string, title: string, workspaceId: string) => void;
   draft?: DraftCommandTarget;
   onAutocompleteApplied?: () => void;
   onClientSlashCommand?: (command: ClientSlashCommand) => void;
@@ -69,7 +84,17 @@ type AgentAutocompleteOption =
       command: PluginClientSlashCommand;
     })
   | (AutocompleteOption & { type: "provider_command" })
-  | (AutocompleteOption & { type: "workspace_session"; agentId: string })
+  | (AutocompleteOption & {
+      type: "workspace_session";
+      agentId: string;
+      workspaceId: string;
+    })
+  | (AutocompleteOption & { type: "mention_project"; projectId: string })
+  | (AutocompleteOption & {
+      type: "mention_workspace";
+      projectId: string;
+      workspaceId: string;
+    })
   | (AutocompleteOption & {
       type: "workspace_entry";
       entryPath: string;
@@ -86,6 +111,15 @@ interface AgentAutocompleteResult {
   onKeyPress: (event: AgentAutocompleteKeyPressEvent) => boolean;
   mentionSource?: "sessions" | "files";
   setMentionSource: (source: "sessions" | "files") => void;
+  mentionScope?: {
+    panel: SessionMentionPanel;
+    projectTitle: string;
+    workspaceTitle: string;
+    pendingProjectTitle: string;
+    onOpenProjects: () => void;
+    onOpenWorkspaces: () => void;
+    onBack: () => void;
+  };
 }
 
 interface AgentAutocompleteSnapshot {
@@ -500,6 +534,63 @@ function resolveCommandsEmptyText(args: {
   return args.t("agentAutocomplete.noCommands");
 }
 
+interface MentionDirectory {
+  projects: MentionProjectInput[];
+  workspaces: MentionWorkspaceInput[];
+  sessions: MentionSessionInput[];
+  currentProjectId: string | null;
+}
+
+const EMPTY_MENTION_DIRECTORY: MentionDirectory = {
+  projects: [],
+  workspaces: [],
+  sessions: [],
+  currentProjectId: null,
+};
+
+function agentIsInternal(agent: Agent): boolean {
+  return (agent as Agent & { internal?: boolean }).internal === true;
+}
+
+/** One host's projects, workspaces, and sessions. Other hosts stay out of this map. */
+function readMentionDirectory(
+  session: SessionState | undefined,
+  currentWorkspaceId: string | null | undefined,
+): MentionDirectory {
+  if (!session) return EMPTY_MENTION_DIRECTORY;
+  const workspaceId = currentWorkspaceId?.trim() || null;
+  return {
+    currentProjectId: workspaceId ? (session.workspaces.get(workspaceId)?.projectId ?? null) : null,
+    projects: [...session.projects.values()].map((project) => ({
+      id: project.projectId,
+      title: project.projectCustomName?.trim() || project.projectDisplayName,
+    })),
+    workspaces: [...session.workspaces.values()].map((workspace) => ({
+      id: workspace.id,
+      projectId: workspace.projectId,
+      title: workspace.title?.trim() || workspace.name,
+      background: workspace.background === true,
+      archiving: Boolean(workspace.archivingAt),
+    })),
+    sessions: [...session.agents.values()].map((agent) => ({
+      id: agent.id,
+      title: agent.title,
+      workspaceId: agent.workspaceId,
+      archived: Boolean(agent.archivedAt),
+      background: agent.background === true,
+      internal: agentIsInternal(agent),
+      parentAgentId: agent.parentAgentId,
+      lastUserMessageAt: agent.lastUserMessageAt?.getTime() ?? null,
+    })),
+  };
+}
+
+function sessionMentionEmptyMessage(panel: SessionMentionPanel, t: TFunction): string {
+  if (panel === "projects") return t("workspace.sessionOrganization.noProjects");
+  if (panel === "workspaces") return t("workspace.sessionOrganization.noWorkspaces");
+  return t("workspace.sessionOrganization.noSessions");
+}
+
 function useWorkspaceMentionOptions(
   input: UseAgentAutocompleteInput,
   fileFilterQuery: string,
@@ -508,49 +599,207 @@ function useWorkspaceMentionOptions(
 ) {
   const { serverId, agentId, workspaceId, referencedAgentIds, onSelectSession } = input;
   const supportsReferences = useHostFeature(serverId, "workspaceSessionReferences");
-  const sessions = useWorkspaceSessions(
-    serverId,
-    supportsReferences && showFileAutocomplete ? workspaceId : null,
+  const [explicitMentionSource, setExplicitMentionSource] = useState<"sessions" | "files">();
+  const [picker, setPicker] = useState(initialSessionMentionPicker);
+  const [menuOpen, setMenuOpen] = useState(showFileAutocomplete);
+  // Each open starts at the composer's project and workspace. Closing forgets the last browse.
+  if (menuOpen !== showFileAutocomplete) {
+    setMenuOpen(showFileAutocomplete);
+    setPicker(initialSessionMentionPicker());
+    if (!showFileAutocomplete) setExplicitMentionSource(undefined);
+  }
+  const directory = useStoreWithEqualityFn(
+    useSessionStore,
+    (state) => readMentionDirectory(state.sessions[serverId], workspaceId),
+    equal,
   );
-  const [explicitMentionSource, setMentionSource] = useState<"sessions" | "files">();
-  useEffect(() => {
-    if (!showFileAutocomplete) setMentionSource(undefined);
-  }, [showFileAutocomplete]);
-  const sessionOptions = useMemo((): AgentAutocompleteOption[] => {
+  const excludeSessionIds = useMemo(() => {
+    const ids = new Set(referencedAgentIds ?? []);
+    if (agentId) ids.add(agentId);
+    return ids;
+  }, [agentId, referencedAgentIds]);
+  const lists = useMemo(
+    () =>
+      buildSessionMentionLists({
+        projects: directory.projects,
+        workspaces: directory.workspaces,
+        sessions: directory.sessions,
+        currentProjectId: directory.currentProjectId,
+        currentWorkspaceId: workspaceId ?? null,
+        scopeProjectId: picker.projectId,
+        scopeWorkspaceId: picker.workspaceId,
+        pendingProjectId: picker.pendingProjectId,
+        excludeSessionIds,
+        query: fileFilterQuery,
+      }),
+    [directory, excludeSessionIds, fileFilterQuery, picker, workspaceId],
+  );
+  const scopeOptions = useMemo((): AgentAutocompleteOption[] => {
     if (!onSelectSession || !showFileAutocomplete) return [];
-    const query = fileFilterQuery.toLowerCase();
-    return sessions
-      .filter(
-        ({ id, title }) =>
-          id !== agentId &&
-          !referencedAgentIds?.includes(id) &&
-          (title.toLowerCase().includes(query) || id.toLowerCase().startsWith(query)),
-      )
-      .slice(0, 8)
-      .map(({ id, title }) => ({
-        type: "workspace_session",
-        id: `session:${id}`,
-        agentId: id,
-        label: title,
-        description: id.slice(0, 8),
-        icon: "session",
-        tag: t("workspace.sessionOrganization.session"),
+    if (picker.panel === "projects") {
+      return lists.projects.map((project) => ({
+        type: "mention_project" as const,
+        id: `project:${project.id}`,
+        projectId: project.id,
+        label: project.title,
+        description: project.current
+          ? t("workspace.sessionOrganization.currentProject")
+          : project.id.slice(0, 8),
+        icon: "directory" as const,
       }));
-  }, [
-    agentId,
-    fileFilterQuery,
-    onSelectSession,
-    referencedAgentIds,
-    sessions,
-    showFileAutocomplete,
-    t,
-  ]);
+    }
+    if (picker.panel === "workspaces" && picker.pendingProjectId) {
+      const projectId = picker.pendingProjectId;
+      return lists.workspaces.map((workspace) => ({
+        type: "mention_workspace" as const,
+        id: `workspace:${workspace.id}`,
+        projectId,
+        workspaceId: workspace.id,
+        label: workspace.title,
+        description: workspace.current
+          ? t("workspace.sessionOrganization.currentWorkspace")
+          : workspace.id.slice(0, 8),
+        icon: "directory" as const,
+      }));
+    }
+    if (!lists.workspaceId) return [];
+    const sourceWorkspaceId = lists.workspaceId;
+    return lists.sessions.map((item) => ({
+      type: "workspace_session" as const,
+      id: `session:${item.id}`,
+      agentId: item.id,
+      workspaceId: sourceWorkspaceId,
+      label: item.title,
+      description: item.description,
+      icon: "session" as const,
+      tag: t("workspace.sessionOrganization.session"),
+    }));
+  }, [lists, onSelectSession, picker.panel, picker.pendingProjectId, showFileAutocomplete, t]);
+  const emptyMessage = sessionMentionEmptyMessage(picker.panel, t);
   const canReference =
     supportsReferences && Boolean(workspaceId && onSelectSession) && showFileAutocomplete;
-  const mentionSource = canReference
-    ? (explicitMentionSource ?? (sessionOptions.length ? "sessions" : "files"))
-    : undefined;
-  return { mentionSource, sessionOptions, setMentionSource };
+  // Open on sessions even when this workspace has none, so project and workspace controls
+  // stay available. Files remain one tap away.
+  const mentionSource = canReference ? (explicitMentionSource ?? "sessions") : undefined;
+  const setMentionSource = useCallback((source: "sessions" | "files") => {
+    setExplicitMentionSource(source);
+    setPicker((current) =>
+      current.panel === "sessions"
+        ? current
+        : { ...current, panel: "sessions", pendingProjectId: null },
+    );
+  }, []);
+  const openProjects = useCallback(() => {
+    setPicker((current) => openSessionMentionProjects(current));
+  }, []);
+  const openWorkspaces = useCallback(() => {
+    setPicker((current) => openSessionMentionWorkspaces(current, lists.projectId));
+  }, [lists.projectId]);
+  const chooseProject = useCallback((projectId: string) => {
+    setPicker((current) => selectSessionMentionProject(current, projectId));
+  }, []);
+  const chooseWorkspace = useCallback((projectId: string, nextWorkspaceId: string) => {
+    setPicker((current) => selectSessionMentionWorkspace(current, projectId, nextWorkspaceId));
+  }, []);
+  const goBack = useCallback(() => {
+    const next = backSessionMentionPicker(picker);
+    if (next === picker) return false;
+    setPicker(next);
+    return true;
+  }, [picker]);
+  const mentionScope = useMemo(
+    () =>
+      mentionSource === "sessions"
+        ? {
+            panel: picker.panel,
+            projectTitle: lists.projectTitle,
+            workspaceTitle: lists.workspaceTitle,
+            pendingProjectTitle: lists.pendingProjectTitle,
+            onOpenProjects: openProjects,
+            onOpenWorkspaces: openWorkspaces,
+            onBack: () => {
+              goBack();
+            },
+          }
+        : undefined,
+    [
+      goBack,
+      lists.pendingProjectTitle,
+      lists.projectTitle,
+      lists.workspaceTitle,
+      mentionSource,
+      openProjects,
+      openWorkspaces,
+      picker.panel,
+    ],
+  );
+  const scopeKey = `${picker.panel}:${lists.projectId ?? ""}:${lists.workspaceId ?? ""}`;
+  return {
+    mentionSource,
+    scopeOptions,
+    emptyMessage,
+    mentionScope,
+    setMentionSource,
+    chooseProject,
+    chooseWorkspace,
+    goBack,
+    panel: picker.panel,
+    scopeKey,
+  };
+}
+
+function applyFileMentionSelection(args: {
+  selected: AgentAutocompleteOption;
+  text: string;
+  mention: FileMentionRange;
+  setUserInput: (nextValue: string) => void;
+  onAutocompleteApplied?: () => void;
+  onSelectSession?: (id: string, title: string, workspaceId: string) => void;
+  chooseProject: (projectId: string) => void;
+  chooseWorkspace: (projectId: string, workspaceId: string) => void;
+}): void {
+  const { selected, mention } = args;
+  if (selected.type === "mention_project") {
+    args.chooseProject(selected.projectId);
+    args.onAutocompleteApplied?.();
+    return;
+  }
+  if (selected.type === "mention_workspace") {
+    args.chooseWorkspace(selected.projectId, selected.workspaceId);
+    args.onAutocompleteApplied?.();
+    return;
+  }
+  if (selected.type === "workspace_session") {
+    const { start, end } = mention;
+    args.setUserInput(args.text.slice(0, start) + args.text.slice(end));
+    args.onSelectSession?.(selected.agentId, selected.label, selected.workspaceId);
+    args.onAutocompleteApplied?.();
+    return;
+  }
+  if (selected.type !== "workspace_entry") return;
+  args.setUserInput(
+    applyFileMentionReplacement({
+      text: args.text,
+      mention,
+      relativePath: selected.entryPath,
+    }),
+  );
+  args.onAutocompleteApplied?.();
+}
+
+function resolveAutocompleteEscape(args: {
+  mode: AutocompleteMode;
+  mentionSource?: "sessions" | "files";
+  panel: SessionMentionPanel;
+  commandAtStart: boolean;
+  goBack: () => boolean;
+  clearCommand: () => void;
+}): (() => void) | undefined {
+  if (args.mode === "file" && args.mentionSource === "sessions" && args.panel !== "sessions") {
+    return args.goBack;
+  }
+  if (args.mode === "command" && args.commandAtStart) return args.clearCommand;
+  return undefined;
 }
 
 export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAutocompleteResult {
@@ -580,12 +829,18 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
   );
   const showFileAutocomplete = activeFileMention !== null;
   const fileFilterQuery = activeFileMention?.query ?? "";
-  const { mentionSource, sessionOptions, setMentionSource } = useWorkspaceMentionOptions(
-    input,
-    fileFilterQuery,
-    showFileAutocomplete,
-    t,
-  );
+  const {
+    mentionSource,
+    scopeOptions,
+    emptyMessage,
+    mentionScope,
+    setMentionSource,
+    chooseProject,
+    chooseWorkspace,
+    goBack,
+    panel,
+    scopeKey,
+  } = useWorkspaceMentionOptions(input, fileFilterQuery, showFileAutocomplete, t);
   const [debouncedFileFilterQuery, setDebouncedFileFilterQuery] = useState(fileFilterQuery);
 
   useEffect(() => {
@@ -707,10 +962,8 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     if (mode === "file") {
       if (mentionSource === "sessions")
         return {
-          options: sessionOptions,
-          status: sessionOptions.length
-            ? null
-            : { kind: "empty", message: t("workspace.sessionOrganization.noSessions") },
+          options: scopeOptions,
+          status: scopeOptions.length ? null : { kind: "empty", message: emptyMessage },
         };
       return resolveFileMenu({
         options: buildOptions,
@@ -742,6 +995,7 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     fileSuggestionsQuery.isLoading,
     fileSuggestionsQuery.isPending,
     isDraftContext,
+    emptyMessage,
     isVisible,
     mode,
     mentionSource,
@@ -749,7 +1003,7 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     pluginNames,
     providerLabel,
     retryCommands,
-    sessionOptions,
+    scopeOptions,
     t,
   ]);
 
@@ -796,23 +1050,21 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       }
 
       if (!current.fileMention) return;
-      if (selected.type === "workspace_session") {
-        const { start, end } = current.fileMention;
-        setUserInput(current.text.slice(0, start) + current.text.slice(end));
-        onSelectSession?.(selected.agentId, selected.label);
-        onAutocompleteApplied?.();
-        return;
-      }
-      const nextInput = applyFileMentionReplacement({
+      applyFileMentionSelection({
+        selected,
         text: current.text,
         mention: current.fileMention,
-        relativePath: selected.entryPath,
+        setUserInput,
+        onAutocompleteApplied,
+        onSelectSession,
+        chooseProject,
+        chooseWorkspace,
       });
-      setUserInput(nextInput);
-      onAutocompleteApplied?.();
     },
     [
       canExecuteClientSlashCommand,
+      chooseProject,
+      chooseWorkspace,
       onAutocompleteApplied,
       onClientSlashCommand,
       onSelectSession,
@@ -849,12 +1101,23 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
   const { selectedIndex, onKeyPress } = useAutocomplete({
     isVisible,
     options,
-    query: resolveAutocompleteQuery(mode, commandFilterQuery, fileFilterQuery, mentionSource),
+    query: resolveAutocompleteQuery(
+      mode,
+      commandFilterQuery,
+      fileFilterQuery,
+      mentionSource,
+      scopeKey,
+    ),
     onSelectOption: selectOptionFromKeyPress,
-    onEscape:
-      mode === "command" && activeSlashCommand?.position === "start"
-        ? () => setUserInput("")
-        : undefined,
+    optionsPosition: sessionAutocompletePosition(mode, mentionSource),
+    onEscape: resolveAutocompleteEscape({
+      mode,
+      mentionSource,
+      panel,
+      commandAtStart: activeSlashCommand?.position === "start",
+      goBack,
+      clearCommand: () => setUserInput(""),
+    }),
   });
 
   return {
@@ -866,7 +1129,16 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     onKeyPress,
     mentionSource,
     setMentionSource,
+    mentionScope,
   };
+}
+
+function sessionAutocompletePosition(
+  mode: AutocompleteMode,
+  mentionSource?: "sessions" | "files",
+): "below-input" | undefined {
+  if (mode === "file" && mentionSource === "sessions") return sessionMentionOptionsPosition();
+  return undefined;
 }
 
 function resolveAutocompleteQuery(
@@ -874,6 +1146,7 @@ function resolveAutocompleteQuery(
   commandQuery: string,
   fileQuery: string,
   source?: "sessions" | "files",
+  scopeKey?: string,
 ) {
-  return mode === "command" ? commandQuery : `${source ?? "files"}:${fileQuery}`;
+  return mode === "command" ? commandQuery : `${source ?? "files"}:${scopeKey ?? ""}:${fileQuery}`;
 }

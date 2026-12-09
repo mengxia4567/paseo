@@ -550,6 +550,13 @@ export const zhCN: TranslationResources = {
       sessions: "会话",
       files: "文件",
       noSessions: "没有匹配的会话",
+      projectScope: "项目 · {{name}}",
+      workspaceScope: "工作区 · {{name}}",
+      chooseProject: "选择项目",
+      currentProject: "当前项目",
+      currentWorkspace: "当前工作区",
+      noProjects: "没有匹配的项目",
+      noWorkspaces: "没有匹配的工作区",
       referenceUnavailable: "无法读取「{{name}}」。请移除引用或重试。",
     },
     route: {
