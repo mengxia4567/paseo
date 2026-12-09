@@ -140,4 +140,23 @@ describe("redirectIfArchivingActiveWorkspace", () => {
 
     expect(routes).toEqual(["/new?serverId=server-1&dir=%2Frepo&name=Project&projectId=project-1"]);
   });
+
+  it("returns to the host root when the open workspace is no longer in the active list", () => {
+    const { deps, routes } = createFakeRouter([
+      workspace({ id: "main", workspaceKind: "local_checkout" }),
+    ]);
+
+    expect(
+      redirectIfArchivingActiveWorkspace(
+        {
+          serverId: "server-1",
+          workspaceId: "archived-feature",
+          activeWorkspaceSelection: { serverId: "server-1", workspaceId: "archived-feature" },
+        },
+        deps,
+      ),
+    ).toBe(true);
+
+    expect(routes).toEqual(["/h/server-1"]);
+  });
 });

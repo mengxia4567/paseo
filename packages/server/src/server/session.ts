@@ -268,6 +268,7 @@ import {
   unarchiveWorkspaceAgents,
 } from "./workspace-archive-service.js";
 import { listArchivedWorkspaces } from "./workspace-archive-list.js";
+import { deleteArchivedWorkspace } from "./workspace-archive-deletion.js";
 import { renameCurrentBranch as renameCurrentBranchDefault } from "../utils/checkout-git.js";
 import {
   createGitMutationService,
@@ -773,6 +774,7 @@ interface ArchivedRecordSnapshot {
 interface WorkspaceUpdateOptions {
   removedProjectId?: string;
   optimisticStatus?: WorkspaceDescriptorPayload["status"];
+  removedArchive?: boolean;
 }
 
 function resolveDirectorySync(service: DirectorySyncService | undefined): DirectorySyncService {
@@ -1205,11 +1207,15 @@ export class Session {
           if (candidate.workspaceId === excludeWorkspaceId) continue;
           if (!matchesCheckout(candidate.worktreeRoot ?? candidate.cwd)) continue;
           if ((candidate.worktreeManagerPluginId ?? null) === worktreeManagerPluginId) continue;
-          const { worktreeManagerPluginId: _previous, ...withoutManager } = candidate;
-          const updated: PersistedWorkspaceRecord = worktreeManagerPluginId
-            ? { ...withoutManager, worktreeManagerPluginId, updatedAt: timestamp }
-            : { ...withoutManager, updatedAt: timestamp };
-          await this.workspaceRegistry.upsert(updated);
+          await this.workspaceRegistry.update(candidate.workspaceId, (current) => {
+            if (!matchesCheckout(current.worktreeRoot ?? current.cwd)) return current;
+            if ((current.worktreeManagerPluginId ?? null) === worktreeManagerPluginId)
+              return current;
+            const { worktreeManagerPluginId: _previous, ...withoutManager } = current;
+            return worktreeManagerPluginId
+              ? { ...withoutManager, worktreeManagerPluginId, updatedAt: timestamp }
+              : { ...withoutManager, updatedAt: timestamp };
+          });
         }
       },
     });
@@ -2203,10 +2209,11 @@ export class Session {
         return;
       }
       await this.agentUpdates.flushPendingUpdates();
-      await this.emitWorkspaceUpdatesForWorkspaceIds(
-        [mutation.workspaceId],
-        mutation.expectsInitialAgent ? { optimisticStatus: "running" } : undefined,
-      );
+      const options: WorkspaceUpdateOptions = {};
+      if (mutation.expectsInitialAgent) options.optimisticStatus = "running";
+      if (mutation.kind === "remove" && mutation.workspace?.archivedAt)
+        options.removedArchive = true;
+      await this.emitWorkspaceUpdatesForWorkspaceIds([mutation.workspaceId], options);
     } catch (error) {
       this.sessionLogger.warn(
         { err: error, workspaceId: mutation.workspaceId, mutationKind: mutation.kind },
@@ -3884,6 +3891,8 @@ export class Session {
         return this.handleWorkspaceRecoveryRestoreRequest(msg);
       case "workspace.archive.undo.request":
         return this.handleWorkspaceArchiveUndoRequest(msg);
+      case "workspace.archive.delete.request":
+        return this.handleWorkspaceArchiveDeleteRequest(msg);
       case "workspace.clear_attention.request":
         return this.handleWorkspaceClearAttentionRequest(msg);
       case "workspace.mark_unread.request":
@@ -4327,6 +4336,11 @@ export class Session {
       this.agentManager,
       matched.id,
     );
+    // Deletion may have won the agent's lifecycle lane after the provider lookup. A resume
+    // from that stale record would create a new agent attached to the deleted workspace.
+    if (!didUnarchive && !(await this.agentStorage.get(matched.id))) {
+      throw new Error(`Agent ${matched.id} no longer exists`);
+    }
     return {
       record: matched,
       didUnarchive,
@@ -5630,13 +5644,17 @@ export class Session {
       if (!normalized.cwd) {
         throw new Error("Import requires cwd from the selected provider session");
       }
-      const { snapshot, timelineSize, createdWorkspace } = await importProviderSession({
-        request: normalized,
-        workspaceProvisioning: this.workspaceProvisioning,
-        agentManager: this.agentManager,
-        agentStorage: this.agentStorage,
-        logger: this.sessionLogger,
-      });
+      const { snapshot, timelineSize, createdWorkspace } = await this.withCheckoutForDirectory(
+        normalized.cwd,
+        () =>
+          importProviderSession({
+            request: normalized,
+            workspaceProvisioning: this.workspaceProvisioning,
+            agentManager: this.agentManager,
+            agentStorage: this.agentStorage,
+            logger: this.sessionLogger,
+          }),
+      );
       if (createdWorkspace) {
         await this.registerWorkspaceForImportedAgent(createdWorkspace);
       }
@@ -7397,6 +7415,7 @@ export class Session {
     return {
       optimisticStatus: incoming.optimisticStatus ?? existing.optimisticStatus,
       removedProjectId: incoming.removedProjectId ?? existing.removedProjectId,
+      removedArchive: incoming.removedArchive ?? existing.removedArchive,
     };
   }
 
@@ -7509,7 +7528,7 @@ export class Session {
       const lastEmitted = subscription.lastEmittedByWorkspaceId.get(workspaceId);
       this.workspaceGitObserver.recordDescriptorState(workspaceId, nextWorkspace);
       if (!nextWorkspace) {
-        if (this.shouldSkipWorkspaceRemoval(lastEmitted, options?.removedProjectId)) {
+        if (this.shouldSkipWorkspaceRemoval(lastEmitted, options)) {
           continue;
         }
         if (this.workspaceUpdatesSubscriptions.get(subscription.subscriptionId) !== subscription) {
@@ -7570,8 +7589,10 @@ export class Session {
 
   private shouldSkipWorkspaceRemoval(
     lastEmitted: WorkspaceUpdatePayload | undefined,
-    removedProjectId: string | undefined,
+    options: WorkspaceUpdateOptions | undefined,
   ): boolean {
+    if (options?.removedArchive) return false;
+    const removedProjectId = options?.removedProjectId;
     if (lastEmitted?.kind === "remove") {
       return !removedProjectId || lastEmitted.removedProjectId === removedProjectId;
     }
@@ -9215,6 +9236,59 @@ export class Session {
           workspaceId: request.workspaceId,
           accepted: false,
           error: getErrorMessageOr(error, "Failed to undo the workspace archive"),
+        },
+      });
+    }
+  }
+
+  private async handleWorkspaceArchiveDeleteRequest(
+    request: Extract<SessionInboundMessage, { type: "workspace.archive.delete.request" }>,
+  ): Promise<void> {
+    try {
+      // Opening or importing from the backing directory can also unarchive this workspace.
+      await this.workspaceArchiveOperations.deleteArchived(
+        request.workspaceId,
+        request.archivedAt,
+        () =>
+          this.withWorkspaceCheckout(request.workspaceId, async () => {
+            await deleteArchivedWorkspace(
+              {
+                getWorkspace: (workspaceId) => this.workspaceRegistry.get(workspaceId),
+                listAgentRecords: (workspaceId) => this.agentStorage.listByWorkspace(workspaceId),
+                deleteArchivedAgent: (agentId, expected) =>
+                  this.agentManager.deleteArchivedAgent(agentId, expected),
+                notifyAgentRemoved: (agent) => this.agentManager.notifyAgentRemoved(agent),
+                removeWorkspaceRecord: (workspaceId) => this.workspaceRegistry.remove(workspaceId),
+                sessionLogger: this.sessionLogger,
+              },
+              {
+                workspaceId: request.workspaceId,
+                expectedArchivedAt: request.archivedAt,
+              },
+            );
+          }),
+      );
+      this.emit({
+        type: "workspace.archive.delete.response",
+        payload: {
+          requestId: request.requestId,
+          workspaceId: request.workspaceId,
+          accepted: true,
+          error: null,
+        },
+      });
+    } catch (error) {
+      this.sessionLogger.warn(
+        { err: error, workspaceId: request.workspaceId, requestId: request.requestId },
+        "session: workspace.archive.delete.request rejected",
+      );
+      this.emit({
+        type: "workspace.archive.delete.response",
+        payload: {
+          requestId: request.requestId,
+          workspaceId: request.workspaceId,
+          accepted: false,
+          error: getErrorMessageOr(error, "Failed to delete the archived workspace"),
         },
       });
     }

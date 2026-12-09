@@ -251,6 +251,33 @@ describe("AgentStorage", () => {
     expect(await reloaded.lastUserMessageAtByWorkspace(["two"])).toEqual(new Map());
   });
 
+  test("a failed permanent removal leaves the agent available for retry", async () => {
+    const record = {
+      id: "archived-agent",
+      provider: "codex",
+      cwd: tmpDir,
+      workspaceId: "workspace",
+      archivedAt: "2026-01-01T00:00:00.000Z",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      labels: {},
+    };
+    await storage.upsert(record);
+    const [projectDirectory] = await fs.readdir(storagePath);
+    const recordPath = path.join(storagePath, projectDirectory, `${record.id}.json`);
+    await fs.rename(recordPath, `${recordPath}.saved`);
+    await fs.mkdir(recordPath);
+
+    await expect(storage.remove(record.id, { requireDiskRemoval: true })).rejects.toThrow();
+    expect(await storage.get(record.id)).toMatchObject(record);
+
+    await fs.rmdir(recordPath);
+    await fs.rename(`${recordPath}.saved`, recordPath);
+    await storage.remove(record.id, { requireDiskRemoval: true });
+    const reloaded = new AgentStorage(storagePath, createTestLogger());
+    expect(await reloaded.get(record.id)).toBeNull();
+  });
+
   test("single-agent lookups keep allocations bounded with a large stored history", async () => {
     await fs.mkdir(storagePath, { recursive: true });
     const record = {

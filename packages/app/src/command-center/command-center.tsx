@@ -40,9 +40,13 @@ import { resolveAgentLabel } from "@/agent-presentation";
 import {
   ARCHIVED_WORKSPACES_LIST_LIMIT,
   openArchivedWorkspace,
+  toArchivedWorkspaceDeleteTarget,
+  useArchivedWorkspaceDeletionMap,
   useArchivedWorkspaces,
   useArchivedWorkspaceSearch,
+  useDeleteArchivedWorkspace,
   type ArchivedWorkspace,
+  type ArchivedWorkspaceDeleteTarget,
 } from "@/archived-workspaces";
 import {
   useArchivedAgentsCommandCenterList,
@@ -353,10 +357,15 @@ function useWorkspacesArriving(open: boolean, hosts: readonly { serverId: string
   );
 }
 
+const NO_ARCHIVED_DELETION_SERVERS: readonly string[] = [];
+const EMPTY_ARCHIVED_WORKSPACE_DELETE_TARGETS: ReadonlyMap<string, ArchivedWorkspaceDeleteTarget> =
+  new Map();
+
 interface CommandCenterState {
   open: boolean;
   activeWorkspace: WorkspaceRef | null;
   archivedAgentDeleteTargets: ReadonlyMap<string, ArchivedAgentDeleteTarget>;
+  archivedWorkspaceDeleteTargets: ReadonlyMap<string, ArchivedWorkspaceDeleteTarget>;
   /** Active drill-down sub-list, or null when viewing the root tabs. */
   activeSublist: CommandCenterSublist | null;
   exitSublist(): void;
@@ -532,6 +541,25 @@ function useCommandCenterState(
     showBackground,
   });
   const workspaceRows = useWorkspaceRows(open, archived.workspaces);
+  const archivedDeletionServerIds = useMemo(
+    () =>
+      isArchivedSublist
+        ? [...new Set(archived.workspaces.map((workspace) => workspace.serverId))]
+        : NO_ARCHIVED_DELETION_SERVERS,
+    [archived.workspaces, isArchivedSublist],
+  );
+  const archivedDeletionByHost = useArchivedWorkspaceDeletionMap(archivedDeletionServerIds);
+  const archivedWorkspaceDeleteTargets = useMemo(() => {
+    if (!isArchivedSublist) return EMPTY_ARCHIVED_WORKSPACE_DELETE_TARGETS;
+    const targets = new Map<string, ArchivedWorkspaceDeleteTarget>();
+    for (const workspace of archived.workspaces) {
+      if (archivedDeletionByHost.get(workspace.serverId) !== true) continue;
+      const target = toArchivedWorkspaceDeleteTarget(workspace);
+      if (!target) continue;
+      targets.set(`workspace:${workspace.key}`, target);
+    }
+    return targets;
+  }, [archived.workspaces, archivedDeletionByHost, isArchivedSublist]);
   const [rankWorkspaces] = useState(createWorkspaceRanker);
   const currentWorkspaceId = activeWorkspace
     ? `workspace:${activeWorkspace.serverId}:${activeWorkspace.workspaceId}`
@@ -745,6 +773,7 @@ function useCommandCenterState(
     open,
     activeWorkspace,
     archivedAgentDeleteTargets: archivedAgents.deleteTargets,
+    archivedWorkspaceDeleteTargets,
     activeSublist,
     exitSublist,
     tabs,
@@ -804,6 +833,9 @@ export const CommandCenterResultRow = memo(function ResultRow({
   );
   const frameStyle = useMemo(() => ({ height }), [height]);
   const reserveAccessorySpace = accessory != null || selected !== undefined;
+  // The shared trailing slot is the delete button. An archived badge in that same edge
+  // sits under it, and this sub-list is already only archived workspaces.
+  const hideArchivedBadge = accessory != null && result.kind === "workspace" && result.archived;
   const style = useCallback(
     ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => {
       const showHover = pointerHoverEnabled && Boolean(hovered);
@@ -848,7 +880,14 @@ export const CommandCenterResultRow = memo(function ResultRow({
           } else if (showHover) {
             backdrop = "surfaceHover";
           }
-          return <ResultContent result={result} query={query} backdrop={backdrop} />;
+          return (
+            <ResultContent
+              result={result}
+              query={query}
+              backdrop={backdrop}
+              hideArchivedBadge={hideArchivedBadge}
+            />
+          );
         }}
       </Pressable>
       {accessory ? <View style={styles.rowAccessory}>{accessory}</View> : null}
@@ -1005,10 +1044,12 @@ function WorkspaceResultContent({
   result,
   query,
   backdrop,
+  hideArchivedBadge,
 }: {
   result: CommandCenterWorkspaceResult;
   query: string;
   backdrop: SurfaceBackdrop;
+  hideArchivedBadge: boolean;
 }) {
   const key = result.id.slice("workspace:".length);
   return (
@@ -1044,7 +1085,7 @@ function WorkspaceResultContent({
           ) : null}
         </View>
       </View>
-      {result.archived ? <ArchivedBadge /> : null}
+      {result.archived && !hideArchivedBadge ? <ArchivedBadge /> : null}
     </View>
   );
 }
@@ -1180,16 +1221,25 @@ function ResultContent({
   result,
   query,
   backdrop,
+  hideArchivedBadge,
 }: {
   result: CommandCenterResult;
   query: string;
   backdrop: SurfaceBackdrop;
+  hideArchivedBadge: boolean;
 }) {
   if (result.kind === "file") {
     return <FileResultContent result={result} query={query} />;
   }
   if (result.kind === "workspace") {
-    return <WorkspaceResultContent result={result} query={query} backdrop={backdrop} />;
+    return (
+      <WorkspaceResultContent
+        result={result}
+        query={query}
+        backdrop={backdrop}
+        hideArchivedBadge={hideArchivedBadge}
+      />
+    );
   }
   if (result.contribution.presentation.kind === "action") {
     return <ActionResultContent result={result} query={query} />;
@@ -1219,6 +1269,29 @@ const TAB_PLACEHOLDER_KEYS = {
   workspaces: "shell.commandCenter.workspacePlaceholder",
   actions: "shell.commandCenter.actionPlaceholder",
 } as const satisfies Record<CommandCenterTab, string>;
+
+function ArchivedWorkspaceDeleteButton({
+  workspace,
+  pending,
+  remove,
+}: {
+  workspace: ArchivedWorkspaceDeleteTarget;
+  pending: boolean;
+  remove(target: ArchivedWorkspaceDeleteTarget): Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const onPress = useCallback(() => void remove(workspace), [remove, workspace]);
+  return (
+    <ToolbarButton
+      label={t("archivedWorkspaces.deleteAction")}
+      onPress={onPress}
+      disabled={pending}
+      testID={`command-center-archived-workspace-delete-${workspace.workspaceId}`}
+    >
+      <ThemedTrash size={16} />
+    </ToolbarButton>
+  );
+}
 
 function ArchivedAgentDeleteButton({
   agent,
@@ -1343,6 +1416,8 @@ export function CommandCenter() {
     deleteSelectedArchived,
     selectArchived,
   } = useArchivedAgentSelection(state);
+  const { pending: workspaceDeletePending, remove: removeArchivedWorkspace } =
+    useDeleteArchivedWorkspace();
   const modalLayer = useGlobalOverlayLayer("modal", state.open);
   const { sheetRef, handleSheetChange, handleSheetDismiss } = useIsolatedBottomSheetVisibility({
     visible: state.open,
@@ -1375,12 +1450,24 @@ export function CommandCenter() {
     ({ item }: ListRenderItemInfo<CommandCenterListRow>) => {
       if (item.kind === "section") return <SectionRow row={item} />;
       const agent = archiveScope ? state.archivedAgentDeleteTargets.get(item.result.id) : undefined;
+      const workspace =
+        state.activeSublist?.kind === "archived-workspaces"
+          ? state.archivedWorkspaceDeleteTargets.get(item.result.id)
+          : undefined;
       const selected = pickingArchived && agent ? pickedArchived.has(agent.id) : undefined;
       let accessory: ReactElement | null = null;
       if (agent && !pickingArchived) {
         accessory = <ArchivedAgentDeleteButton agent={agent} remove={remove} pending={pending} />;
       } else if (selected) {
         accessory = ARCHIVED_PICK_CHECK;
+      } else if (workspace) {
+        accessory = (
+          <ArchivedWorkspaceDeleteButton
+            workspace={workspace}
+            remove={removeArchivedWorkspace}
+            pending={workspaceDeletePending}
+          />
+        );
       }
       return (
         <CommandCenterResultRow
@@ -1401,8 +1488,12 @@ export function CommandCenter() {
       pickedArchived,
       pickingArchived,
       remove,
+      removeArchivedWorkspace,
       state.activeId,
+      state.activeSublist,
       state.archivedAgentDeleteTargets,
+      state.archivedWorkspaceDeleteTargets,
+      workspaceDeletePending,
       state.pointerHoverEnabled,
       state.query,
       state.select,

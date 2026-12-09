@@ -2753,6 +2753,8 @@ export class VoiceAssistantWebSocketServer {
         workspaceArchiveUndo: true,
         // COMPAT(workspaceArchiveList): added in v0.21.0, remove gate after 2027-06-07.
         workspaceArchiveList: true,
+        // COMPAT(archivedWorkspaceDeletion): added in v0.21.0, remove gate after 2027-06-10.
+        archivedWorkspaceDeletion: true,
         // COMPAT(archivedAgentsFilter): added in v0.21.0, remove gate after 2027-06-08.
         archivedAgentsFilter: true,
         // COMPAT(archivedAgentDeletion): added in v0.21.0, remove gate after 2027-06-09.

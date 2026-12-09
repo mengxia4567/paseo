@@ -5,10 +5,14 @@ import { View, type LayoutChangeEvent, type PressableStateCallbackType } from "r
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import ArchiveRestore from "lucide-react-native/icons/archive-restore";
 import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
+import Trash2 from "lucide-react-native/icons/trash";
 import {
   openArchivedWorkspace,
   toArchiveErrorMessage,
+  toArchivedWorkspaceDeleteTarget,
   unarchiveWorkspace,
+  useArchivedWorkspaceDeletion,
+  useDeleteArchivedWorkspace,
   useWorkspaceUnarchiving,
   type ArchivedWorkspace,
 } from "@/archived-workspaces";
@@ -48,12 +52,16 @@ import type { RowProject } from "./use-row-projects";
 
 const ThemedArchiveRestore = withUnistyles(ArchiveRestore);
 const ThemedMoreVertical = withUnistyles(MoreVertical);
+const ThemedTrash = withUnistyles(Trash2);
 const mutedMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const triggerIconProps = densityIconProps("sm", mutedMapping);
 const triggerIconHoveredProps = densityIconProps("sm", (theme: Theme) => ({
   color: theme.colors.foreground,
 }));
 const unarchiveLeadingIcon = <ThemedArchiveRestore size={14} uniProps={mutedMapping} />;
+const deleteLeadingIcon = (
+  <ThemedTrash size={14} uniProps={(theme: Theme) => ({ color: theme.colors.destructive })} />
+);
 const NO_LABELS: string[] = [];
 
 function renderTriggerIcon({ hovered }: { hovered?: boolean }) {
@@ -102,17 +110,25 @@ function ArchivedRowTrailing({
   backdrop,
   isHovered,
   unarchiving,
+  deleting,
   onUnarchive,
+  onDelete,
+  deleteDisabled,
 }: {
   workspace: ArchivedWorkspace;
   backdrop: SidebarSurfaceBackdrop;
   isHovered: boolean;
   unarchiving: boolean;
+  deleting: boolean;
   onUnarchive: () => void;
+  onDelete: (() => void) | null;
+  deleteDisabled: boolean;
 }) {
   const { t } = useTranslation();
   const revealsWithoutHover = useRevealsWithoutHover();
-  const kebab = useOpenKebabMenuVisibility((isHovered || revealsWithoutHover) && !unarchiving);
+  const kebab = useOpenKebabMenuVisibility(
+    (isHovered || revealsWithoutHover) && !unarchiving && !deleting,
+  );
   return (
     <SidebarWorkspaceTrailingActionSlot reserveWidth>
       {/* A touch screen shows the menu all the time, so the time steps aside for it. */}
@@ -131,6 +147,9 @@ function ArchivedRowTrailing({
         <ArchivedRowMenu
           workspaceKey={workspace.key}
           onUnarchive={onUnarchive}
+          onDelete={onDelete}
+          deleteDisabled={deleteDisabled}
+          unarchiving={unarchiving}
           {...kebab.menuProps}
         />
       </SidebarWorkspaceTrailingActionOverlay>
@@ -138,14 +157,46 @@ function ArchivedRowTrailing({
   );
 }
 
+function ArchivedWorkspaceDeleteItem({
+  workspaceKey,
+  kind,
+  onDelete,
+  disabled,
+}: {
+  workspaceKey: string;
+  kind: "menu" | "context";
+  onDelete: () => void;
+  disabled: boolean;
+}) {
+  const { t } = useTranslation();
+  const Item = kind === "menu" ? DropdownMenuItem : ContextMenuItem;
+  return (
+    <Item
+      destructive
+      disabled={disabled}
+      leading={deleteLeadingIcon}
+      onSelect={onDelete}
+      testID={`sidebar-archived-${kind}-delete-${workspaceKey}`}
+    >
+      {t("archivedWorkspaces.deleteMenu")}
+    </Item>
+  );
+}
+
 function ArchivedRowMenu({
   workspaceKey,
   onUnarchive,
+  onDelete,
+  deleteDisabled,
+  unarchiving,
   open,
   onOpenChange,
 }: {
   workspaceKey: string;
   onUnarchive: () => void;
+  onDelete: (() => void) | null;
+  deleteDisabled: boolean;
+  unarchiving: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -163,12 +214,21 @@ function ArchivedRowMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" width={200} sheetTitle={t("sidebar.workspace.actions.menu")}>
         <DropdownMenuItem
+          disabled={unarchiving}
           leading={unarchiveLeadingIcon}
           onSelect={onUnarchive}
           testID={`sidebar-archived-menu-unarchive-${workspaceKey}`}
         >
           {t("sidebar.archived.unarchive")}
         </DropdownMenuItem>
+        {onDelete ? (
+          <ArchivedWorkspaceDeleteItem
+            workspaceKey={workspaceKey}
+            kind="menu"
+            disabled={deleteDisabled || unarchiving}
+            onDelete={onDelete}
+          />
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -198,7 +258,17 @@ export function ArchivedRow({
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [isHighlighted, setIsHighlighted] = useState(false);
   const { unarchiving, unarchive } = useUnarchive(workspace);
+  const deletionSupported = useArchivedWorkspaceDeletion(workspace.serverId);
+  const { pending: deletionPending, flightKey, remove } = useDeleteArchivedWorkspace();
+  const deleteTarget = useMemo(
+    () => (deletionSupported ? toArchivedWorkspaceDeleteTarget(workspace) : null),
+    [deletionSupported, workspace],
+  );
+  const deleting = flightKey === workspace.key;
   const isHovered = pointerInside && !contextMenuOpen;
+  const deleteWorkspace = useCallback(() => {
+    if (deleteTarget) void remove(deleteTarget);
+  }, [deleteTarget, remove]);
 
   const handlePointerEnter = useCallback(() => setPointerInside(true), []);
   const handlePointerLeave = useCallback(() => setPointerInside(false), []);
@@ -240,7 +310,7 @@ export function ArchivedRow({
       <ContextMenu open={contextMenuOpen} onOpenChange={setContextMenuOpen}>
         <ContextMenuTrigger
           enabledOnMobile={false}
-          disabled={unarchiving}
+          disabled={unarchiving || deleting}
           accessibilityRole="button"
           accessibilityLabel={accessibilityLabel}
           aria-selected={selected}
@@ -266,18 +336,30 @@ export function ArchivedRow({
               backdrop={backdrop}
               isHovered={isHovered}
               unarchiving={unarchiving}
+              deleting={deleting}
               onUnarchive={unarchive}
+              onDelete={deleteTarget ? deleteWorkspace : null}
+              deleteDisabled={deletionPending}
             />
           </SidebarWorkspaceRowContent>
         </ContextMenuTrigger>
         <ContextMenuContent align="start" width={200}>
           <ContextMenuItem
+            disabled={unarchiving}
             leading={unarchiveLeadingIcon}
             onSelect={unarchive}
             testID={`sidebar-archived-context-unarchive-${workspace.key}`}
           >
             {t("sidebar.archived.unarchive")}
           </ContextMenuItem>
+          {deleteTarget ? (
+            <ArchivedWorkspaceDeleteItem
+              workspaceKey={workspace.key}
+              kind="context"
+              disabled={deletionPending || unarchiving}
+              onDelete={deleteWorkspace}
+            />
+          ) : null}
         </ContextMenuContent>
       </ContextMenu>
     </View>

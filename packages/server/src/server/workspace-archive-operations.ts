@@ -24,7 +24,8 @@ type LaneEntry =
       supersededBy: Promise<void> | null;
       done: Promise<void>;
     }
-  | { kind: "undoing"; done: Promise<void> };
+  | { kind: "undoing"; done: Promise<void> }
+  | { kind: "deleting"; archivedAt: string; done: Promise<void> };
 
 /**
  * Daemon-wide coordinator for workspace archive, undo, and restore operations.
@@ -36,6 +37,9 @@ type LaneEntry =
  * - A restore while an archive runs waits for the archive without aborting it, then restores.
  * - An archive while an undo or restore runs waits for it, then archives.
  * - A duplicate undo or restore while recovery runs joins it.
+ * - A permanent delete waits for any in-flight archive, undo or restore, then deletes. Anything
+ *   arriving during the delete waits for it; undo then restores, which fails once the record is
+ *   gone instead of racing it.
  *
  * Per-checkout gates:
  * - Any archive or recovery mutating the same backing checkout directory (including CLI worktree
@@ -110,6 +114,16 @@ export class WorkspaceArchiveOperations {
     if (current?.kind === "restoring" && current.pendingArchive === null) {
       return current.done;
     }
+    if (current?.kind === "deleting") {
+      // Never restore while the delete is still removing agents: wait for it to finish, then let
+      // the restore report the workspace is gone. Returning early would race the removal.
+      const done = (async () => {
+        await settled(current.done);
+        await restore({});
+      })();
+      this.claim(workspaceId, { kind: "undoing", done });
+      return done;
+    }
     let pendingArchive: PendingArchive | null = null;
     if (current?.kind === "archiving") {
       pendingArchive = { controller: current.controller, done: current.done };
@@ -125,6 +139,24 @@ export class WorkspaceArchiveOperations {
       current.supersededBy = done;
     }
     this.claim(workspaceId, { kind: "undoing", done });
+    return done;
+  }
+
+  /**
+   * Run a permanent archived-workspace delete on the workspace lane. It waits for any in-flight
+   * archive, undo or restore to settle first, so the archive stamp it validates is final. Later
+   * archive/undo/restore requests wait for the delete through the same lane.
+   */
+  deleteArchived(workspaceId: string, archivedAt: string, run: () => Promise<void>): Promise<void> {
+    const current = this.lanes.get(workspaceId);
+    if (current?.kind === "deleting" && current.archivedAt === archivedAt) {
+      return current.done;
+    }
+    const done = (async () => {
+      await settled(current?.done);
+      await run();
+    })();
+    this.claim(workspaceId, { kind: "deleting", archivedAt, done });
     return done;
   }
 

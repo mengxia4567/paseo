@@ -37,6 +37,36 @@ describe("mergeHostArchives", () => {
     expect(ids(merged)).toEqual(["a:new", "b:middle", "a:old"]);
     expect(merged.hasMore).toBe(false);
     expect(merged.workspaces[0].archivedAt).toEqual(new Date(at(30)));
+    expect(merged.workspaces[0].archiveTimestamp).toBe(at(30));
+    expect(merged.workspaces[0].archivedAgentCount).toBeUndefined();
+  });
+
+  it("keeps an optional session count beside the raw archive stamp", () => {
+    const counted = {
+      ...payload("counted", at(5)),
+      archivedAgentCount: 4,
+      agents: [{ id: "visible", title: "One", provider: "claude" }],
+    };
+    const merged = mergeHostArchives({
+      hosts: [
+        {
+          serverId: "a",
+          workspaces: [payload("plain", at(4)), counted],
+          hasMore: false,
+        },
+      ],
+      limit: 5,
+    });
+    const plain = merged.workspaces.find((workspace) => workspace.workspaceId === "plain");
+    const withCount = merged.workspaces.find((workspace) => workspace.workspaceId === "counted");
+
+    expect(plain?.archiveTimestamp).toBe(at(4));
+    expect(plain?.archivedAgentCount).toBeUndefined();
+    expect(plain?.archivedAt).toEqual(new Date(at(4)));
+    expect(withCount?.archivedAgentCount).toBe(4);
+    expect(withCount?.agents).toHaveLength(1);
+    expect(withCount?.archiveTimestamp).toBe(at(5));
+    expect(withCount?.archivedAt).toEqual(new Date(at(5)));
   });
 
   it("keeps one order for equal archive times, whichever host answers first", () => {

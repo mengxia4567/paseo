@@ -132,6 +132,18 @@ describe("SessionAuthorization", () => {
     expect(authorization.allowsOutbound(outboundMessage("rpc_error"))).toBe(true);
   });
 
+  test("permanent workspace deletion requires workspace management permission", () => {
+    const request = inboundMessage("workspace.archive.delete.request");
+    const response = outboundMessage("workspace.archive.delete.response");
+    const manager = new SessionAuthorization(["workspace.manage"]);
+    expect(manager.allowsInbound(request)).toBe(true);
+    expect(manager.allowsOutbound(response)).toBe(true);
+
+    const operator = new SessionAuthorization(["workspace.read", "workspace.write", "hub.execute"]);
+    expect(operator.allowsInbound(request)).toBe(false);
+    expect(operator.allowsOutbound(response)).toBe(false);
+  });
+
   test("legacy Hub authority is translated at one compatibility boundary", () => {
     expect(permissionsForLegacyHubScopes(["hub.execution.*"])).toEqual(["hub.execute"]);
     expect(permissionsForLegacyHubScopes(["*"])).toEqual([]);

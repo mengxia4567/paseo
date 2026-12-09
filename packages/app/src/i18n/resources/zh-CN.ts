@@ -355,6 +355,20 @@ export const zhCN: TranslationResources = {
     selectedCount: "已选 {{count}}",
     deleteFailed: "无法删除：{{reason}}",
   },
+  archivedWorkspaces: {
+    deleteMenu: "永久删除…",
+    deleteTitle: "永久删除「{{name}}」？",
+    deleteMessage_one:
+      "这将删除「{{name}}」的归档记录及其已归档会话和历史。源码目录、Git 仓库和远端分支会保留。此操作无法撤销。",
+    deleteMessage_other:
+      "这将删除「{{name}}」的归档记录、{{count}} 条已归档会话及其历史。源码目录、Git 仓库和远端分支会保留。此操作无法撤销。",
+    deleteMessageWithoutCount:
+      "这将删除「{{name}}」的归档记录及其所有已归档会话和历史。源码目录、Git 仓库和远端分支会保留。此操作无法撤销。",
+    deleteConfirm: "永久删除",
+    deleteAction: "删除",
+    deleteFailed: "无法删除：{{reason}}",
+    hostUnavailable: "主机未连接。",
+  },
   agentList: {
     fallbackTitle: "新会话",
     badges: {

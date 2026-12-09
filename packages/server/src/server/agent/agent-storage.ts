@@ -459,26 +459,33 @@ export class AgentStorage {
     this.deleting.delete(agentId);
   }
 
-  async remove(agentId: string): Promise<void> {
+  async remove(agentId: string, options?: { requireDiskRemoval?: boolean }): Promise<void> {
     await this.load();
     this.beginDelete(agentId);
-    await (this.pendingWrites.get(agentId) ?? Promise.resolve());
-    const paths = Array.from(this.pathsById.get(agentId) ?? []);
-    await Promise.all(
-      paths.map(async (filePath) => {
-        try {
-          await fs.unlink(filePath);
-        } catch (error) {
-          const code = (error as NodeJS.ErrnoException).code;
-          if (code && code !== "ENOENT") {
+    try {
+      await (this.pendingWrites.get(agentId) ?? Promise.resolve());
+      const paths = Array.from(this.pathsById.get(agentId) ?? []);
+      const removals = await Promise.allSettled(
+        paths.map(async (filePath) => {
+          try {
+            await fs.unlink(filePath);
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code === "ENOENT") return;
+            if (options?.requireDiskRemoval) throw error;
             this.logger.warn(
               { err: error, agentId, filePath },
               "Failed to remove agent record file",
             );
           }
-        }
-      }),
-    );
+        }),
+      );
+      const failure = removals.find((result) => result.status === "rejected");
+      if (failure) throw failure.reason;
+    } catch (error) {
+      if (options?.requireDiskRemoval) this.abandonDelete(agentId);
+      throw error;
+    }
 
     const workspaceId = this.workspaceById.get(agentId);
     this.workspaceById.delete(agentId);

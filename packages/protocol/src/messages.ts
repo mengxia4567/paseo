@@ -1372,6 +1372,18 @@ export const WorkspaceArchiveUndoRequestSchema = z.object({
   requestId: z.string(),
 });
 
+// Permanently deletes one archived workspace: every agent record it holds, then the workspace
+// record itself. `archivedAt` is the archive stamp the client last saw; the daemon deletes only
+// while the workspace is still archived at exactly that time. The checkout directory, worktree,
+// Git state and project record are left untouched.
+// COMPAT(archivedWorkspaceDeletion): added in v0.21.0, remove gate after 2027-06-10.
+export const WorkspaceArchiveDeleteRequestSchema = z.object({
+  type: z.literal("workspace.archive.delete.request"),
+  workspaceId: z.string(),
+  archivedAt: z.string(),
+  requestId: z.string(),
+});
+
 export const SetVoiceModeMessageSchema = z.object({
   type: z.literal("set_voice_mode"),
   enabled: z.boolean(),
@@ -2741,6 +2753,10 @@ export const ArchivedWorkspacePayloadSchema = z.object({
   name: z.string(),
   branch: z.string().nullable(),
   archivedAt: z.string(),
+  // Total agent records the workspace holds, including internal/subagent records the list hides.
+  // Older hosts omit it; the delete confirmation then omits the count.
+  // COMPAT(archivedWorkspaceDeletion): added in v0.21.0, remove optional after 2027-06-10.
+  archivedAgentCount: z.number().int().nonnegative().optional(),
   // The agent used last, then the agents whose title matched the query.
   agents: z.array(z.object({ id: z.string(), title: z.string().nullable(), provider: z.string() })),
 });
@@ -2757,6 +2773,16 @@ export const WorkspaceArchiveListResponseSchema = z.object({
 
 export const WorkspaceArchiveUndoResponseSchema = z.object({
   type: z.literal("workspace.archive.undo.response"),
+  payload: z.object({
+    requestId: z.string(),
+    workspaceId: z.string(),
+    accepted: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const WorkspaceArchiveDeleteResponseSchema = z.object({
+  type: z.literal("workspace.archive.delete.response"),
   payload: z.object({
     requestId: z.string(),
     workspaceId: z.string(),
@@ -3992,6 +4018,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceRecoveryRestoreRequestSchema,
   WorkspaceArchiveListRequestSchema,
   WorkspaceArchiveUndoRequestSchema,
+  WorkspaceArchiveDeleteRequestSchema,
   SetVoiceModeMessageSchema,
   SendAgentMessageRequestSchema,
   AgentProviderSwitchRequestSchema,
@@ -4538,6 +4565,8 @@ export const ServerInfoStatusPayloadSchema = z
         workspaceArchiveUndo: z.boolean().optional(),
         // COMPAT(workspaceArchiveList): added in v0.21.0, remove gate after 2027-06-07.
         workspaceArchiveList: z.boolean().optional(),
+        // COMPAT(archivedWorkspaceDeletion): added in v0.21.0, remove gate after 2027-06-10.
+        archivedWorkspaceDeletion: z.boolean().optional(),
         // COMPAT(workspaceFileEditing): added in v0.2.0, remove after 2027-01-18 once daemon floor >= v0.2.0.
         workspaceFileEditing: z.boolean().optional(),
         // COMPAT(fileByteWrites): added in v0.13.0, remove gate after 2027-04-20.
@@ -8554,6 +8583,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceRecoveryRestoreResponseSchema,
   WorkspaceArchiveListResponseSchema,
   WorkspaceArchiveUndoResponseSchema,
+  WorkspaceArchiveDeleteResponseSchema,
   WaitForFinishResponseMessageSchema,
   AgentPermissionRequestMessageSchema,
   AgentPermissionResolvedMessageSchema,
@@ -8980,6 +9010,7 @@ export type WorkspaceRecoveryInspectRequest = z.infer<typeof WorkspaceRecoveryIn
 export type WorkspaceRecoveryRestoreRequest = z.infer<typeof WorkspaceRecoveryRestoreRequestSchema>;
 export type WorkspaceArchiveListRequest = z.infer<typeof WorkspaceArchiveListRequestSchema>;
 export type WorkspaceArchiveUndoRequest = z.infer<typeof WorkspaceArchiveUndoRequestSchema>;
+export type WorkspaceArchiveDeleteRequest = z.infer<typeof WorkspaceArchiveDeleteRequestSchema>;
 export type SetAgentModeRequestMessage = z.infer<typeof SetAgentModeRequestMessageSchema>;
 export type SetAgentModelRequestMessage = z.infer<typeof SetAgentModelRequestMessageSchema>;
 export type SetAgentThinkingRequestMessage = z.infer<typeof SetAgentThinkingRequestMessageSchema>;

@@ -144,6 +144,7 @@ export async function ensureAgentLoaded(
           ...extractTimestamps(record),
           attention: extractAttention(record),
           approveProjectResources: !record.archivedAt,
+          requireStoredRecord: true,
         },
         deps.purpose ? { purpose: deps.purpose } : undefined,
       );

@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { useShallow } from "zustand/shallow";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ArchivedWorkspacePayload } from "@getpaseo/protocol/messages";
+import type { HostArchive } from "./hosts";
 import { queryClient } from "@/data/query-client";
 import {
   getHostRuntimeStore,
@@ -21,6 +22,20 @@ export function archivedWorkspacesQueryKey(serverId: string) {
 
 export function refreshArchivedWorkspaces(serverId: string): void {
   void queryClient.invalidateQueries({ queryKey: archivedWorkspacesQueryKey(serverId) });
+}
+
+/** Drops one workspace from every cached archive list for its host, sidebar and Show all together. */
+export function forgetArchivedWorkspace(serverId: string, workspaceId: string): void {
+  queryClient.setQueriesData<HostArchive>(
+    { queryKey: archivedWorkspacesQueryKey(serverId) },
+    (current) => {
+      if (!current?.workspaces.some((entry) => entry.workspaceId === workspaceId)) return current;
+      return {
+        ...current,
+        workspaces: current.workspaces.filter((entry) => entry.workspaceId !== workspaceId),
+      };
+    },
+  );
 }
 
 function isCachedAsArchived(serverId: string, workspaceId: string): boolean {

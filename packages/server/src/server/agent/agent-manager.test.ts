@@ -7825,6 +7825,50 @@ test("deleteArchivedAgent and unarchiveSnapshot share the agent lifecycle lane",
   expect(await storage.get(created.id)).toBeNull();
 });
 
+test("loading an archived agent stops if deletion wins its lifecycle lane", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-archived-load-delete-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const client = new TestAgentClient();
+  const resumeProvider = vi.spyOn(client, "resumeSession");
+  const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+  const created = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: "workspace-lane",
+  });
+  await manager.closeAgent(created.id);
+  const archivedAt = new Date().toISOString();
+  await manager.archiveSnapshot(created.id, archivedAt);
+
+  const get = storage.get.bind(storage);
+  const read = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  vi.spyOn(storage, "get").mockImplementationOnce(async (agentId) => {
+    const record = await get(agentId);
+    read.resolve();
+    await release.promise;
+    return record;
+  });
+
+  const load = ensureAgentLoaded(created.id, {
+    agentManager: manager,
+    agentStorage: storage,
+    logger,
+    purpose: "history",
+  });
+  const rejected = expect(load).rejects.toMatchObject({ name: "AgentNotFoundError" });
+  try {
+    await read.promise;
+    await manager.deleteArchivedAgent(created.id, { workspaceId: "workspace-lane", archivedAt });
+  } finally {
+    release.resolve();
+  }
+
+  await rejected;
+  expect(resumeProvider).not.toHaveBeenCalled();
+  expect(manager.getAgent(created.id)).toBeNull();
+  expect(await storage.get(created.id)).toBeNull();
+});
+
 test("archiveSnapshot restoring an earlier archive time on a loaded agent keeps updatedAt at the unarchive", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-archive-snapshot-restore-loaded-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);

@@ -334,6 +334,7 @@ async function assertUsableWorkingDirectory(cwd: string): Promise<void> {
 }
 
 interface ResumeAgentOptions {
+  requireStoredRecord?: boolean;
   createdAt?: Date;
   updatedAt?: Date;
   lastUserMessageAt?: Date | null;
@@ -2429,23 +2430,22 @@ export class AgentManager {
     options?: ResumeAgentOptions,
     resumeOptions?: AgentResumeSessionOptions,
   ): Promise<ManagedAgent> {
-    return this.launchAgent(agentId, () =>
-      this.resumeAgentSession(handle, overrides, agentId, options, resumeOptions),
-    );
+    return this.launchAgent(agentId, async () => {
+      const record = (await this.registry?.get(agentId)) ?? null;
+      if (options?.requireStoredRecord && !record) throw new AgentNotFoundError(agentId);
+      return this.resumeAgentSession(handle, overrides, agentId, record, options, resumeOptions);
+    });
   }
 
   private async resumeAgentSession(
     handle: AgentPersistenceHandle,
-    overrides?: Partial<AgentSessionConfig>,
-    agentId?: string,
+    overrides: Partial<AgentSessionConfig> | undefined,
+    resolvedAgentId: string,
+    record: StoredAgentRecord | null,
     options?: ResumeAgentOptions,
     resumeOptions?: AgentResumeSessionOptions,
   ): Promise<ManagedAgent> {
     this.assertAcceptingAgentRegistrations();
-    const resolvedAgentId = validateAgentId(
-      agentId ?? this.idFactory(),
-      "resumeAgentFromPersistence",
-    );
     const metadata = (handle.metadata ?? {}) as Partial<AgentSessionConfig>;
     const mergedConfig = {
       ...metadata,
@@ -2456,7 +2456,6 @@ export class AgentManager {
     // have read the record before a queued archive or restore completed. Residency is
     // settled before the config is prepared, because a history load reads an archived
     // agent whose working directory may be gone.
-    const record = this.registry ? await this.registry.get(resolvedAgentId) : null;
     const purpose = await resolveResumePurpose(record, resumeOptions?.purpose, mergedConfig.cwd);
     const currentResumeOptions = { purpose } satisfies AgentResumeSessionOptions;
 
@@ -4597,7 +4596,7 @@ export class AgentManager {
       // History goes before the record, as in an ordinary delete: a failure leaves the record
       // visible and the delete can be retried.
       await this.deleteAgentState(agentId);
-      await registry.remove(agentId);
+      await registry.remove(agentId, { requireDiskRemoval: true });
       return record;
     });
   }

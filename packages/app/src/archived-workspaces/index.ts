@@ -15,4 +15,12 @@ export {
   unarchiveWorkspace,
   useWorkspaceUnarchiving,
 } from "./internal/actions";
+export {
+  deleteArchivedWorkspace,
+  toArchivedWorkspaceDeleteTarget,
+  useArchivedWorkspaceDeletion,
+  useArchivedWorkspaceDeletionMap,
+  useDeleteArchivedWorkspace,
+  type ArchivedWorkspaceDeleteTarget,
+} from "./internal/delete";
 export { toArchiveErrorMessage } from "./internal/errors";

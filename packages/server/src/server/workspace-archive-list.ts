@@ -46,14 +46,17 @@ function lastUsedAt(agent: StoredAgentRecord): string {
 async function listWorkspaceAgents(
   dependencies: WorkspaceArchiveListDependencies,
   workspace: PersistedWorkspaceRecord,
-): Promise<StoredAgentRecord[]> {
+): Promise<{ listed: StoredAgentRecord[]; total: number }> {
   const records = await dependencies.agentStorage.listByWorkspaces([workspace.workspaceId], {
     includeArchived: true,
   });
   // Every agent of a background workspace is background; elsewhere those stay hidden.
-  return records
+  const listed = records
     .filter((agent) => !agent.internal && (workspace.background || !agent.background))
     .sort((left, right) => lastUsedAt(right).localeCompare(lastUsedAt(left)));
+  // The count includes the hidden records this list leaves out, so a delete confirmation can say
+  // how many conversations it will take with it.
+  return { listed, total: records.length };
 }
 
 /**
@@ -77,6 +80,7 @@ function toPayload(input: {
   projectName: string;
   agents: readonly StoredAgentRecord[];
   matched: readonly StoredAgentRecord[];
+  totalAgentCount: number;
 }): ArchivedWorkspacePayload {
   const latest = input.agents.slice(0, 1);
   const matched = input.matched.filter((agent) => agent !== latest[0]);
@@ -87,6 +91,7 @@ function toPayload(input: {
     name: resolveWorkspaceDisplayName(input.workspace),
     branch: input.workspace.branch,
     archivedAt: input.workspace.archivedAt,
+    archivedAgentCount: input.totalAgentCount,
     agents: [...latest, ...matched.slice(0, MATCHED_AGENT_LIMIT)].map((agent) => ({
       id: agent.id,
       title: agent.title ?? null,
@@ -133,12 +138,20 @@ export async function listArchivedWorkspaces({
       ? matchArchivedWorkspace({
           query,
           names: [resolveWorkspaceDisplayName(workspace), projectName, workspace.branch ?? ""],
-          agents,
+          agents: agents.listed,
         })
       : { agents: [] };
     if (!match) continue;
     if (workspaces.length === request.limit) return { workspaces, hasMore: true };
-    workspaces.push(toPayload({ workspace, projectName, agents, matched: match.agents }));
+    workspaces.push(
+      toPayload({
+        workspace,
+        projectName,
+        agents: agents.listed,
+        matched: match.agents,
+        totalAgentCount: agents.total,
+      }),
+    );
   }
   return { workspaces, hasMore: false };
 }

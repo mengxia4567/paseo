@@ -360,6 +360,20 @@ export const ptBR: TranslationResources = {
     selectedCount: "{{count}} selecionadas",
     deleteFailed: "Não foi possível excluir: {{reason}}",
   },
+  archivedWorkspaces: {
+    deleteMenu: "Delete permanently…",
+    deleteTitle: "Delete “{{name}}” permanently?",
+    deleteMessage_one:
+      "This deletes the archive record for “{{name}}” and its archived session, including the conversation history. The source directory, Git repository, and remote branches are kept. This cannot be undone.",
+    deleteMessage_other:
+      "This deletes the archive record for “{{name}}” and {{count}} archived sessions, including their conversation history. The source directory, Git repository, and remote branches are kept. This cannot be undone.",
+    deleteMessageWithoutCount:
+      "This deletes the archive record for “{{name}}” and all its archived sessions, including their conversation history. The source directory, Git repository, and remote branches are kept. This cannot be undone.",
+    deleteConfirm: "Delete permanently",
+    deleteAction: "Delete",
+    deleteFailed: "Could not delete: {{reason}}",
+    hostUnavailable: "Host is not connected.",
+  },
   agentList: {
     fallbackTitle: "Nova sessão",
     badges: {

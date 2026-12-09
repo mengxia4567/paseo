@@ -4381,6 +4381,36 @@ export class DaemonClientCore {
     }
   }
 
+  /**
+   * Permanently deletes an archived workspace and every agent it holds. `expectedArchivedAt` is
+   * the archive stamp the list showed; the host rejects the delete if the workspace was restored
+   * or archived again since. Requires `server_info.features.archivedWorkspaceDeletion`.
+   */
+  async deleteArchivedWorkspace(
+    workspaceId: string,
+    expectedArchivedAt: string,
+    requestId?: string,
+  ): Promise<void> {
+    if (this.lastServerInfoMessage?.features?.archivedWorkspaceDeletion !== true) {
+      throw new Error("Update the host to delete archived workspaces.");
+    }
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"workspace.archive.delete.response">({
+        requestId,
+        message: {
+          type: "workspace.archive.delete.request",
+          workspaceId,
+          archivedAt: expectedArchivedAt,
+        },
+        // Deleting every agent record can wait behind an in-flight archive/restore; wait for the
+        // terminal response or transport disconnect.
+        timeout: 0,
+      });
+    if (!payload.accepted) {
+      throw new Error(payload.error ?? "The host could not delete the archived workspace");
+    }
+  }
+
   async resumeAgent(
     handle: AgentPersistenceHandle,
     overrides?: Partial<AgentSessionConfig>,

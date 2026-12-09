@@ -434,4 +434,118 @@ describe("WorkspaceArchiveOperations", () => {
     await expect(second).resolves.toBe("second");
     expect(order).toEqual(["a1-start", "b", "a1-end", "a2"]);
   });
+
+  test("a delete waits for a running archive before removing the workspace", async () => {
+    const operations = new WorkspaceArchiveOperations();
+    const archive = parkedArchive(["agent-a"]);
+    const order: string[] = [];
+
+    const archiveDone = operations.archive("ws", async (signal) => {
+      order.push("archive-start");
+      return archive.run(signal);
+    });
+    await archive.started;
+
+    const deleteDone = operations.deleteArchived("ws", "2026-12-09T00:00:00.000Z", async () => {
+      order.push("delete");
+    });
+    // The delete must not start before the archive settles.
+    await Promise.resolve();
+    expect(order).toEqual(["archive-start"]);
+
+    archive.release();
+    await archiveDone;
+    await deleteDone;
+    expect(order).toEqual(["archive-start", "delete"]);
+  });
+
+  test("an undo during a delete waits for the delete and then restores", async () => {
+    const operations = new WorkspaceArchiveOperations();
+    const deleteGate = deferred();
+    const deleteStarted = deferred();
+    const order: string[] = [];
+
+    const deleteDone = operations.deleteArchived("ws", "2026-12-09T00:00:00.000Z", async () => {
+      order.push("delete-start");
+      deleteStarted.resolve();
+      await deleteGate.promise;
+      order.push("delete-end");
+    });
+    await deleteStarted.promise;
+
+    const undoDone = operations.undo("ws", async () => {
+      order.push("restore");
+    });
+    await Promise.resolve();
+    expect(order).toEqual(["delete-start"]);
+
+    deleteGate.resolve();
+    await deleteDone;
+    await undoDone;
+    expect(order).toEqual(["delete-start", "delete-end", "restore"]);
+  });
+
+  test("a restore during a delete waits for the delete before running", async () => {
+    const operations = new WorkspaceArchiveOperations();
+    const deleteGate = deferred();
+    const deleteStarted = deferred();
+    const order: string[] = [];
+
+    const deleteDone = operations.deleteArchived("ws", "2026-12-09T00:00:00.000Z", async () => {
+      order.push("delete-start");
+      deleteStarted.resolve();
+      await deleteGate.promise;
+      order.push("delete-end");
+    });
+    await deleteStarted.promise;
+
+    const restoreDone = operations.restore("ws", async () => {
+      order.push("restore");
+    });
+    await Promise.resolve();
+    expect(order).toEqual(["delete-start"]);
+
+    deleteGate.resolve();
+    await deleteDone;
+    await restoreDone;
+    expect(order).toEqual(["delete-start", "delete-end", "restore"]);
+  });
+
+  test("a duplicate delete joins the running delete", async () => {
+    const operations = new WorkspaceArchiveOperations();
+    const deleteGate = deferred();
+    const deleteStarted = deferred();
+    let runs = 0;
+
+    const first = operations.deleteArchived("ws", "2026-12-09T00:00:00.000Z", async () => {
+      runs += 1;
+      deleteStarted.resolve();
+      await deleteGate.promise;
+    });
+    await deleteStarted.promise;
+    const second = operations.deleteArchived("ws", "2026-12-09T00:00:00.000Z", async () => {
+      runs += 1;
+    });
+
+    deleteGate.resolve();
+    await Promise.all([first, second]);
+    expect(runs).toBe(1);
+  });
+
+  test("a delete with a different archive stamp runs after the earlier delete", async () => {
+    const operations = new WorkspaceArchiveOperations();
+    const order: string[] = [];
+
+    const stale = operations.deleteArchived("ws", "2026-12-08T00:00:00.000Z", async () => {
+      order.push("stale");
+      throw new Error("Archive changed");
+    });
+    const current = operations.deleteArchived("ws", "2026-12-09T00:00:00.000Z", async () => {
+      order.push("current");
+    });
+
+    await expect(stale).rejects.toThrow("Archive changed");
+    await expect(current).resolves.toBeUndefined();
+    expect(order).toEqual(["stale", "current"]);
+  });
 });

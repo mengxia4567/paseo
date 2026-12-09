@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { stat } from "node:fs/promises";
 import { buildHostWorkspaceRoute } from "../../src/utils/host-routes";
 import { expect, metroTest, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
+import { createMockIdleAgent } from "../support/helpers/archive-tab";
 import {
   expectCommandCenterSublist,
   openCommandCenter,
@@ -66,6 +68,44 @@ test.describe("Sidebar Archived group", () => {
 
   test.afterEach(async () => {
     for (const repo of repos.splice(0)) await repo.cleanup();
+  });
+
+  test("permanently deletes an archived workspace only after confirmation", async ({ page }) => {
+    const repo = await seedCleanRepo("Still working");
+    const workspaceId = await repo.addWorkspace("Finished workspace");
+    const { id: agentId } = await createMockIdleAgent(repo.client, {
+      cwd: repo.repoPath,
+      workspaceId,
+      title: "Finished chat",
+    });
+    await archiveInOrder(repo.client, [workspaceId]);
+    const key = `${getServerId()}:${workspaceId}`;
+    const row = archivedRow(page, workspaceId);
+
+    await gotoAppShell(page);
+    await toggleArchivedGroup(page);
+    await row.hover();
+    await page.getByTestId(`sidebar-archived-kebab-${key}`).click();
+    await expect(page.getByTestId(`sidebar-archived-menu-unarchive-${key}`)).toBeVisible();
+
+    const canceled = page.waitForEvent("dialog").then(async (dialog) => {
+      const message = dialog.message();
+      await dialog.dismiss();
+      return message;
+    });
+    await page.getByTestId(`sidebar-archived-menu-delete-${key}`).click();
+    expect(await canceled).toContain("Finished workspace");
+    expect(await repo.client.fetchAgent({ agentId })).not.toBeNull();
+    await expect(row).toBeVisible();
+
+    await row.click({ button: "right" });
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByTestId(`sidebar-archived-context-delete-${key}`).click();
+    await expect(row).toHaveCount(0);
+    await expect.poll(() => repo.client.fetchAgent({ agentId })).toBeNull();
+    expect((await repo.client.listArchivedWorkspaces({ limit: 1 })).workspaces).toEqual([]);
+    await expect(liveRow(page, repo.workspaceId)).toBeVisible();
+    expect((await stat(repo.repoPath)).isDirectory()).toBe(true);
   });
 
   test("lists what was archived, keeps the open one in sight, and unarchives", async ({ page }) => {
@@ -255,10 +295,22 @@ test.describe("Sidebar Archived group", () => {
     const panel = page.getByTestId("command-center-panel");
     await expectCommandCenterSublist(panel, "Archived workspaces", "Search archived workspaces...");
     await expectArchivedList(panel, latestFirst);
-    await expect(panel.getByText("Archived", { exact: true })).toHaveCount(latestFirst.length);
+    await expect(panel.getByTestId(/^command-center-archived-workspace-delete-/)).toHaveCount(
+      latestFirst.length,
+    );
 
     await panel.getByTestId("command-center-input").fill("quokka");
     await expectArchivedList(panel, ["Finished quokka"]);
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await panel.getByTestId(`command-center-archived-workspace-delete-${ids[1]}`).click();
+    await expectArchivedList(panel, []);
+    await expectCommandCenterSublist(panel, "Archived workspaces", "Search archived workspaces...");
+    await panel.getByTestId("command-center-input").clear();
+    await expectArchivedList(
+      panel,
+      latestFirst.filter((title) => title !== "Finished quokka"),
+    );
 
     await panel.getByTestId("command-center-input").fill("wombat");
     await expect(panel.getByTestId("command-center-search-error")).toHaveText(
