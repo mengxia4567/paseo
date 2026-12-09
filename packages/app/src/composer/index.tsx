@@ -183,7 +183,14 @@ import { RestoredAttachmentPill } from "@/composer/attachments/restored-pill";
 import { resolveWorkspaceSessionAttachments } from "@/composer/attachments/session-references";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
+import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import {
+  SessionMentionScopeBar,
+  SessionMentionSearch,
+  SessionMentionToolbar,
+} from "@/composer/session-mention-scope";
+import { sessionReferenceDestination, sessionReferenceSubtitle } from "@/composer/session-mention";
 import type { RestoredQueuedMessage } from "@/composer/queue/actions";
 import { ComposerQueueTrack } from "@/composer/queue/track";
 import { ComposerInputCap } from "@/composer/dock";
@@ -384,6 +391,7 @@ interface PendingFileAttachment {
 
 interface RenderAttachmentTrayArgs {
   serverId: string;
+  workspaceId?: string | null;
   selectedAttachments: ComposerAttachment[];
   pendingFiles: PendingFileAttachment[];
   isComposerLocked: boolean;
@@ -414,6 +422,7 @@ function renderAttachmentTray(args: RenderAttachmentTrayArgs): ReactElement | nu
       {selectedAttachments.map((attachment, index) =>
         renderComposerAttachmentPill({
           serverId,
+          workspaceId: args.workspaceId,
           attachment,
           index,
           disabled: isComposerLocked,
@@ -437,6 +446,7 @@ function renderAttachmentTray(args: RenderAttachmentTrayArgs): ReactElement | nu
 
 interface RenderComposerAttachmentPillArgs {
   serverId: string;
+  workspaceId?: string | null;
   attachment: ComposerAttachment;
   index: number;
   disabled: boolean;
@@ -489,6 +499,8 @@ function renderComposerAttachmentPill(args: RenderComposerAttachmentPillArgs): R
     return (
       <SessionReferencePill
         key={`session:${attachment.agentId}`}
+        serverId={args.serverId}
+        workspaceId={args.workspaceId}
         attachment={attachment}
         index={index}
         disabled={disabled}
@@ -661,6 +673,8 @@ function ComposerAutocomplete(props: React.ComponentProps<typeof AutocompletePop
 }
 
 function SessionReferencePill({
+  serverId,
+  workspaceId,
   attachment,
   index,
   disabled,
@@ -668,6 +682,8 @@ function SessionReferencePill({
   onRemove,
   removeLabel,
 }: {
+  serverId: string;
+  workspaceId?: string | null;
   attachment: Extract<ComposerAttachment, { kind: "workspace_session" }>;
   index: number;
   disabled: boolean;
@@ -677,6 +693,18 @@ function SessionReferencePill({
 }) {
   const openReference = useCallback(() => onOpen(attachment), [attachment, onOpen]);
   const removeReference = useCallback(() => onRemove(index), [index, onRemove]);
+  const subtitle = useSessionStore((state) => {
+    const source = attachment.workspaceId
+      ? state.sessions[serverId]?.workspaces.get(attachment.workspaceId)
+      : undefined;
+    return sessionReferenceSubtitle({
+      agentId: attachment.agentId,
+      sourceWorkspaceId: attachment.workspaceId,
+      currentWorkspaceId: workspaceId,
+      projectTitle: source ? source.projectCustomName?.trim() || source.projectDisplayName : null,
+      workspaceTitle: source ? source.title?.trim() || source.name : null,
+    });
+  });
   return (
     <AttachmentPill
       testID="composer-session-reference"
@@ -686,7 +714,7 @@ function SessionReferencePill({
       openAccessibilityLabel={`@${attachment.title}`}
       removeAccessibilityLabel={removeLabel}
     >
-      <AttachmentLabel title={`@${attachment.title}`} subtitle={attachment.agentId.slice(0, 8)} />
+      <AttachmentLabel title={`@${attachment.title}`} subtitle={subtitle} />
     </AttachmentPill>
   );
 }
@@ -1017,19 +1045,80 @@ function ComposerAutocompleteBinding({
     [t],
   );
   const mentionSource = autocomplete.mentionSource;
-  const toolbar = useMemo(
-    () =>
-      mentionSource ? (
-        <SegmentedControl
-          fill
-          size="sm"
-          value={mentionSource}
-          onValueChange={setMentionSource}
-          options={sourceOptions}
-        />
-      ) : undefined,
-    [mentionSource, setMentionSource, sourceOptions],
+  const mentionScope = autocomplete.mentionScope;
+  const closeMention = autocomplete.onCloseMention;
+  const handleMentionSearchKey = useCallback<
+    NonNullable<React.ComponentProps<typeof SessionMentionSearch>["onKeyPress"]>
+  >(
+    (event) => {
+      const input = inputRef.current?.getInputSnapshot();
+      if (!input) return;
+      handleKeyPress({
+        key: event.nativeEvent.key,
+        preventDefault: () => event.preventDefault(),
+        input,
+      });
+    },
+    [handleKeyPress, inputRef],
   );
+  const openMentionProjects = useCallback(() => {
+    mentionScope?.onOpenProjects();
+    inputRef.current?.focus();
+  }, [inputRef, mentionScope]);
+  const openMentionWorkspaces = useCallback(() => {
+    mentionScope?.onOpenWorkspaces();
+    inputRef.current?.focus();
+  }, [inputRef, mentionScope]);
+  const backMentionScope = useCallback(() => {
+    mentionScope?.onBack();
+    inputRef.current?.focus();
+  }, [inputRef, mentionScope]);
+  const toolbar = useMemo(() => {
+    if (!mentionSource) return undefined;
+    const scope = mentionSource === "sessions" ? mentionScope : undefined;
+    return (
+      <View>
+        <SessionMentionToolbar onClose={closeMention}>
+          <SegmentedControl
+            fill
+            size="sm"
+            value={mentionSource}
+            onValueChange={setMentionSource}
+            options={sourceOptions}
+          />
+        </SessionMentionToolbar>
+        {scope ? (
+          <>
+            <SessionMentionScopeBar
+              panel={scope.panel}
+              projectTitle={scope.projectTitle}
+              workspaceTitle={scope.workspaceTitle}
+              pendingProjectTitle={scope.pendingProjectTitle}
+              onOpenProjects={openMentionProjects}
+              onOpenWorkspaces={openMentionWorkspaces}
+              onBack={backMentionScope}
+            />
+            <SessionMentionSearch
+              panel={scope.panel}
+              query={scope.query}
+              onQueryChange={scope.onQueryChange}
+              onKeyPress={handleMentionSearchKey}
+            />
+          </>
+        ) : null}
+      </View>
+    );
+  }, [
+    backMentionScope,
+    closeMention,
+    handleMentionSearchKey,
+    mentionScope,
+    mentionSource,
+    openMentionProjects,
+    openMentionWorkspaces,
+    setMentionSource,
+    sourceOptions,
+  ]);
   return (
     <ComposerAutocomplete
       visible={autocomplete.isVisible && isShown}
@@ -2118,8 +2207,25 @@ function ComposerContentImpl({
 
   const handleOpenAttachment = useCallback(
     (attachment: ComposerAttachment) => {
-      if (attachment.kind === "workspace_session" && workspaceId) {
-        const workspaceKey = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
+      if (attachment.kind === "workspace_session") {
+        const destination = sessionReferenceDestination({
+          sourceWorkspaceId: attachment.workspaceId,
+          currentWorkspaceId: workspaceId,
+        });
+        if (!destination) return;
+        if (!destination.sameWorkspace) {
+          navigateToWorkspace({
+            serverId,
+            workspaceId: destination.workspaceId,
+            target: { kind: "agent", agentId: attachment.agentId },
+            asTab: true,
+          });
+          return;
+        }
+        const workspaceKey = buildWorkspaceTabPersistenceKey({
+          serverId,
+          workspaceId: destination.workspaceId,
+        });
         if (workspaceKey)
           useWorkspaceLayoutStore.getState().openTab({
             workspaceKey,
@@ -2511,6 +2617,7 @@ function ComposerContentImpl({
     () =>
       renderAttachmentTray({
         serverId,
+        workspaceId,
         selectedAttachments,
         pendingFiles,
         isComposerLocked,
@@ -2531,6 +2638,7 @@ function ComposerContentImpl({
       handleRemoveAttachment,
       isComposerLocked,
       serverId,
+      workspaceId,
       selectedAttachments,
       pendingFiles,
       t,
@@ -2545,11 +2653,19 @@ function ComposerContentImpl({
     [attachments],
   );
   const selectSessionReference = useCallback(
-    (sourceAgentId: string, title: string) => {
+    (sourceAgentId: string, title: string, sourceWorkspaceId: string) => {
       setSelectedAttachments((current) => {
         const references = current.filter((item) => item.kind === "workspace_session");
         if (references.some((item) => item.agentId === sourceAgentId)) return current;
-        return [...current, { kind: "workspace_session", agentId: sourceAgentId, title }];
+        return [
+          ...current,
+          {
+            kind: "workspace_session",
+            agentId: sourceAgentId,
+            title,
+            workspaceId: sourceWorkspaceId,
+          },
+        ];
       });
     },
     [setSelectedAttachments],

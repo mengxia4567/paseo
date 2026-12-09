@@ -105,6 +105,8 @@ export const UserComposerAttachmentSchema: z.ZodType<UserComposerAttachment> = z
       kind: z.literal("workspace_session"),
       agentId: z.string(),
       title: z.string(),
+      // Absent on drafts saved before references recorded their source workspace.
+      workspaceId: z.string().optional(),
     }),
     z.strictObject({
       kind: z.literal("workspace_file"),

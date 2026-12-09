@@ -1,5 +1,6 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ComposerAttachment } from "@/attachments/types";
+import { sessionReferenceWorkspaceId } from "@/composer/session-mention";
 import { i18n } from "@/i18n/i18next";
 
 export async function resolveWorkspaceSessionAttachments(
@@ -14,7 +15,7 @@ export async function resolveWorkspaceSessionAttachments(
       if (item.kind !== "workspace_session") return item;
       try {
         const context = await client.buildAgentForkContext(item.agentId, {
-          referenceWorkspaceId: workspaceId,
+          referenceWorkspaceId: sessionReferenceWorkspaceId(item.workspaceId, workspaceId),
         });
         if (!context.attachment) throw new Error("Missing session context");
         return {
