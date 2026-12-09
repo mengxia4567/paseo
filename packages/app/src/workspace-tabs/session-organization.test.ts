@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import {
+  addAgentToSessionGroup,
   arrangeSessionTabs,
+  dissolveSessionGroup,
   groupKey,
   isFixedSession,
   missingOrganizedTabs,
   moveSessionItem,
   readSessionOrganization,
+  removeOrganizedAgents,
+  renameSessionGroup,
   sessionKey,
   sessionTabsForBulkClose,
   writeSessionGroup,
@@ -39,6 +43,21 @@ describe("workspace session organization", () => {
       ["tab:a", "a"],
     ]);
     expect(isFixedSession(state, "c")).toBe(true);
+  });
+
+  it("renames, joins, dissolves, and forgets deleted members", () => {
+    const state = {
+      groups: [{ id: "old", name: "Old", members: ["live", "archived"] }],
+      pinned: [groupKey("old"), sessionKey("solo")],
+    };
+    const renamed = renameSessionGroup(state, "old", "Builds");
+    expect(renamed.groups[0]).toEqual({ id: "old", name: "Builds", members: ["live", "archived"] });
+    const joined = addAgentToSessionGroup(renamed, "old", "solo");
+    expect(joined.groups[0]?.members).toEqual(["live", "archived", "solo"]);
+    expect(joined.pinned).toEqual([groupKey("old")]);
+    const forgotten = removeOrganizedAgents(joined, ["archived"]);
+    expect(forgotten.groups[0]?.members).toEqual(["live", "solo"]);
+    expect(dissolveSessionGroup(forgotten, "old")).toEqual({ groups: [], pinned: [] });
   });
 
   it("moves members between groups and removes stale group pins", () => {

@@ -53,6 +53,53 @@ export function writeSessionGroup(
   return { groups, pinned };
 }
 
+export function renameSessionGroup(
+  state: SessionOrganization,
+  groupId: string,
+  name: string,
+): SessionOrganization {
+  const group = state.groups.find((item) => item.id === groupId);
+  if (!group) return state;
+  return writeSessionGroup(state, { ...group, name });
+}
+
+export function dissolveSessionGroup(
+  state: SessionOrganization,
+  groupId: string,
+): SessionOrganization {
+  const group = state.groups.find((item) => item.id === groupId);
+  if (!group) return state;
+  return writeSessionGroup(state, { ...group, members: [] });
+}
+
+export function addAgentToSessionGroup(
+  state: SessionOrganization,
+  groupId: string,
+  agentId: string,
+): SessionOrganization {
+  const group = state.groups.find((item) => item.id === groupId);
+  if (!group || group.members.includes(agentId)) return state;
+  return writeSessionGroup(state, { ...group, members: [...group.members, agentId] });
+}
+
+/** Drops deleted agents from groups and pins. A group with no members left is removed. */
+export function removeOrganizedAgents(
+  state: SessionOrganization,
+  agentIds: readonly string[],
+): SessionOrganization {
+  const drop = new Set(agentIds);
+  if (drop.size === 0) return state;
+  const groups = state.groups.flatMap((group) => {
+    const members = group.members.filter((id) => !drop.has(id));
+    return members.length ? [{ ...group, members }] : [];
+  });
+  const validGroups = new Set(groups.map((group) => groupKey(group.id)));
+  const pinned = state.pinned.filter((key) =>
+    key.startsWith("group:") ? validGroups.has(key) : !drop.has(key.slice(sessionKey("").length)),
+  );
+  return { groups, pinned };
+}
+
 export function toggleSessionPin(state: SessionOrganization, key: string): SessionOrganization {
   return {
     ...state,
