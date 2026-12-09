@@ -111,6 +111,8 @@ export interface Agent {
   attentionReason?: "finished" | "error" | "permission" | null;
   attentionTimestamp?: Date | null;
   archivedAt?: Date | null;
+  /** Original daemon value used to guard permanent deletion against a newer archive. */
+  archiveTimestamp?: string | null;
   /** Background agents stay out of tabs, the subagent track and agent lists. Open them by id. */
   background?: boolean;
   parentAgentId: string | null;

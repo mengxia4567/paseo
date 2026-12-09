@@ -64,6 +64,11 @@ export function derivePendingPermissionKey(
   return `${agentId}:${fallbackId}`;
 }
 
+export function readAgentArchiveTimestamp(agent: Agent): string | null {
+  if (!agent.archivedAt) return null;
+  return agent.archiveTimestamp ?? agent.archivedAt.toISOString();
+}
+
 export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
   return {
     id: agent.id,
@@ -97,7 +102,7 @@ export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
     requiresAttention: agent.requiresAttention ?? false,
     attentionReason: agent.attentionReason ?? null,
     attentionTimestamp: agent.attentionTimestamp?.toISOString() ?? null,
-    archivedAt: agent.archivedAt?.toISOString() ?? null,
+    archivedAt: readAgentArchiveTimestamp(agent),
     ...(agent.background ? { background: true } : {}),
   };
 }
@@ -152,6 +157,7 @@ export function normalizeAgentSnapshot(snapshot: AgentSnapshotPayload, serverId:
     attentionReason: snapshot.attentionReason ?? null,
     attentionTimestamp,
     archivedAt,
+    archiveTimestamp: snapshot.archivedAt ?? null,
     background: snapshot.background === true,
     parentAgentId,
     labels: snapshot.labels,

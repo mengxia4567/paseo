@@ -5,7 +5,7 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import equal from "fast-deep-equal";
 import { useOptionalToast } from "@/contexts/toast-context";
 import { useHostFeature } from "@/runtime/host-features";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
 import { collectAllTabs, useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
@@ -27,9 +27,13 @@ function closeDeletedTabs(workspace: WorkspaceRef, deleted: readonly string[]) {
   if (!workspaceKey) return;
   const layout = useWorkspaceLayoutStore.getState();
   const root = layout.layoutByWorkspace[workspaceKey]?.root;
-  if (!root) return;
+  const tabs = root ? collectAllTabs(root) : [];
+  const sheets = layout.sheetsByWorkspace[workspaceKey] ?? [];
   const drop = new Set(deleted);
-  for (const tab of collectAllTabs(root)) {
+  for (const agentId of drop) {
+    layout.unpinAgent(workspaceKey, agentId);
+  }
+  for (const tab of [...tabs, ...sheets.map((sheet) => sheet.tab)]) {
     if (tab.target.kind === "agent" && drop.has(tab.target.agentId)) {
       layout.closeTab(workspaceKey, tab.tabId);
     }
@@ -128,7 +132,12 @@ export function useDeleteArchivedAgents(workspace: WorkspaceRef | null) {
         }
 
         if (failures.length > 0) showError(failures.join("\n"));
-        if (deleted.length > 0) closeDeletedTabs({ serverId, workspaceId }, deleted);
+        if (deleted.length > 0) {
+          closeDeletedTabs({ serverId, workspaceId }, deleted);
+          for (const agentId of deleted) {
+            getHostRuntimeStore().forgetDeletedAgent(serverId, agentId);
+          }
+        }
         await queryClient.invalidateQueries({
           queryKey: ["archivedAgents", serverId, workspaceId],
         });

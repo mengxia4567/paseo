@@ -10,6 +10,7 @@ import {
   closeActiveAgentWithShortcut,
   createMockIdleAgent,
   expectArchivedAgentFocused,
+  expectWorkspaceTabHidden,
   fetchAgentArchivedAt,
   openWorkspaceWithAgents,
   selectWorkspaceAgentTab,
@@ -223,4 +224,41 @@ test.describe("Workspace archived agents", () => {
       .poll(async () => (await client.fetchWorkspace(workspaceId))?.metadata?.[key])
       .toEqual({ groups: [], pinned: [] });
   });
+
+  for (const width of [390, 1440]) {
+    test(`deletes from the archived conversation after confirmation at width ${width}`, async ({
+      page,
+    }) => {
+      const title = "Archived conversation to delete";
+      const [archived] = await seedArchivedAgents(client, {
+        cwd: repo.path,
+        workspaceId,
+        titles: [title],
+      });
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(buildHostWorkspaceRoute(getServerId(), workspaceId));
+      await openArchivedAgentsMenu(page);
+      await openArchivedAgentFromMenu(page, title);
+
+      const callout = page.getByTestId("agent-archived-callout").filter({ visible: true });
+      const remove = callout.getByRole("button", { name: "Delete permanently" });
+      const restore = callout.getByRole("button", { name: "Unarchive" });
+      await expect(restore).toBeEnabled();
+      page.once("dialog", (dialog) => {
+        expect(dialog.message()).toContain(title);
+        return dialog.dismiss();
+      });
+      await remove.click();
+      await expect(remove).toBeEnabled();
+      expect(await fetchAgentArchivedAt(client, archived.id)).not.toBeNull();
+
+      page.once("dialog", (dialog) => dialog.accept());
+      await remove.click();
+      await expect(callout).toHaveCount(0);
+      await expectWorkspaceTabHidden(page, archived.id);
+      await expect.poll(() => client.fetchAgent({ agentId: archived.id })).toBeNull();
+      await openArchivedAgentsMenu(page);
+      await expectArchivedAgentsMenuEmpty(page);
+    });
+  }
 });

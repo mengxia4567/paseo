@@ -40,6 +40,15 @@ function createSnapshot(
 }
 
 describe("normalizeAgentSnapshot", () => {
+  it("preserves the exact archive timestamp used by guarded deletion", () => {
+    const archivedAt = "2026-04-20T00:02:00Z";
+    const agent = normalizeAgentSnapshot({ ...createSnapshot(), archivedAt }, "server-1");
+
+    expect(agent.archivedAt?.toISOString()).toBe("2026-04-20T00:02:00.000Z");
+    expect(agent.archiveTimestamp).toBe(archivedAt);
+    expect(projectAgentSnapshot(agent).archivedAt).toBe(archivedAt);
+  });
+
   it("keeps a closed agent's stored options and controls, so its Fast control draws", () => {
     const speed = {
       type: "select" as const,

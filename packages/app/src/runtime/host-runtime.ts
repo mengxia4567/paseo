@@ -3101,6 +3101,10 @@ export class HostRuntimeStore {
     else directory.removeAgent(agentId);
   }
 
+  forgetDeletedAgent(serverId: string, agentId: string): void {
+    this.directorySyncByServer.get(serverId)?.removeAgent(agentId);
+  }
+
   acceptWorkspaceSnapshots(serverId: string, workspaces: readonly WorkspaceDescriptor[]): void {
     this.requireDirectory(serverId).acceptWorkspaces(workspaces);
   }

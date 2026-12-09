@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { View, Text } from "react-native";
 import { useTranslation } from "react-i18next";
 import ArchiveRestore from "lucide-react-native/icons/archive-restore";
+import Trash from "lucide-react-native/icons/trash";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { isDelegatedAgent } from "@getpaseo/protocol/agent-labels";
+import { useDeleteArchivedAgents } from "@/archived-agents";
 import { CHAT_COLUMN_RAIL_DATASET } from "@/chat-rail";
 import { FOOTER_HEIGHT } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
@@ -11,6 +14,7 @@ import { KeyboardTranslateView } from "@/keyboard/shift";
 import { Button } from "@/components/ui/button";
 import { CONTROL_HEIGHTS } from "@/components/ui/control-geometry";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { useSessionStore } from "@/stores/session-store";
 import type { Theme } from "@/styles/theme";
 import { toErrorMessage } from "@/utils/error-messages";
 
@@ -46,10 +50,12 @@ function ArchivedCalloutRow({
   isShowingUnarchiving,
   canUnarchive,
   onUnarchive,
+  deleteAction,
 }: {
   isShowingUnarchiving: boolean;
   canUnarchive: boolean;
   onUnarchive: () => void;
+  deleteAction?: { disabled: boolean; pending: boolean; onPress: () => void };
 }) {
   const { t } = useTranslation();
   return (
@@ -62,14 +68,27 @@ function ArchivedCalloutRow({
       ) : (
         <>
           <Text style={styles.calloutText}>{t("agentPanel.archived.callout")}</Text>
-          <Button
-            variant="secondary"
-            leftIcon={ArchiveRestore}
-            onPress={onUnarchive}
-            disabled={!canUnarchive}
-          >
-            {t("agentPanel.archived.unarchive")}
-          </Button>
+          <View style={styles.calloutActions}>
+            <Button
+              variant="secondary"
+              leftIcon={ArchiveRestore}
+              onPress={onUnarchive}
+              disabled={!canUnarchive || deleteAction?.pending}
+            >
+              {t("agentPanel.archived.unarchive")}
+            </Button>
+            {deleteAction ? (
+              <Button
+                variant="secondary"
+                leftIcon={Trash}
+                onPress={deleteAction.onPress}
+                disabled={deleteAction.disabled}
+                testID="agent-archived-delete"
+              >
+                {t("archivedAgents.deleteTitle")}
+              </Button>
+            ) : null}
+          </View>
         </>
       )}
     </View>
@@ -84,8 +103,52 @@ export function ArchivedAgentCallout({
   const { t } = useTranslation();
   const targetKey = `${serverId}:${agentId}`;
   const toast = useToast();
-  const { unarchive, isUnarchiving, canUnarchive } = useUnarchiveAgent({ serverId, agentId });
+  const { unarchive, isUnarchiving, canUnarchive, isConnected } = useUnarchiveAgent({
+    serverId,
+    agentId,
+  });
   const isShowingUnarchiving = isWorkspaceRestoring || isUnarchiving;
+  const agent = useSessionStore((state) => {
+    const session = state.sessions[serverId];
+    return session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
+  });
+  const workspaceId = agent?.workspaceId;
+  const workspace = useMemo(
+    () => (workspaceId ? { serverId, workspaceId } : null),
+    [serverId, workspaceId],
+  );
+  const { supported, pending, remove } = useDeleteArchivedAgents(workspace);
+  const archiveTimestamp = agent?.archivedAt ? agent.archiveTimestamp : null;
+  const canDelete =
+    supported && Boolean(workspace && archiveTimestamp && agent && !isDelegatedAgent(agent));
+  const handleDelete = useCallback(() => {
+    if (!canDelete || !workspace || !archiveTimestamp || !isConnected || isShowingUnarchiving) {
+      return;
+    }
+    void remove([
+      {
+        ...workspace,
+        id: agentId,
+        name: agent?.title || t("agentList.fallbackTitle"),
+        archivedAt: archiveTimestamp,
+      },
+    ]);
+  }, [
+    agent?.title,
+    agentId,
+    archiveTimestamp,
+    canDelete,
+    isConnected,
+    isShowingUnarchiving,
+    remove,
+    t,
+    workspace,
+  ]);
+  const deleteAction = useMemo(
+    () =>
+      canDelete ? { disabled: pending || !isConnected, pending, onPress: handleDelete } : undefined,
+    [canDelete, handleDelete, isConnected, pending],
+  );
   const [unarchiveErrorState, setUnarchiveErrorState] = useState<{
     targetKey: string;
     message: string;
@@ -107,7 +170,7 @@ export function ArchivedAgentCallout({
   }, []);
 
   const handleUnarchive = useCallback(async () => {
-    if (!canUnarchive) return;
+    if (!canUnarchive || pending) return;
     const attemptKey = targetKey;
     setUnarchiveErrorState(null);
     try {
@@ -130,7 +193,7 @@ export function ArchivedAgentCallout({
         onToastError: toast.error,
       });
     }
-  }, [canUnarchive, t, targetKey, toast, unarchive]);
+  }, [canUnarchive, pending, t, targetKey, toast, unarchive]);
 
   return (
     <KeyboardTranslateView style={styles.container}>
@@ -145,6 +208,7 @@ export function ArchivedAgentCallout({
                 isShowingUnarchiving={isShowingUnarchiving}
                 canUnarchive={canUnarchive}
                 onUnarchive={handleUnarchive}
+                deleteAction={deleteAction}
               />
             </View>
             {!isShowingUnarchiving && unarchiveError ? (
@@ -196,7 +260,15 @@ const styles = StyleSheet.create((theme: Theme) => ({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    flexWrap: "wrap",
     gap: theme.spacing[3],
+  },
+  calloutActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    flexShrink: 1,
+    gap: theme.spacing[2],
   },
   calloutStack: {
     gap: theme.spacing[2],

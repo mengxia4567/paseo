@@ -26,7 +26,7 @@ import {
   type TimelinePosition,
 } from "@/types/stream";
 import type { UnsettledTurn } from "@/timeline/turn-liveness";
-import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
+import { normalizeAgentSnapshot, readAgentArchiveTimestamp } from "@/utils/agent-snapshots";
 import { clearLegacyReplicaCache } from "./legacy-cleanup";
 import { replicaPayloadBytes } from "./payload-bytes";
 import {
@@ -293,7 +293,7 @@ const StoredAgentSnapshotSchema = z.strictObject({
   requiresAttention: z.boolean().optional(),
   attentionReason: z.enum(["finished", "error", "permission"]).nullable().optional(),
   attentionTimestamp: IsoDateSchema.nullable().optional(),
-  archivedAt: IsoDateSchema.nullable().optional(),
+  archivedAt: z.iso.datetime({ offset: true }).nullable().optional(),
 });
 
 const StoredAgentSchema = z.strictObject({
@@ -817,7 +817,7 @@ function serializeAgent(agent: Agent): StoredAgent {
     waitingOn: agent.waitingOn,
     attentionReason: agent.attentionReason ?? null,
     attentionTimestamp: agent.attentionTimestamp?.toISOString() ?? null,
-    archivedAt: agent.archivedAt?.toISOString() ?? null,
+    archivedAt: readAgentArchiveTimestamp(agent),
   };
   return {
     snapshot,

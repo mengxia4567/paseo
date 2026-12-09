@@ -239,6 +239,7 @@ export class AgentStoreProjection {
         ...agent,
         turn: { phase: "idle", cancellationRequestId: null },
         archivedAt: new Date(archivedAt),
+        archiveTimestamp: archivedAt,
       };
       const next = new Map(current);
       next.set(agentId, archived);
