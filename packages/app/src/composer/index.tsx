@@ -185,7 +185,11 @@ import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { SessionMentionScopeBar } from "@/composer/session-mention-scope";
+import {
+  SessionMentionScopeBar,
+  SessionMentionSearch,
+  SessionMentionToolbar,
+} from "@/composer/session-mention-scope";
 import { sessionReferenceDestination, sessionReferenceSubtitle } from "@/composer/session-mention";
 import type { RestoredQueuedMessage } from "@/composer/queue/actions";
 import { ComposerQueueTrack } from "@/composer/queue/track";
@@ -1042,6 +1046,21 @@ function ComposerAutocompleteBinding({
   );
   const mentionSource = autocomplete.mentionSource;
   const mentionScope = autocomplete.mentionScope;
+  const closeMention = autocomplete.onCloseMention;
+  const handleMentionSearchKey = useCallback<
+    NonNullable<React.ComponentProps<typeof SessionMentionSearch>["onKeyPress"]>
+  >(
+    (event) => {
+      const input = inputRef.current?.getInputSnapshot();
+      if (!input) return;
+      handleKeyPress({
+        key: event.nativeEvent.key,
+        preventDefault: () => event.preventDefault(),
+        input,
+      });
+    },
+    [handleKeyPress, inputRef],
+  );
   const openMentionProjects = useCallback(() => {
     mentionScope?.onOpenProjects();
     inputRef.current?.focus();
@@ -1059,28 +1078,40 @@ function ComposerAutocompleteBinding({
     const scope = mentionSource === "sessions" ? mentionScope : undefined;
     return (
       <View>
-        <SegmentedControl
-          fill
-          size="sm"
-          value={mentionSource}
-          onValueChange={setMentionSource}
-          options={sourceOptions}
-        />
-        {scope ? (
-          <SessionMentionScopeBar
-            panel={scope.panel}
-            projectTitle={scope.projectTitle}
-            workspaceTitle={scope.workspaceTitle}
-            pendingProjectTitle={scope.pendingProjectTitle}
-            onOpenProjects={openMentionProjects}
-            onOpenWorkspaces={openMentionWorkspaces}
-            onBack={backMentionScope}
+        <SessionMentionToolbar onClose={closeMention}>
+          <SegmentedControl
+            fill
+            size="sm"
+            value={mentionSource}
+            onValueChange={setMentionSource}
+            options={sourceOptions}
           />
+        </SessionMentionToolbar>
+        {scope ? (
+          <>
+            <SessionMentionScopeBar
+              panel={scope.panel}
+              projectTitle={scope.projectTitle}
+              workspaceTitle={scope.workspaceTitle}
+              pendingProjectTitle={scope.pendingProjectTitle}
+              onOpenProjects={openMentionProjects}
+              onOpenWorkspaces={openMentionWorkspaces}
+              onBack={backMentionScope}
+            />
+            <SessionMentionSearch
+              panel={scope.panel}
+              query={scope.query}
+              onQueryChange={scope.onQueryChange}
+              onKeyPress={handleMentionSearchKey}
+            />
+          </>
         ) : null}
       </View>
     );
   }, [
     backMentionScope,
+    closeMention,
+    handleMentionSearchKey,
     mentionScope,
     mentionSource,
     openMentionProjects,

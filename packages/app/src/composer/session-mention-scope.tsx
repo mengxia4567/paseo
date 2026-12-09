@@ -1,7 +1,11 @@
+import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
+import X from "lucide-react-native/icons/x";
 import { Button } from "@/components/ui/button";
+import { FormTextInput } from "@/components/ui/form-field";
+import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { TOUCH_TARGET } from "@/components/ui/control-sizing";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import type { Theme } from "@/styles/theme";
@@ -15,6 +19,72 @@ export interface SessionMentionScopeBarProps {
   onOpenProjects: () => void;
   onOpenWorkspaces: () => void;
   onBack: () => void;
+}
+
+export function SessionMentionToolbar({
+  children,
+  onClose,
+}: {
+  children: ReactNode;
+  onClose?: () => void;
+}) {
+  const { t } = useTranslation();
+  const compact = useIsCompactFormFactor();
+  return (
+    <View style={styles.toolbar}>
+      <View style={styles.sourcePicker}>{children}</View>
+      <Button
+        size="sm"
+        variant="outline"
+        leftIcon={X}
+        style={compact ? styles.touchClose : undefined}
+        onPress={onClose}
+        accessibilityLabel={t("common.actions.close")}
+        testID="composer-session-mention-close"
+      />
+    </View>
+  );
+}
+
+export function SessionMentionSearch({
+  panel,
+  query,
+  onQueryChange,
+  onKeyPress,
+}: {
+  panel: SessionMentionPanel;
+  query: string;
+  onQueryChange: (query: string) => void;
+  onKeyPress: ComponentProps<typeof FormTextInput>["onKeyPress"];
+}) {
+  const { t } = useTranslation();
+  const inputRef = useRef<EditingTextInputHandle>(null);
+  useEffect(() => {
+    const input = inputRef.current;
+    if (input && input.getText() !== query) input.replaceText(query);
+  }, [query]);
+  const labels = {
+    projects: t("workspace.sessionOrganization.searchMentionProjects"),
+    workspaces: t("workspace.sessionOrganization.searchMentionWorkspaces"),
+    sessions: t("workspace.sessionOrganization.searchMentionSessions"),
+  };
+  const label = labels[panel];
+  return (
+    <FormTextInput
+      ref={inputRef}
+      key={panel}
+      size="sm"
+      initialValue={query}
+      placeholder={label}
+      accessibilityLabel={label}
+      testID="composer-session-mention-search"
+      autoCapitalize="none"
+      autoCorrect={false}
+      onChangeText={onQueryChange}
+      onKeyPress={onKeyPress}
+      frameStyle={styles.search}
+    />
+  );
 }
 
 export function SessionMentionScopeBar({
@@ -79,6 +149,13 @@ export function SessionMentionScopeBar({
 }
 
 const styles = StyleSheet.create((theme: Theme) => ({
+  toolbar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+  },
+  sourcePicker: { flex: 1, minWidth: 0 },
+  touchClose: { minHeight: TOUCH_TARGET, minWidth: TOUCH_TARGET },
   row: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -101,5 +178,9 @@ const styles = StyleSheet.create((theme: Theme) => ({
     color: theme.colors.foreground,
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.semibold,
+  },
+  search: {
+    marginVertical: theme.spacing[2],
+    marginHorizontal: theme.spacing[1],
   },
 }));
