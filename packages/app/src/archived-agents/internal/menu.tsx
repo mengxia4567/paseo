@@ -1,8 +1,8 @@
 import { useCallback, useMemo, type ReactElement } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import ArchiveRestore from "lucide-react-native/icons/archive-restore";
-import Trash2 from "lucide-react-native/icons/trash-2";
+import Trash2 from "lucide-react-native/icons/trash";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import {
   DropdownMenuHint,
@@ -11,6 +11,7 @@ import {
   DropdownMenuSubTrigger,
   type MenuPageDefinition,
 } from "@/components/ui/dropdown-menu";
+import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { useProviderIcon } from "@/components/provider-icons";
 import { getCommandCenterIcon } from "@/command-center/icon";
 import { COMMAND_CENTER_ARCHIVED_AGENTS_SUBLIST_ID } from "@/command-center/sublist";
@@ -44,13 +45,15 @@ export function showAllArchivedAgents(): void {
 function ArchivedAgentRow({
   agent,
   onDelete,
+  pending,
 }: {
   agent: ArchivedAgent;
-  onDelete: (agent: ArchivedAgent) => void;
+  onDelete?: (agent: ArchivedAgent) => void;
+  pending: boolean;
 }) {
   const { t } = useTranslation();
   const open = useCallback(() => openArchivedAgent(agent), [agent]);
-  const remove = useCallback(() => onDelete(agent), [agent, onDelete]);
+  const remove = useCallback(() => onDelete?.(agent), [agent, onDelete]);
   const Icon = getCommandCenterIcon(useProviderIcon(agent.provider, agent.serverId));
   const leading = useMemo(() => <Icon size={16} />, [Icon]);
   const trailing = useMemo(
@@ -73,16 +76,16 @@ function ArchivedAgentRow({
           {agent.title || t("agentList.fallbackTitle")}
         </DropdownMenuItem>
       </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={t("archivedAgents.deleteAction")}
-        hitSlop={8}
-        onPress={remove}
-        style={styles.trash}
-        testID={`archived-agents-menu-delete-${agent.id}`}
-      >
-        <ThemedTrash size={16} />
-      </Pressable>
+      {onDelete ? (
+        <ToolbarButton
+          label={t("archivedAgents.deleteAction")}
+          disabled={pending}
+          onPress={remove}
+          testID={`archived-agents-menu-delete-${agent.id}`}
+        >
+          <ThemedTrash size={16} />
+        </ToolbarButton>
+      ) : null}
     </View>
   );
 }
@@ -96,12 +99,21 @@ function ArchivedAgentsPage({ serverId, workspaceId }: WorkspaceRef) {
     pageSize: ARCHIVED_AGENTS_MENU_LIMIT,
     enabled: true,
   });
-  const removeAgents = useDeleteArchivedAgents(workspace);
+  const { remove, supported, pending } = useDeleteArchivedAgents(workspace);
   const deleteAgent = useCallback(
     (agent: ArchivedAgent) => {
-      void removeAgents([{ id: agent.id, name: agent.title || t("agentList.fallbackTitle") }]);
+      if (!agent.archiveTimestamp) return;
+      void remove([
+        {
+          id: agent.id,
+          name: agent.title || t("agentList.fallbackTitle"),
+          serverId: agent.serverId,
+          workspaceId: agent.workspaceId,
+          archivedAt: agent.archiveTimestamp,
+        },
+      ]);
     },
-    [removeAgents, t],
+    [remove, t],
   );
   if (list.error) {
     return (
@@ -120,7 +132,12 @@ function ArchivedAgentsPage({ serverId, workspaceId }: WorkspaceRef) {
   return (
     <>
       {list.agents.map((agent) => (
-        <ArchivedAgentRow key={agent.id} agent={agent} onDelete={deleteAgent} />
+        <ArchivedAgentRow
+          key={agent.id}
+          agent={agent}
+          onDelete={supported && agent.archiveTimestamp ? deleteAgent : undefined}
+          pending={pending}
+        />
       ))}
       <DropdownMenuSeparator />
       <DropdownMenuItem testID="archived-agents-menu-show-all" onSelect={showAllArchivedAgents}>
@@ -181,11 +198,5 @@ const styles = StyleSheet.create((theme) => ({
   agentRowMain: {
     flex: 1,
     minWidth: 0,
-  },
-  trash: {
-    width: 32,
-    height: 32,
-    alignItems: "center",
-    justifyContent: "center",
   },
 }));

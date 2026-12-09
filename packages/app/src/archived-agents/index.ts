@@ -4,6 +4,7 @@
  * Center (`buildArchivedAgentsContribution`, `useArchivedAgentsCommandCenterList`).
  */
 export type { ArchivedAgent } from "./internal/fetch";
+export { useDeleteArchivedAgents, type ArchivedAgentDeleteTarget } from "./internal/delete";
 export { useCanListArchivedAgents, type WorkspaceRef } from "./internal/use-archived-agents";
 export {
   ARCHIVED_AGENTS_MENU_LIMIT,

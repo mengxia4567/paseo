@@ -306,23 +306,45 @@ function MobileWorkspaceTabOption({
     [t],
   );
   const menuTestIDBase = `workspace-tab-menu-${tab.tabId}`;
-  const menuEntries = [...(leadingEntries ?? []), ...buildWorkspaceTabMenuEntries({
-    surface: "mobile",
-    tab,
-    index: tabIndex,
-    tabCount,
-    menuTestIDBase,
-    onCopyResumeCommand,
-    onCopyAgentId,
-    onCopyTerminalId,
-    onReloadAgent,
-    onRenameTab,
-    onCloseTab,
-    onCloseTabsBefore: onCloseTabsAbove,
-    onCloseTabsAfter: onCloseTabsBelow,
-    onCloseOtherTabs,
-    labels: tabMenuLabels,
-  })];
+  const menuEntries = useMemo(
+    () => [
+      ...(leadingEntries ?? []),
+      ...buildWorkspaceTabMenuEntries({
+        surface: "mobile",
+        tab,
+        index: tabIndex,
+        tabCount,
+        menuTestIDBase,
+        onCopyResumeCommand,
+        onCopyAgentId,
+        onCopyTerminalId,
+        onReloadAgent,
+        onRenameTab,
+        onCloseTab,
+        onCloseTabsBefore: onCloseTabsAbove,
+        onCloseTabsAfter: onCloseTabsBelow,
+        onCloseOtherTabs,
+        labels: tabMenuLabels,
+      }),
+    ],
+    [
+      leadingEntries,
+      tab,
+      tabIndex,
+      tabCount,
+      menuTestIDBase,
+      onCopyResumeCommand,
+      onCopyAgentId,
+      onCopyTerminalId,
+      onReloadAgent,
+      onRenameTab,
+      onCloseTab,
+      onCloseTabsAbove,
+      onCloseTabsBelow,
+      onCloseOtherTabs,
+      tabMenuLabels,
+    ],
+  );
 
   const fallbackLabels = useMemo(
     () => ({
@@ -401,6 +423,7 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
   const { t } = useTranslation();
   const organization = useSessionOrganization(normalizedServerId, normalizedWorkspaceId);
   const [joiningAgentId, setJoiningAgentId] = useState<string | null>(null);
+  const closeJoinDialog = useCallback(() => setJoiningAgentId(null), []);
   const missing = useMissingOrganizedTabs(
     organization,
     normalizedServerId,
@@ -666,7 +689,7 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
       <SessionJoinDialog
         controller={organization}
         agentId={joiningAgentId}
-        onClose={() => setJoiningAgentId(null)}
+        onClose={closeJoinDialog}
       />
     </>
   );

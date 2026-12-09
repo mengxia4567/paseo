@@ -152,3 +152,38 @@ test("organizes sessions across layouts and sends selected source context", asyn
     await workspace.cleanup();
   }
 });
+
+test("creates a single-member group from the tab menu, renames it, and dissolves it", async ({
+  page,
+}) => {
+  const workspace = await seedMockAgentWorkspace({
+    repoPrefix: "session-organization-tab-actions-",
+    title: "Solo session",
+  });
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openAgentRoute(page, workspace);
+    const soloTab = page.getByTestId(`workspace-tab-agent_${workspace.agentId}`);
+    await soloTab.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Add to group" }).click();
+    await page.getByRole("textbox", { name: "Group name" }).fill("Solo group");
+    await page.getByRole("button", { name: "Save group", exact: true }).click();
+    await expect(page.getByTestId("session-join-group")).toBeHidden();
+
+    const tabs = page.getByTestId("workspace-tabs-row");
+    await tabs.getByRole("button", { name: "Solo group", exact: true }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Rename group" }).click();
+    const renameDialog = page.getByRole("dialog");
+    await renameDialog.getByRole("textbox").fill("Renamed group");
+    await renameDialog.getByRole("button", { name: "Rename", exact: true }).click();
+
+    await tabs
+      .getByRole("button", { name: "Renamed group", exact: true })
+      .click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Ungroup" }).click();
+    await expect(tabs.getByRole("button", { name: "Renamed group", exact: true })).toHaveCount(0);
+    await expect(soloTab).toBeVisible();
+  } finally {
+    await workspace.cleanup();
+  }
+});

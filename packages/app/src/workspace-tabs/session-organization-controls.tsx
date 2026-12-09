@@ -38,6 +38,8 @@ const GroupIcon = withUnistyles(Layers, (theme) => ({ color: theme.colors.foregr
 const Chevron = withUnistyles(ChevronDown, (theme) => ({ color: theme.colors.foregroundMuted }));
 const MenuPencil = withUnistyles(Pencil, (theme) => ({ color: theme.colors.foregroundMuted }));
 const MenuUngroup = withUnistyles(Ungroup, (theme) => ({ color: theme.colors.foregroundMuted }));
+const MENU_PENCIL_ICON = <MenuPencil size={16} />;
+const MENU_UNGROUP_ICON = <MenuUngroup size={16} />;
 const noSelect = () => {};
 const noOptions: [] = [];
 export const SessionPinIcon = withUnistyles(Pin, (theme) => ({
@@ -77,6 +79,43 @@ export function ClosedSessionChip({
         {title}
       </Text>
     </Pressable>
+  );
+}
+
+function GroupMemberOption({
+  option,
+  selected,
+  active,
+  onPress,
+  onRename,
+}: {
+  option: { id: string; label: string; description?: string };
+  selected: boolean;
+  active: boolean;
+  onPress: () => void;
+  onRename: (id: string, title: string) => void;
+}) {
+  const { t } = useTranslation();
+  const rename = useCallback(
+    () => onRename(option.id, option.label),
+    [onRename, option.id, option.label],
+  );
+  return (
+    <ContextMenu>
+      <ComboboxItem
+        label={option.label}
+        description={option.description}
+        selected={selected}
+        active={active}
+        onPress={onPress}
+        pressableComponent={ContextMenuTrigger}
+      />
+      <ContextMenuContent>
+        <ContextMenuItem leading={MENU_PENCIL_ICON} onSelect={rename}>
+          {t("workspace.tabs.menu.rename")}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -129,38 +168,13 @@ export function SessionGroupChip({
     setRenameTarget({ id, title });
   }, []);
   const renderOption = useCallback(
-    ({
-      option,
-      selected: isSelected,
-      active,
-      onPress,
-    }: {
+    (props: {
       option: { id: string; label: string; description?: string };
       selected: boolean;
       active: boolean;
       onPress: () => void;
-    }) => (
-      <ContextMenu>
-        <ContextMenuTrigger onPress={onPress} accessibilityRole="button" accessibilityLabel={option.label}>
-          <ComboboxItem
-            label={option.label}
-            description={option.description}
-            selected={isSelected}
-            active={active}
-            onPress={onPress}
-          />
-        </ContextMenuTrigger>
-        <ContextMenuContent>
-          <ContextMenuItem
-            leading={<MenuPencil size={16} />}
-            onSelect={() => renameMember(option.id, option.label)}
-          >
-            {t("workspace.tabs.menu.rename")}
-          </ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
-    ),
-    [renameMember, t],
+    }) => <GroupMemberOption {...props} onRename={renameMember} />,
+    [renameMember],
   );
   const submitRename = useCallback(
     async (name: string) => {
@@ -179,6 +193,23 @@ export function SessionGroupChip({
   const stopArrowPress = useCallback((event: { stopPropagation?: () => void }) => {
     event.stopPropagation?.();
   }, []);
+  const renameGroup = useCallback(() => setRenamingGroup(true), []);
+  const dissolveGroup = useCallback(() => {
+    void controller.dissolveGroup(group.id);
+  }, [controller, group.id]);
+  const closeRename = useCallback(() => {
+    setRenamingGroup(false);
+    setRenameTarget(null);
+  }, []);
+  const archivedFooter = useMemo(
+    () =>
+      hiddenArchived > 0 ? (
+        <Text style={styles.hint}>
+          {t("workspace.sessionOrganization.hiddenArchived", { count: hiddenArchived })}
+        </Text>
+      ) : null,
+    [hiddenArchived, t],
+  );
   return (
     <View
       ref={anchor}
@@ -202,16 +233,10 @@ export function SessionGroupChip({
           </Text>
         </ContextMenuTrigger>
         <ContextMenuContent>
-          <ContextMenuItem
-            leading={<MenuPencil size={16} />}
-            onSelect={() => setRenamingGroup(true)}
-          >
+          <ContextMenuItem leading={MENU_PENCIL_ICON} onSelect={renameGroup}>
             {t("workspace.sessionOrganization.renameGroup")}
           </ContextMenuItem>
-          <ContextMenuItem
-            leading={<MenuUngroup size={16} />}
-            onSelect={() => void controller.dissolveGroup(group.id)}
-          >
+          <ContextMenuItem leading={MENU_UNGROUP_ICON} onSelect={dissolveGroup}>
             {t("workspace.sessionOrganization.dissolve")}
           </ContextMenuItem>
         </ContextMenuContent>
@@ -239,13 +264,8 @@ export function SessionGroupChip({
         desktopMinWidth={250}
         title={group.name}
         searchPlaceholder={t("workspace.sessionOrganization.searchGroup")}
-      >
-        {hiddenArchived > 0 ? (
-          <Text style={styles.hint}>
-            {t("workspace.sessionOrganization.hiddenArchived", { count: hiddenArchived })}
-          </Text>
-        ) : null}
-      </Combobox>
+        footer={archivedFooter}
+      />
       <AdaptiveRenameModal
         visible={renamingGroup || renameTarget !== null}
         title={
@@ -254,10 +274,7 @@ export function SessionGroupChip({
             : t("workspace.tabs.menu.renameAgent")
         }
         initialValue={renamingGroup ? group.name : (renameTarget?.title ?? "")}
-        onClose={() => {
-          setRenamingGroup(false);
-          setRenameTarget(null);
-        }}
+        onClose={closeRename}
         onSubmit={submitRename}
       />
     </View>
@@ -440,6 +457,7 @@ function SessionGroupEditor({
   onSaved,
   lockedIds = [],
   initialMembers,
+  minMembers = 2,
 }: {
   controller: SessionOrganizationController;
   group?: SessionGroup;
@@ -449,6 +467,8 @@ function SessionGroupEditor({
   /** Sessions that stay selected, such as the one that opened Join group. */
   lockedIds?: string[];
   initialMembers?: string[];
+  /** New groups from Manage sessions need two members. Join group can start with one. */
+  minMembers?: number;
 }) {
   const { t } = useTranslation();
   const [name, setName] = useState(group?.name ?? "");
@@ -483,6 +503,7 @@ function SessionGroupEditor({
     () => void persist([...new Set([...lockedIds, ...members])], true),
     [lockedIds, members, persist],
   );
+  const requiredMembers = group ? 1 : minMembers;
   return (
     <View style={styles.body}>
       <FormTextInput
@@ -526,7 +547,7 @@ function SessionGroupEditor({
         ) : null}
         <Button
           size="sm"
-          disabled={pending || !name.trim() || members.length < (group ? 1 : 2)}
+          disabled={pending || !name.trim() || members.length < requiredMembers}
           onPress={saveGroup}
         >
           {t("workspace.sessionOrganization.save")}
@@ -609,6 +630,33 @@ function SessionMemberRow({
   );
 }
 
+function JoinGroupButton({
+  groupId,
+  name,
+  agentId,
+  addToGroup,
+  onJoined,
+}: {
+  groupId: string;
+  name: string;
+  agentId: string | null;
+  addToGroup: SessionOrganizationController["addToGroup"];
+  onJoined: () => void;
+}) {
+  const join = useCallback(() => {
+    if (!agentId) return;
+    void addToGroup(groupId, agentId).then((saved) => {
+      if (saved) onJoined();
+      return undefined;
+    });
+  }, [addToGroup, agentId, groupId, onJoined]);
+  return (
+    <Button variant="ghost" size="sm" leftIcon={Layers} onPress={join}>
+      {name}
+    </Button>
+  );
+}
+
 export function SessionJoinDialog({
   controller,
   agentId,
@@ -626,41 +674,40 @@ export function SessionJoinDialog({
     setCreating(false);
     onClose();
   }, [onClose]);
+  const header = useMemo(() => ({ title: t("workspace.sessionOrganization.joinGroup") }), [t]);
+  const stopCreating = useCallback(() => setCreating(false), []);
+  const startCreating = useCallback(() => setCreating(true), []);
+  const editorBack = groups.length > 0 ? stopCreating : close;
   return (
     <AdaptiveModalSheet
       visible={agentId !== null}
       onClose={close}
-      header={{ title: t("workspace.sessionOrganization.joinGroup") }}
+      header={header}
       testID="session-join-group"
     >
       {showEditor && agentId ? (
         <SessionGroupEditor
           key={agentId}
           controller={controller}
-          back={groups.length > 0 ? () => setCreating(false) : close}
+          back={editorBack}
           onSaved={close}
           lockedIds={[agentId]}
           initialMembers={[agentId]}
+          minMembers={1}
         />
       ) : (
         <View style={styles.body}>
           {groups.map((group) => (
-            <Button
+            <JoinGroupButton
               key={group.id}
-              variant="ghost"
-              size="sm"
-              leftIcon={Layers}
-              onPress={() => {
-                if (!agentId) return;
-                void controller.addToGroup(group.id, agentId).then((saved) => {
-                  if (saved) close();
-                });
-              }}
-            >
-              {group.name}
-            </Button>
+              groupId={group.id}
+              name={group.name}
+              agentId={agentId}
+              addToGroup={controller.addToGroup}
+              onJoined={close}
+            />
           ))}
-          <Button variant="secondary" size="sm" leftIcon={Layers} onPress={() => setCreating(true)}>
+          <Button variant="secondary" size="sm" leftIcon={Layers} onPress={startCreating}>
             {t("workspace.sessionOrganization.newGroup")}
           </Button>
         </View>
@@ -705,7 +752,12 @@ const styles = StyleSheet.create((theme) => ({
   },
   label: { fontSize: 13, color: theme.colors.foreground, flexShrink: 1 },
   muted: { fontSize: 11, color: theme.colors.foregroundMuted },
-  hint: { fontSize: 12, color: theme.colors.foregroundMuted, paddingHorizontal: 8, paddingBottom: 6 },
+  hint: {
+    fontSize: 12,
+    color: theme.colors.foregroundMuted,
+    paddingHorizontal: 8,
+    paddingBottom: 6,
+  },
   body: { padding: 8, gap: 5 },
   row: { flexDirection: "row", alignItems: "center", minHeight: 36, gap: 4 },
   rowName: { flex: 1, minWidth: 0, paddingVertical: 6, paddingHorizontal: 7 },

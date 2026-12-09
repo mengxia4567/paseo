@@ -347,7 +347,8 @@ export const ar: TranslationResources = {
     loadFailed: "تعذّر تحميل الوكلاء المؤرشفين: {{message}}",
     deleteTitle: "حذف نهائي",
     deleteOne: "حذف «{{name}}». تُزال المحادثة من هذا الخادم ولا يمكن استعادتها.",
-    deleteMany: "حذف هذه الجلسات المؤرشفة وعددها {{count}}. تُزال المحادثات من هذا الخادم ولا يمكن استعادتها.",
+    deleteMany:
+      "حذف هذه الجلسات المؤرشفة وعددها {{count}}. تُزال المحادثات من هذا الخادم ولا يمكن استعادتها.",
     deleteConfirm: "حذف نهائي",
     deleteAction: "حذف",
     select: "تحديد",

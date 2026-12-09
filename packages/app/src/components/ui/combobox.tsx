@@ -15,7 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ReactElement, ReactNode } from "react";
+import type { ComponentType, ReactElement, ReactNode } from "react";
 import {
   View,
   Text,
@@ -26,6 +26,7 @@ import {
   useWindowDimensions,
   type LayoutChangeEvent,
   type PressableStateCallbackType,
+  type PressableProps,
   type StyleProp,
   type TextInputProps,
   type ViewStyle,
@@ -307,6 +308,7 @@ export interface ComboboxItemProps {
   elevated?: boolean;
   onPress: () => void;
   testID?: string;
+  pressableComponent?: ComponentType<Omit<PressableProps, "children"> & { children: ReactNode }>;
 }
 
 /**
@@ -342,6 +344,7 @@ export function ComboboxItem({
   elevated,
   onPress,
   testID,
+  pressableComponent: RowPressable = Pressable,
 }: ComboboxItemProps): ReactElement {
   const rowAccessibility = useComboboxOptionRowAccessibilityProps(selected);
   let leadingContent: ReactElement | null = null;
@@ -436,7 +439,7 @@ export function ComboboxItem({
 
   if (!trailingAction) {
     return (
-      <Pressable
+      <RowPressable
         {...rowAccessibility}
         testID={testID}
         disabled={disabled}
@@ -446,13 +449,13 @@ export function ComboboxItem({
         accessibilityLabel={accessibilityLabel ?? label}
       >
         {content}
-      </Pressable>
+      </RowPressable>
     );
   }
 
   return (
     <View style={splitRowStyle} onPointerEnter={handleHoverIn} onPointerLeave={handleHoverOut}>
-      <Pressable
+      <RowPressable
         {...rowAccessibility}
         testID={testID}
         disabled={disabled}
@@ -462,7 +465,7 @@ export function ComboboxItem({
         accessibilityLabel={accessibilityLabel ?? label}
       >
         {content}
-      </Pressable>
+      </RowPressable>
       <ComboboxTrailingAction style={styles.comboboxItemActionSlot}>
         {trailingAction}
       </ComboboxTrailingAction>

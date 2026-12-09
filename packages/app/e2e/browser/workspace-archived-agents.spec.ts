@@ -106,10 +106,13 @@ test.describe("Workspace archived agents", () => {
     });
 
     await test.step("the list reaches agents past its first page", async () => {
+      // The pagination fixture starts with the whole history archived.
+      await page.goto("about:blank");
       await seedArchivedAgents(client, {
         ...workspace,
         titles: fillerTitles(50, nonce),
       });
+      await page.goto(buildHostWorkspaceRoute(getServerId(), workspaceId));
       const panel = await openArchivedAgentsFromCommandCenter(page);
       await scrollArchivedAgentsUntil(panel, pelican.id);
     });
@@ -174,5 +177,50 @@ test.describe("Workspace archived agents", () => {
       const panel = await showAllArchivedAgents(page);
       await expectArchivedAgentsList(panel, [otter.title, heron.title]);
     });
+  });
+
+  test("permanently deletes confirmed archived agents from the menu and in bulk", async ({
+    page,
+  }) => {
+    const [single, first, second] = await seedArchivedAgents(client, {
+      cwd: repo.path,
+      workspaceId,
+      titles: ["Single delete", "First batch delete", "Second batch delete"],
+    });
+    const key = "paseo.sessionOrganization";
+    await client.setWorkspaceMetadata(workspaceId, {
+      [key]: {
+        groups: [{ id: "batch", name: "Batch", members: [first.id, second.id] }],
+        pinned: ["group:batch", `agent:${single.id}`],
+      },
+    });
+    await page.goto(buildHostWorkspaceRoute(getServerId(), workspaceId));
+    await openArchivedAgentsMenu(page);
+    const singleDelete = page.getByTestId(`archived-agents-menu-delete-${single.id}`);
+
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await singleDelete.click();
+    await expect(singleDelete).toBeEnabled();
+    expect(await client.fetchAgent({ agentId: single.id })).not.toBeNull();
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await singleDelete.click();
+    await expect(singleDelete).toHaveCount(0);
+    await expect.poll(() => client.fetchAgent({ agentId: single.id })).toBeNull();
+
+    const panel = await showAllArchivedAgents(page);
+    await panel.getByTestId("command-center-archived-select").click();
+    await panel.getByTestId(`command-center-archived-agent-${first.id}`).click();
+    await panel.getByTestId(`command-center-archived-agent-${second.id}`).click();
+    await expect(panel.getByText("2 selected")).toBeVisible();
+    page.once("dialog", (dialog) => dialog.accept());
+    await panel.getByTestId("command-center-archived-delete-selected").click();
+
+    await expectArchivedAgentsList(panel, []);
+    await expect.poll(() => client.fetchAgent({ agentId: first.id })).toBeNull();
+    await expect.poll(() => client.fetchAgent({ agentId: second.id })).toBeNull();
+    await expect
+      .poll(async () => (await client.fetchWorkspace(workspaceId))?.metadata?.[key])
+      .toEqual({ groups: [], pinned: [] });
   });
 });

@@ -348,7 +348,8 @@ export const ko: TranslationResources = {
     loadFailed: "보관된 에이전트를 불러오지 못했습니다: {{message}}",
     deleteTitle: "완전히 삭제",
     deleteOne: "「{{name}}」을 삭제합니다. 대화는 이 daemon에서 사라지며 복구할 수 없습니다.",
-    deleteMany: "보관된 세션 {{count}}개를 삭제합니다. 대화는 이 daemon에서 사라지며 복구할 수 없습니다.",
+    deleteMany:
+      "보관된 세션 {{count}}개를 삭제합니다. 대화는 이 daemon에서 사라지며 복구할 수 없습니다.",
     deleteConfirm: "완전히 삭제",
     deleteAction: "삭제",
     select: "선택",

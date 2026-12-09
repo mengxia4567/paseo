@@ -351,8 +351,10 @@ export const es: TranslationResources = {
     loading: "Cargando...",
     loadFailed: "No se pudieron cargar los agentes archivados: {{message}}",
     deleteTitle: "Eliminar permanentemente",
-    deleteOne: "Eliminar «{{name}}». La conversación se quita de este daemon y no se puede restaurar.",
-    deleteMany: "Eliminar estas {{count}} sesiones archivadas. Las conversaciones se quitan de este daemon y no se pueden restaurar.",
+    deleteOne:
+      "Eliminar «{{name}}». La conversación se quita de este daemon y no se puede restaurar.",
+    deleteMany:
+      "Eliminar estas {{count}} sesiones archivadas. Las conversaciones se quitan de este daemon y no se pueden restaurar.",
     deleteConfirm: "Eliminar permanentemente",
     deleteAction: "Eliminar",
     select: "Seleccionar",

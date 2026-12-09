@@ -351,7 +351,8 @@ export const ptBR: TranslationResources = {
     loadFailed: "Não foi possível carregar os agentes arquivados: {{message}}",
     deleteTitle: "Excluir permanentemente",
     deleteOne: "Excluir «{{name}}». A conversa sai deste daemon e não pode ser restaurada.",
-    deleteMany: "Excluir estas {{count}} sessões arquivadas. As conversas saem deste daemon e não podem ser restauradas.",
+    deleteMany:
+      "Excluir estas {{count}} sessões arquivadas. As conversas saem deste daemon e não podem ser restauradas.",
     deleteConfirm: "Excluir permanentemente",
     deleteAction: "Excluir",
     select: "Selecionar",

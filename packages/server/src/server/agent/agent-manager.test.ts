@@ -7786,6 +7786,45 @@ test("archiveSnapshot restoring an earlier archive time keeps updatedAt at the u
   expect(events.at(-1)?.updatedAt.toISOString()).toBe(unarchivedAt);
 });
 
+test("deleteArchivedAgent and unarchiveSnapshot share the agent lifecycle lane", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-archived-delete-lane-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { codex: new TestAgentClient() },
+    registry: storage,
+    logger,
+  });
+
+  const created = await manager.createAgent(
+    { provider: "codex", cwd: workdir, title: "Guarded archived delete" },
+    undefined,
+    { workspaceId: "workspace-lane" },
+  );
+  await manager.closeAgent(created.id);
+  const archivedAt = new Date().toISOString();
+  await manager.archiveSnapshot(created.id, archivedAt);
+  const expected = { workspaceId: "workspace-lane", archivedAt };
+
+  // The restore is queued first, so the delete must recheck the record and lose.
+  const restore = manager.unarchiveSnapshot(created.id);
+  const remove = manager.deleteArchivedAgent(created.id, expected);
+  await expect(remove).rejects.toMatchObject({ name: "ArchivedAgentDeleteConflictError" });
+  await expect(restore).resolves.toBe(true);
+  expect((await storage.get(created.id))?.archivedAt).toBeNull();
+
+  // Queued in the other order, the delete removes the record and the restore finds nothing.
+  const rearchivedAt = new Date(Date.parse(archivedAt) + 1000).toISOString();
+  await manager.archiveSnapshot(created.id, rearchivedAt);
+  const removeFirst = manager.deleteArchivedAgent(created.id, {
+    workspaceId: "workspace-lane",
+    archivedAt: rearchivedAt,
+  });
+  const restoreSecond = manager.unarchiveSnapshot(created.id);
+  await expect(removeFirst).resolves.toMatchObject({ id: created.id });
+  await expect(restoreSecond).resolves.toBe(false);
+  expect(await storage.get(created.id)).toBeNull();
+});
+
 test("archiveSnapshot restoring an earlier archive time on a loaded agent keeps updatedAt at the unarchive", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-archive-snapshot-restore-loaded-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);

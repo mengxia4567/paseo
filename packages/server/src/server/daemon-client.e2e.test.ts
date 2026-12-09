@@ -68,6 +68,11 @@ function tmpCwd(): string {
   return mkdtempSync(path.join(tmpdir(), "daemon-client-"));
 }
 
+function requireWorkspaceId(agent: { workspaceId?: string }): string {
+  if (!agent.workspaceId) throw new Error("Expected the agent to belong to a workspace");
+  return agent.workspaceId;
+}
+
 test("DaemonClient connects to a password-protected daemon", async () => {
   const daemon = await createTestPaseoDaemon({
     auth: { password: "$2b$12$GMhF7pN4QnMlHOQXOqjd1OitKWPSmAO3FwB0PHzKtcZR/sAMryz76" },
@@ -1252,6 +1257,109 @@ test("archives agents and excludes them from default listings", async () => {
 test("returns rpc error when archiving an unknown agent id", async () => {
   await expect(ctx.client.archiveAgent(randomUUID())).rejects.toThrow();
 }, 10000);
+
+test("deletes an archived agent only while the expected archive still matches", async () => {
+  const cwd = tmpCwd();
+  try {
+    const created = await ctx.client.createAgent({
+      config: {
+        ...getFullAccessConfig("codex"),
+        cwd,
+      },
+    });
+    const archived = await ctx.client.archiveAgent(created.id);
+    const workspaceId = requireWorkspaceId(created);
+
+    await expect(
+      ctx.client.deleteAgent(created.id, {
+        expectedArchive: {
+          workspaceId,
+          archivedAt: `${archived.archivedAt}-stale`,
+        },
+      }),
+    ).rejects.toThrow("no longer archived");
+
+    const stillArchived = await ctx.client.fetchAgent({ agentId: created.id });
+    expect(stillArchived?.agent.archivedAt).toBe(archived.archivedAt);
+
+    await expect(
+      ctx.client.deleteAgent(created.id, {
+        expectedArchive: {
+          workspaceId: `${workspaceId}-other`,
+          archivedAt: archived.archivedAt,
+        },
+      }),
+    ).rejects.toThrow("no longer archived");
+
+    expect((await ctx.client.fetchAgent({ agentId: created.id }))?.agent.archivedAt).toBe(
+      archived.archivedAt,
+    );
+
+    await ctx.client.deleteAgent(created.id, {
+      expectedArchive: {
+        workspaceId,
+        archivedAt: archived.archivedAt,
+      },
+    });
+    expect(await ctx.client.fetchAgent({ agentId: created.id })).toBeNull();
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 30000);
+
+test("refuses a guarded delete after another client restores the archived agent", async () => {
+  const cwd = tmpCwd();
+  try {
+    const created = await ctx.client.createAgent({
+      config: {
+        ...getFullAccessConfig("codex"),
+        cwd,
+      },
+    });
+    const archived = await ctx.client.archiveAgent(created.id);
+    const workspaceId = requireWorkspaceId(created);
+
+    await ctx.client.sendMessage(created.id, "Say hello and nothing else");
+    await ctx.client.waitForAgentUpsert(
+      created.id,
+      (snapshot) => snapshot.archivedAt === null,
+      15000,
+    );
+
+    await expect(
+      ctx.client.deleteAgent(created.id, {
+        expectedArchive: {
+          workspaceId,
+          archivedAt: archived.archivedAt,
+        },
+      }),
+    ).rejects.toThrow("no longer archived");
+
+    const restored = await ctx.client.fetchAgent({ agentId: created.id });
+    expect(restored).not.toBeNull();
+    expect(restored?.agent.archivedAt).toBeNull();
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 60000);
+
+test("keeps the ordinary delete of an archived agent for older clients", async () => {
+  const cwd = tmpCwd();
+  try {
+    const created = await ctx.client.createAgent({
+      config: {
+        ...getFullAccessConfig("codex"),
+        cwd,
+      },
+    });
+    await ctx.client.archiveAgent(created.id);
+
+    await ctx.client.deleteAgent(created.id);
+    expect(await ctx.client.fetchAgent({ agentId: created.id })).toBeNull();
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 30000);
 
 test("interrupts a running agent before archiving", async () => {
   const cwd = tmpCwd();

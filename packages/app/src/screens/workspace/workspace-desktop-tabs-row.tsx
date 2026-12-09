@@ -169,6 +169,9 @@ const ThemedMaximize = withUnistyles(Maximize);
 const ThemedMinimize = withUnistyles(Minimize);
 const foregroundColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+const PIN_LEADING = <ThemedPin size={16} uniProps={mutedColorMapping} />;
+const PIN_OFF_LEADING = <ThemedPinOff size={16} uniProps={mutedColorMapping} />;
+const LAYERS_LEADING = <ThemedLayers size={16} uniProps={mutedColorMapping} />;
 const extraMutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundExtraMuted });
 
 function updateMeasuredWidth(
@@ -773,6 +776,37 @@ function TabHandleContent({
   );
 }
 
+function TabSessionMenuItems({
+  fixed,
+  onTogglePin,
+  onJoinGroup,
+}: {
+  fixed?: boolean;
+  onTogglePin?: () => void;
+  onJoinGroup?: () => void;
+}) {
+  const { t } = useTranslation();
+  if (!onTogglePin && !onJoinGroup) return null;
+  const pinLeading = fixed ? PIN_OFF_LEADING : PIN_LEADING;
+  const pinLabel = t(
+    fixed ? "workspace.sessionOrganization.unpinTab" : "workspace.sessionOrganization.pinTab",
+  );
+  return (
+    <>
+      {onTogglePin ? (
+        <ContextMenuItem leading={pinLeading} onSelect={onTogglePin}>
+          {pinLabel}
+        </ContextMenuItem>
+      ) : null}
+      {onJoinGroup ? (
+        <ContextMenuItem leading={LAYERS_LEADING} onSelect={onJoinGroup}>
+          {t("workspace.sessionOrganization.joinGroup")}
+        </ContextMenuItem>
+      ) : null}
+    </>
+  );
+}
+
 function TabChip({
   serverId,
   workspaceId,
@@ -1042,28 +1076,7 @@ function TabChip({
           pages={openWith.pages}
           testID={contextMenuTestId}
         >
-          {onTogglePin ? (
-            <ContextMenuItem
-              leading={
-                fixed ? <ThemedPinOff size={16} uniProps={mutedColorMapping} /> : <ThemedPin size={16} uniProps={mutedColorMapping} />
-              }
-              onSelect={onTogglePin}
-            >
-              {t(
-                fixed
-                  ? "workspace.sessionOrganization.unpinTab"
-                  : "workspace.sessionOrganization.pinTab",
-              )}
-            </ContextMenuItem>
-          ) : null}
-          {onJoinGroup ? (
-            <ContextMenuItem
-              leading={<ThemedLayers size={16} uniProps={mutedColorMapping} />}
-              onSelect={onJoinGroup}
-            >
-              {t("workspace.sessionOrganization.joinGroup")}
-            </ContextMenuItem>
-          ) : null}
+          <TabSessionMenuItems fixed={fixed} onTogglePin={onTogglePin} onJoinGroup={onJoinGroup} />
           {tabMenuEntries.map((entry) => {
             if (entry.kind === "separator") return <ContextMenuSeparator key={entry.key} />;
             if (entry.kind === "file-actions") {
@@ -1193,6 +1206,7 @@ function ResolvedWorkspaceDesktopTabsRow({
   const { t } = useTranslation();
   const organization = useSessionOrganization(normalizedServerId, normalizedWorkspaceId);
   const [joiningAgentId, setJoiningAgentId] = useState<string | null>(null);
+  const closeJoinDialog = useCallback(() => setJoiningAgentId(null), []);
   const organizeTabs = canOrganizeTabs(host, organization.supported);
   const organizationButton = useMemo(
     () => (organizeTabs ? <SessionOrganizationButton controller={organization} /> : null),
@@ -1668,7 +1682,7 @@ function ResolvedWorkspaceDesktopTabsRow({
       <SessionJoinDialog
         controller={organization}
         agentId={joiningAgentId}
-        onClose={() => setJoiningAgentId(null)}
+        onClose={closeJoinDialog}
       />
       <WorkspacePaneToolbarActions
         panePanelKinds={panePanelKinds}
@@ -1763,10 +1777,13 @@ function ResolvedDesktopTabChip({
   const canTogglePin = agentId && organization?.supported && organization.agentsById.has(agentId);
   const canJoin = Boolean(
     agentId &&
-      onJoinGroup &&
-      organization?.supported &&
-      !groupForAgent(organization.state, agentId),
+    onJoinGroup &&
+    organization?.supported &&
+    !groupForAgent(organization.state, agentId),
   );
+  const joinGroup = useCallback(() => {
+    if (agentId && onJoinGroup) onJoinGroup(agentId);
+  }, [agentId, onJoinGroup]);
   const resolvedTab = useMemo(
     () =>
       buildWorkspaceDesktopTabActions({
@@ -1840,7 +1857,7 @@ function ResolvedDesktopTabChip({
         dragHandleProps={dragHandleProps}
         fixed={item.fixed}
         onTogglePin={canTogglePin ? togglePin : undefined}
-        onJoinGroup={canJoin && agentId && onJoinGroup ? () => onJoinGroup(agentId) : undefined}
+        onJoinGroup={canJoin ? joinGroup : undefined}
       />
       {showDropIndicatorAfter ? (
         <View style={[styles.tabDropIndicator, styles.tabDropIndicatorAfter]} />

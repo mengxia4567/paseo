@@ -31,7 +31,7 @@ interface SeedProjectDescriptor {
  */
 export interface SeedDaemonClient extends Pick<
   DaemonClient,
-  "buildAgentForkContext" | "setWorkspaceMetadata"
+  "buildAgentForkContext" | "fetchWorkspace" | "setWorkspaceMetadata"
 > {
   patchDaemonConfig(
     config: import("@getpaseo/protocol/messages").MutableDaemonConfigPatch,

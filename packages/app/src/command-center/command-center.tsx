@@ -33,7 +33,7 @@ import { useTranslation } from "react-i18next";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import Check from "lucide-react-native/icons/check";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
-import Trash2 from "lucide-react-native/icons/trash-2";
+import Trash2 from "lucide-react-native/icons/trash";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { BottomSheetFlatList, type BottomSheetFlatListMethods } from "@gorhom/bottom-sheet";
 import { resolveAgentLabel } from "@/agent-presentation";
@@ -44,8 +44,13 @@ import {
   useArchivedWorkspaceSearch,
   type ArchivedWorkspace,
 } from "@/archived-workspaces";
-import { useArchivedAgentsCommandCenterList } from "@/archived-agents";
-import { useDeleteArchivedAgents } from "@/archived-agents/internal/delete";
+import {
+  useArchivedAgentsCommandCenterList,
+  useDeleteArchivedAgents,
+  type ArchivedAgentDeleteTarget,
+  type WorkspaceRef,
+} from "@/archived-agents";
+import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { ArchivedBadge } from "@/components/archived-mark";
 import { StatusIcon } from "@/components/status-icon";
 import { useWorkspaceStatus } from "@/workspace-status";
@@ -350,6 +355,8 @@ function useWorkspacesArriving(open: boolean, hosts: readonly { serverId: string
 
 interface CommandCenterState {
   open: boolean;
+  activeWorkspace: WorkspaceRef | null;
+  archivedAgentDeleteTargets: ReadonlyMap<string, ArchivedAgentDeleteTarget>;
   /** Active drill-down sub-list, or null when viewing the root tabs. */
   activeSublist: CommandCenterSublist | null;
   exitSublist(): void;
@@ -429,6 +436,7 @@ function useCommandCenterArchive(input: {
 
 interface CommandCenterArchivedAgents {
   results: readonly CommandCenterResult[];
+  deleteTargets: ReadonlyMap<string, ArchivedAgentDeleteTarget>;
   pending: boolean;
   error: string | null;
   emptyText: string;
@@ -457,6 +465,7 @@ function useCommandCenterArchivedAgents(input: {
   const listsAll = listing && !input.query.trim();
   return {
     results: list.results,
+    deleteTargets: list.deleteTargets,
     pending: listing && list.pending,
     error: listing ? list.error : null,
     emptyText: listsAll ? t("archivedAgents.empty") : t("shell.commandCenter.noMatches"),
@@ -734,6 +743,8 @@ function useCommandCenterState(
 
   return {
     open,
+    activeWorkspace,
+    archivedAgentDeleteTargets: archivedAgents.deleteTargets,
     activeSublist,
     exitSublist,
     tabs,
@@ -765,6 +776,7 @@ interface ResultRowProps {
   pointerHoverEnabled: boolean;
   onSelect(result: CommandCenterResult): void;
   accessory?: ReactElement | null;
+  selected?: boolean;
 }
 
 export const CommandCenterResultRow = memo(function ResultRow({
@@ -775,6 +787,7 @@ export const CommandCenterResultRow = memo(function ResultRow({
   pointerHoverEnabled,
   onSelect,
   accessory,
+  selected,
 }: ResultRowProps) {
   recordRenderProfileReasons(`CommandCenterResultRow:${result.id}`, ["render"]);
   const press = useCallback(() => onSelect(result), [onSelect, result]);
@@ -784,10 +797,13 @@ export const CommandCenterResultRow = memo(function ResultRow({
     result.kind === "file"
       ? [result.title, result.subtitle].filter(Boolean).join(" ")
       : choice?.path.join(" › ");
+  const isSelected = selected ?? choice?.selected;
   const accessibilityState = useMemo(
-    () => (isNative && choice ? { selected: choice.selected } : undefined),
-    [choice],
+    () => (isNative && isSelected !== undefined ? { selected: isSelected } : undefined),
+    [isSelected],
   );
+  const frameStyle = useMemo(() => ({ height }), [height]);
+  const reserveAccessorySpace = accessory != null || selected !== undefined;
   const style = useCallback(
     ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => {
       const showHover = pointerHoverEnabled && Boolean(hovered);
@@ -797,38 +813,45 @@ export const CommandCenterResultRow = memo(function ResultRow({
       } else if (showHover) {
         stateStyle = styles.hoveredRow;
       }
-      return [styles.row, { height }, stateStyle];
+      return [
+        styles.row,
+        frameStyle,
+        reserveAccessorySpace ? styles.rowWithAccessory : null,
+        stateStyle,
+      ];
     },
-    [active, height, pointerHoverEnabled],
+    [active, frameStyle, pointerHoverEnabled, reserveAccessorySpace],
   );
   return (
-    <View style={{ height }}>
-    <Pressable
-      style={style}
-      onPress={press}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityState={accessibilityState}
-      aria-pressed={isWeb ? choice?.selected : undefined}
-      tabIndex={isWeb ? -1 : undefined}
-      testID={
-        result.kind === "file" ? `command-center-file-row-${result.filePath}` : presentation?.testId
-      }
-    >
-      {(state) => {
-        const showHover =
-          pointerHoverEnabled &&
-          Boolean((state as PressableStateCallbackType & { hovered?: boolean }).hovered);
-        let backdrop: "surfaceSelected" | "surfaceHover" | "surface0" = "surface0";
-        if (active || state.pressed) {
-          backdrop = "surfaceSelected";
-        } else if (showHover) {
-          backdrop = "surfaceHover";
+    <View style={frameStyle}>
+      <Pressable
+        style={style}
+        onPress={press}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityState={accessibilityState}
+        aria-pressed={isWeb ? isSelected : undefined}
+        tabIndex={isWeb ? -1 : undefined}
+        testID={
+          result.kind === "file"
+            ? `command-center-file-row-${result.filePath}`
+            : presentation?.testId
         }
-        return <ResultContent result={result} query={query} backdrop={backdrop} />;
-      }}
-    </Pressable>
-    {accessory ? <View style={styles.rowAccessory}>{accessory}</View> : null}
+      >
+        {(state) => {
+          const showHover =
+            pointerHoverEnabled &&
+            Boolean((state as PressableStateCallbackType & { hovered?: boolean }).hovered);
+          let backdrop: "surfaceSelected" | "surfaceHover" | "surface0" = "surface0";
+          if (active || state.pressed) {
+            backdrop = "surfaceSelected";
+          } else if (showHover) {
+            backdrop = "surfaceHover";
+          }
+          return <ResultContent result={result} query={query} backdrop={backdrop} />;
+        }}
+      </Pressable>
+      {accessory ? <View style={styles.rowAccessory}>{accessory}</View> : null}
     </View>
   );
 });
@@ -1197,16 +1220,92 @@ const TAB_PLACEHOLDER_KEYS = {
   actions: "shell.commandCenter.actionPlaceholder",
 } as const satisfies Record<CommandCenterTab, string>;
 
-function archivedAgentTarget(
-  result: CommandCenterResult,
-): { id: string; name: string } | null {
-  if (result.kind !== "contribution" || !result.id.startsWith("archived-agent:")) return null;
-  const presentation = result.contribution.presentation;
-  if (presentation.kind !== "action") return null;
-  const rest = result.id.slice("archived-agent:".length);
-  const split = rest.indexOf(":");
-  if (split < 0) return null;
-  return { id: rest.slice(split + 1), name: presentation.title };
+function ArchivedAgentDeleteButton({
+  agent,
+  pending,
+  remove,
+}: {
+  agent: ArchivedAgentDeleteTarget;
+  pending: boolean;
+  remove(agents: readonly ArchivedAgentDeleteTarget[]): Promise<string[]>;
+}) {
+  const { t } = useTranslation();
+  const onPress = useCallback(() => void remove([agent]), [agent, remove]);
+  return (
+    <ToolbarButton
+      label={t("archivedAgents.deleteAction")}
+      onPress={onPress}
+      disabled={pending}
+      testID={`command-center-archived-delete-${agent.id}`}
+    >
+      <ThemedTrash size={16} />
+    </ToolbarButton>
+  );
+}
+
+const ARCHIVED_PICK_CHECK = <ThemedCheck size={16} />;
+const EMPTY_ARCHIVED_SELECTION = new Map<string, ArchivedAgentDeleteTarget>();
+
+function useArchivedAgentSelection(state: CommandCenterState) {
+  const workspace = state.activeWorkspace;
+  const { remove, supported, pending } = useDeleteArchivedAgents(workspace);
+  const archiveScope =
+    state.open && state.activeSublist?.kind === "archived-agents" && supported && workspace
+      ? JSON.stringify([workspace.serverId, workspace.workspaceId])
+      : null;
+  const [archiveSelection, setArchiveSelection] = useState<{
+    scope: string;
+    agents: Map<string, ArchivedAgentDeleteTarget>;
+  } | null>(null);
+  const pickingArchived = archiveScope !== null && archiveSelection?.scope === archiveScope;
+  const pickedArchived = pickingArchived ? archiveSelection.agents : EMPTY_ARCHIVED_SELECTION;
+  useEffect(() => {
+    setArchiveSelection((current) => (current?.scope === archiveScope ? current : null));
+  }, [archiveScope]);
+  const toggleArchiveSelection = useCallback(() => {
+    if (!archiveScope || pending) return;
+    setArchiveSelection((current) =>
+      current?.scope === archiveScope ? null : { scope: archiveScope, agents: new Map() },
+    );
+  }, [archiveScope, pending]);
+  const deleteSelectedArchived = useCallback(async () => {
+    if (!archiveSelection || !pickingArchived) return;
+    const deleted = await remove([...archiveSelection.agents.values()]);
+    if (deleted.length === 0) return;
+    setArchiveSelection((current) => {
+      if (current !== archiveSelection) return current;
+      const agents = new Map(current.agents);
+      for (const id of deleted) agents.delete(id);
+      return agents.size > 0 ? { ...current, agents } : null;
+    });
+  }, [archiveSelection, pickingArchived, remove]);
+  const selectArchived = useCallback(
+    (result: CommandCenterResult) => {
+      if (!pickingArchived) return false;
+      const agent = state.archivedAgentDeleteTargets.get(result.id);
+      if (!agent) return false;
+      if (pending) return true;
+      setArchiveSelection((current) => {
+        if (!current || current.scope !== archiveScope) return current;
+        const agents = new Map(current.agents);
+        if (agents.has(agent.id)) agents.delete(agent.id);
+        else agents.set(agent.id, agent);
+        return { ...current, agents };
+      });
+      return true;
+    },
+    [archiveScope, pending, pickingArchived, state.archivedAgentDeleteTargets],
+  );
+  return {
+    archiveScope,
+    remove,
+    pending,
+    pickingArchived,
+    pickedArchived,
+    toggleArchiveSelection,
+    deleteSelectedArchived,
+    selectArchived,
+  };
 }
 
 export function CommandCenter() {
@@ -1234,16 +1333,16 @@ export function CommandCenter() {
     getInputHandle,
     selectGuard,
   );
-  const workspace = useActiveWorkspaceSelection();
-  const deleteArchivedAgents = useDeleteArchivedAgents(workspace);
-  const [pickingArchived, setPickingArchived] = useState(false);
-  const [pickedArchived, setPickedArchived] = useState<Map<string, string>>(() => new Map());
-  const managingArchived = state.activeSublist?.kind === "archived-agents";
-  useEffect(() => {
-    if (managingArchived) return;
-    setPickingArchived(false);
-    setPickedArchived(new Map());
-  }, [managingArchived]);
+  const {
+    archiveScope,
+    remove,
+    pending,
+    pickingArchived,
+    pickedArchived,
+    toggleArchiveSelection,
+    deleteSelectedArchived,
+    selectArchived,
+  } = useArchivedAgentSelection(state);
   const modalLayer = useGlobalOverlayLayer("modal", state.open);
   const { sheetRef, handleSheetChange, handleSheetDismiss } = useIsolatedBottomSheetVisibility({
     visible: state.open,
@@ -1269,35 +1368,20 @@ export function CommandCenter() {
     return () => clearTimeout(timer);
   }, [showBottomSheet, state.open]);
 
-  selectGuard.current = (result) => {
-    if (!pickingArchived) return false;
-    const agent = archivedAgentTarget(result);
-    if (!agent) return false;
-    setPickedArchived((current) => {
-      const next = new Map(current);
-      if (next.has(agent.id)) next.delete(agent.id);
-      else next.set(agent.id, agent.name);
-      return next;
-    });
-    return true;
-  };
+  useEffect(() => {
+    selectGuard.current = selectArchived;
+  }, [selectArchived]);
   const renderItem = useCallback(
     ({ item }: ListRenderItemInfo<CommandCenterListRow>) => {
       if (item.kind === "section") return <SectionRow row={item} />;
-      const agent = managingArchived ? archivedAgentTarget(item.result) : null;
-      const accessory = !agent ? null : pickingArchived ? (
-        pickedArchived.has(agent.id) ? <ThemedCheck size={16} /> : <View style={styles.pickSlot} />
-      ) : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("archivedAgents.deleteAction")}
-          hitSlop={8}
-          onPress={() => void deleteArchivedAgents([agent])}
-          testID={`command-center-archived-delete-${agent.id}`}
-        >
-          <ThemedTrash size={16} />
-        </Pressable>
-      );
+      const agent = archiveScope ? state.archivedAgentDeleteTargets.get(item.result.id) : undefined;
+      const selected = pickingArchived && agent ? pickedArchived.has(agent.id) : undefined;
+      let accessory: ReactElement | null = null;
+      if (agent && !pickingArchived) {
+        accessory = <ArchivedAgentDeleteButton agent={agent} remove={remove} pending={pending} />;
+      } else if (selected) {
+        accessory = ARCHIVED_PICK_CHECK;
+      }
       return (
         <CommandCenterResultRow
           result={item.result}
@@ -1307,19 +1391,21 @@ export function CommandCenter() {
           pointerHoverEnabled={state.pointerHoverEnabled}
           onSelect={state.select}
           accessory={accessory}
+          selected={selected}
         />
       );
     },
     [
-      deleteArchivedAgents,
-      managingArchived,
+      archiveScope,
+      pending,
       pickedArchived,
       pickingArchived,
+      remove,
       state.activeId,
+      state.archivedAgentDeleteTargets,
       state.pointerHoverEnabled,
       state.query,
       state.select,
-      t,
     ],
   );
   const getItemLayout = useCallback(
@@ -1340,31 +1426,22 @@ export function CommandCenter() {
       ),
     [state.archivedListPending, state.emptyText, state.searchError, state.fileSearchLoading],
   );
-  const deleteBar =
-    managingArchived && pickingArchived ? (
-      <View style={styles.deleteBar}>
-        <Text style={styles.deleteCount}>
-          {t("archivedAgents.selectedCount", { count: pickedArchived.size })}
-        </Text>
-        <Button
-          size="sm"
-          variant="destructive"
-          disabled={pickedArchived.size === 0}
-          onPress={() => {
-            void deleteArchivedAgents(
-              [...pickedArchived].map(([id, name]) => ({ id, name })),
-            ).then((deleted) => {
-              if (!deleted) return;
-              setPickedArchived(new Map());
-              setPickingArchived(false);
-            });
-          }}
-          testID="command-center-archived-delete-selected"
-        >
-          {t("archivedAgents.deleteAction")}
-        </Button>
-      </View>
-    ) : null;
+  const deleteBar = pickingArchived ? (
+    <View style={styles.deleteBar}>
+      <Text style={styles.deleteCount}>
+        {t("archivedAgents.selectedCount", { count: pickedArchived.size })}
+      </Text>
+      <Button
+        size="sm"
+        variant="destructive"
+        disabled={pending || pickedArchived.size === 0}
+        onPress={deleteSelectedArchived}
+        testID="command-center-archived-delete-selected"
+      >
+        {t("archivedAgents.deleteAction")}
+      </Button>
+    </View>
+  ) : null;
   const searchError = useMemo(
     () =>
       state.searchError ? (
@@ -1455,14 +1532,12 @@ export function CommandCenter() {
       >
         {state.activeSublist.title}
       </Button>
-      {managingArchived ? (
+      {archiveScope ? (
         <Button
           variant="ghost"
           size="sm"
-          onPress={() => {
-            setPickingArchived((current) => !current);
-            setPickedArchived(new Map());
-          }}
+          disabled={pending}
+          onPress={toggleArchiveSelection}
           testID="command-center-archived-select"
         >
           {t(pickingArchived ? "archivedAgents.cancelSelect" : "archivedAgents.select")}
@@ -1751,7 +1826,7 @@ const styles = StyleSheet.create((theme) => ({
     bottom: 0,
     justifyContent: "center",
   },
-  pickSlot: { width: 16, height: 16 },
+  rowWithAccessory: { paddingRight: 48 },
   deleteBar: {
     flexDirection: "row",
     alignItems: "center",

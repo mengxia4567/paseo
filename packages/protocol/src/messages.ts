@@ -1195,6 +1195,15 @@ const AgentDirectoryFilterSchema = z.object({
 export const DeleteAgentRequestMessageSchema = z.object({
   type: z.literal("delete_agent_request"),
   agentId: z.string(),
+  // Guards permanent deletion of an archived agent: the daemon deletes only while the record is
+  // still archived at this exact timestamp in this workspace. Absent for an ordinary delete.
+  // COMPAT(archivedAgentDeletion): added in v0.21.0, remove optional after 2027-06-09.
+  expectedArchive: z
+    .object({
+      workspaceId: z.string(),
+      archivedAt: z.string(),
+    })
+    .optional(),
   requestId: z.string(),
 });
 
@@ -4395,6 +4404,9 @@ export const ServerInfoStatusPayloadSchema = z
         workspaceLabels: z.boolean().optional(),
         // COMPAT(archivedAgentsFilter): added in v0.21.0, remove gate after 2027-06-08.
         archivedAgentsFilter: z.boolean().optional(),
+        // COMPAT(archivedAgentDeletion): added in v0.21.0, remove gate after 2027-06-09.
+        // The daemon honors `expectedArchive` on delete_agent_request.
+        archivedAgentDeletion: z.boolean().optional(),
         terminalCollection: z.boolean().optional(),
         // COMPAT(workspaceBaseBranch): added after v0.11.2, remove gate after 2027-10-14.
         workspaceBaseBranch: z.boolean().optional(),

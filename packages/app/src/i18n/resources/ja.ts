@@ -352,7 +352,8 @@ export const ja: TranslationResources = {
     loadFailed: "アーカイブ済みのエージェントを読み込めませんでした: {{message}}",
     deleteTitle: "完全に削除",
     deleteOne: "「{{name}}」を削除します。会話はこの daemon から消え、元に戻せません。",
-    deleteMany: "アーカイブ済みの {{count}} 件を削除します。会話はこの daemon から消え、元に戻せません。",
+    deleteMany:
+      "アーカイブ済みの {{count}} 件を削除します。会話はこの daemon から消え、元に戻せません。",
     deleteConfirm: "完全に削除",
     deleteAction: "削除",
     select: "選択",

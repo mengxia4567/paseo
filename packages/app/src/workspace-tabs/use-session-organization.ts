@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import equal from "fast-deep-equal";
@@ -19,10 +19,8 @@ import {
   dissolveSessionGroup,
   readSessionOrganization,
   missingOrganizedTabs,
-  removeOrganizedAgents,
   renameSessionGroup,
   SESSION_ORGANIZATION_KEY,
-  writeSessionGroup,
   type SessionOrganization,
 } from "./session-organization";
 
@@ -62,6 +60,7 @@ export function useSessionOrganization(serverId: string, workspaceId: string) {
   const toast = useOptionalToast();
   const supported = useHostFeature(serverId, "workspaceSessionOrganization");
   const raw = useOrganizationMetadata(serverId, workspaceId);
+  const saving = useRef(false);
   const [pending, setPending] = useState(false);
   const state = useMemo(() => readSessionOrganization(raw), [raw]);
   const agents = useWorkspaceSessions(serverId, supported ? workspaceId : null);
@@ -70,7 +69,12 @@ export function useSessionOrganization(serverId: string, workspaceId: string) {
 
   const save = useCallback(
     async (next: SessionOrganization, expected = raw) => {
-      if (!client || pending) return false;
+      if (!client) return false;
+      if (saving.current) {
+        toast?.show(t("workspace.sessionOrganization.savePending"), { variant: "error" });
+        return false;
+      }
+      saving.current = true;
       setPending(true);
       try {
         await client.setWorkspaceMetadata(
@@ -89,10 +93,11 @@ export function useSessionOrganization(serverId: string, workspaceId: string) {
         );
         return false;
       } finally {
+        saving.current = false;
         setPending(false);
       }
     },
-    [client, pending, raw, t, toast, workspaceId],
+    [client, raw, t, toast, workspaceId],
   );
 
   const renameGroup = useCallback(
@@ -107,17 +112,6 @@ export function useSessionOrganization(serverId: string, workspaceId: string) {
     (groupId: string, agentId: string) => save(addAgentToSessionGroup(state, groupId, agentId)),
     [save, state],
   );
-  const createGroup = useCallback(
-    (name: string, memberIds: string[]) =>
-      save(
-        writeSessionGroup(state, {
-          id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          name,
-          members: memberIds,
-        }),
-      ),
-    [save, state],
-  );
   const renameAgent = useCallback(
     async (agentId: string, name: string) => {
       if (!client) return false;
@@ -125,14 +119,6 @@ export function useSessionOrganization(serverId: string, workspaceId: string) {
       return true;
     },
     [client],
-  );
-  const forgetAgents = useCallback(
-    (agentIds: readonly string[]) => {
-      const next = removeOrganizedAgents(state, agentIds);
-      if (equal(next, state)) return Promise.resolve(true);
-      return save(next);
-    },
-    [save, state],
   );
 
   const openAgent = useCallback(
@@ -172,9 +158,7 @@ export function useSessionOrganization(serverId: string, workspaceId: string) {
     renameGroup,
     dissolveGroup,
     addToGroup,
-    createGroup,
     renameAgent,
-    forgetAgents,
   };
 }
 

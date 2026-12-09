@@ -752,6 +752,20 @@ export class AgentProviderSwitchError extends Error {
   }
 }
 
+/** The archived state a permanent delete expects the daemon to still hold. */
+export interface ExpectedArchive {
+  workspaceId: string;
+  archivedAt: string;
+}
+
+export interface DeleteAgentOptions {
+  /**
+   * Delete only if the agent is still archived at this timestamp in this workspace. Requires
+   * `server_info.features.archivedAgentDeletion`.
+   */
+  expectedArchive?: ExpectedArchive;
+}
+
 export interface AgentAttentionRequiredNotification {
   agentId: string;
   reason: "finished" | "error" | "permission";
@@ -4063,11 +4077,18 @@ export class DaemonClientCore {
     return status.agent;
   }
 
-  async deleteAgent(agentId: string): Promise<void> {
+  async deleteAgent(agentId: string, options?: DeleteAgentOptions): Promise<void> {
+    if (
+      options?.expectedArchive &&
+      this.lastServerInfoMessage?.features?.archivedAgentDeletion !== true
+    ) {
+      throw new Error("Update the host to delete archived agents.");
+    }
     const requestId = this.createRequestId();
     const message = this.codec.parseInbound({
       type: "delete_agent_request",
       agentId,
+      ...(options?.expectedArchive ? { expectedArchive: options.expectedArchive } : {}),
       requestId,
     });
     await this.sendRequest({

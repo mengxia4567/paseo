@@ -166,6 +166,7 @@ import type {
   AgentTimelineCursor,
   AgentTimelineFetchDirection,
   AgentTimelineFetchResult,
+  ExpectedArchive,
   ManagedAgent,
 } from "./agent/agent-manager.js";
 import { createAgentCommand } from "./agent/create-agent/create.js";
@@ -3576,7 +3577,7 @@ export class Session {
       case "fetch_agent_request":
         return this.handleFetchAgent(msg.agentId, msg.requestId);
       case "delete_agent_request":
-        return this.handleDeleteAgentRequest(msg.agentId, msg.requestId);
+        return this.handleDeleteAgentRequest(msg.agentId, msg.requestId, msg.expectedArchive);
       case "archive_agent_request":
         return this.handleArchiveAgentRequest(msg.agentId, msg.requestId);
       case "close_items_request":
@@ -4104,7 +4105,26 @@ export class Session {
     }
   }
 
-  private async handleDeleteAgentRequest(agentId: string, requestId: string): Promise<void> {
+  private async handleDeleteAgentRequest(
+    agentId: string,
+    requestId: string,
+    expectedArchive?: ExpectedArchive,
+  ): Promise<void> {
+    if (expectedArchive) {
+      // The manager rechecks the archive snapshot and removes the record in the agent's lifecycle
+      // lane, so a restore that lands after the user confirms is not deleted.
+      const removed = await this.agentManager.deleteArchivedAgent(agentId, expectedArchive);
+      this.agentManager.notifyAgentRemoved(removed);
+      this.emit({
+        type: "agent_deleted",
+        payload: {
+          agentId,
+          requestId,
+        },
+      });
+      return;
+    }
+
     this.sessionLogger.info({ agentId }, `Deleting agent ${agentId} from registry`);
 
     const knownAgent =

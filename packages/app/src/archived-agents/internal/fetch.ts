@@ -9,6 +9,7 @@ export interface ArchivedAgent {
   title: string | null;
   provider: string;
   archivedAt: Date;
+  archiveTimestamp: string | null;
 }
 
 export interface ArchivedAgentsPage {
@@ -43,6 +44,7 @@ export async function fetchArchivedAgentsPage(input: {
       title: agent.title ?? null,
       provider: agent.provider,
       archivedAt: new Date(agent.archivedAt ?? agent.updatedAt),
+      archiveTimestamp: agent.archivedAt ?? null,
     })),
     nextCursor: payload.pageInfo.hasMore ? payload.pageInfo.nextCursor : null,
   };

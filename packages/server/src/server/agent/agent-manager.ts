@@ -537,6 +537,19 @@ export interface AwaitedAgents {
 
 export type AgentArchivedCallback = (agentId: string) => Promise<void> | void;
 
+/** The archived state a guarded delete expects the stored record to still hold. */
+export interface ExpectedArchive {
+  workspaceId: string;
+  archivedAt: string;
+}
+
+export class ArchivedAgentDeleteConflictError extends Error {
+  constructor(agentId: string) {
+    super(`Agent ${agentId} is no longer archived in this workspace`);
+    this.name = "ArchivedAgentDeleteConflictError";
+  }
+}
+
 interface LifecycleMutationTail {
   settled: Promise<void>;
   archive?: { requestedArchivedAt?: string; result: Promise<{ archivedAt: string }> };
@@ -4555,6 +4568,38 @@ export class AgentManager {
     }
 
     await this.unarchiveSnapshot(matched.id);
+  }
+
+  /**
+   * Permanently delete an agent only while it is still archived at the state the caller saw.
+   * The check, the runtime close, and the record removal share the agent's lifecycle lane with
+   * unarchive and re-archive, so a restore that lands after the user confirms cannot be deleted.
+   */
+  async deleteArchivedAgent(
+    agentId: string,
+    expected: ExpectedArchive,
+  ): Promise<StoredAgentRecord> {
+    return this.runLifecycleMutation(agentId, async () => {
+      const registry = this.requireRegistry();
+      const record = await registry.get(agentId);
+      if (
+        !record ||
+        !record.archivedAt ||
+        record.archivedAt !== expected.archivedAt ||
+        record.workspaceId !== expected.workspaceId
+      ) {
+        throw new ArchivedAgentDeleteConflictError(agentId);
+      }
+
+      if (this.agents.has(agentId)) {
+        await this.closeAgentRuntime(agentId);
+      }
+      // History goes before the record, as in an ordinary delete: a failure leaves the record
+      // visible and the delete can be retried.
+      await this.deleteAgentState(agentId);
+      await registry.remove(agentId);
+      return record;
+    });
   }
 
   async updateAgentMetadata(

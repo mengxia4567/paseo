@@ -8,6 +8,7 @@ import type { CommandCenterContributionResult } from "@/command-center/results";
 import { COMMAND_CENTER_ARCHIVED_AGENTS_SUBLIST_ID } from "@/command-center/sublist";
 import { clearCommandCenterFocusRestoreElement } from "@/utils/command-center-focus-restore";
 import { formatCompactTimeAgo } from "@/utils/time";
+import type { ArchivedAgentDeleteTarget } from "./delete";
 import { openArchivedAgent } from "./open";
 import { useArchivedAgents, type WorkspaceRef } from "./use-archived-agents";
 
@@ -19,6 +20,7 @@ const ARCHIVED_AGENTS_ICON = getCommandCenterIcon(ArchiveRestore);
 export interface ArchivedAgentsCommandCenterList {
   /** Latest archive first, as the host matched them. */
   results: readonly CommandCenterContributionResult[];
+  deleteTargets: ReadonlyMap<string, ArchivedAgentDeleteTarget>;
   pending: boolean;
   error: string | null;
   loadMore(): void;
@@ -68,6 +70,28 @@ export function useArchivedAgentsCommandCenterList(input: {
   });
   const getProviderIcon = useProviderIcons(input.workspace?.serverId ?? null);
   const fallbackTitle = t("agentList.fallbackTitle");
+  const deleteTargets = useMemo(
+    () =>
+      new Map(
+        list.agents.flatMap((agent) =>
+          agent.archiveTimestamp
+            ? [
+                [
+                  `archived-agent:${agent.serverId}:${agent.id}`,
+                  {
+                    id: agent.id,
+                    name: agent.title || fallbackTitle,
+                    serverId: agent.serverId,
+                    workspaceId: agent.workspaceId,
+                    archivedAt: agent.archiveTimestamp,
+                  },
+                ] as const,
+              ]
+            : [],
+        ),
+      ),
+    [fallbackTitle, list.agents],
+  );
   const results = useMemo(() => {
     if (list.agents.length === 0) return NO_RESULTS;
     const now = new Date();
@@ -99,5 +123,11 @@ export function useArchivedAgentsCommandCenterList(input: {
       };
     });
   }, [fallbackTitle, getProviderIcon, list.agents]);
-  return { results, pending: list.pending, error: list.error, loadMore: list.loadMore };
+  return {
+    results,
+    deleteTargets,
+    pending: list.pending,
+    error: list.error,
+    loadMore: list.loadMore,
+  };
 }

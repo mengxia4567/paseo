@@ -119,6 +119,7 @@ describe("fetchArchivedAgentsPage", () => {
           title: "Fix login",
           provider: "claude",
           archivedAt: new Date("2026-12-03T10:00:00.000Z"),
+          archiveTimestamp: "2026-12-03T10:00:00.000Z",
         },
       ],
       nextCursor: "c1",
