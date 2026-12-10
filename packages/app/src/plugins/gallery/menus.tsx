@@ -314,7 +314,7 @@ function InstalledMenuHeader({
       >
         {t("settings.plugins.actions.reload")}
       </DropdownMenuItem>
-      {requiredSupported ? (
+      {requiredSupported && !plugin.builtin ? (
         <DropdownMenuCheckboxItem
           leading={requiredIcon}
           checked={isRequired}
@@ -350,13 +350,16 @@ function InstalledMenuHeader({
 }
 
 function InstalledMenuRemove({
+  plugin,
   pendingAction,
   onRemove,
 }: {
+  plugin?: PluginListItem;
   pendingAction?: PluginAction;
   onRemove(): void;
 }) {
   const { t } = useTranslation();
+  if (!plugin || plugin.builtin) return null;
   return (
     <>
       <DropdownMenuSeparator />
@@ -470,7 +473,7 @@ export function PluginActionsMenu({
             npmHref={npmHref}
             customLinks={customLinks}
           />
-          {plugin ? <InstalledMenuRemove pendingAction={pendingAction} onRemove={remove} /> : null}
+          <InstalledMenuRemove plugin={plugin} pendingAction={pendingAction} onRemove={remove} />
         </DropdownMenuContent>
       </DropdownMenu>
       {plugin && logsOpen ? (

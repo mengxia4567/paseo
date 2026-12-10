@@ -15,6 +15,7 @@ import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-ap
 import { withDirectoryPlugin } from "../support/helpers/plugin-timeline";
 import { createWsTextFrameDecoder } from "../support/helpers/ws-frames";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
+import { connectNewWorkspaceDaemonClient } from "../support/helpers/new-workspace";
 import { getE2EDaemonPort, getE2EMcpRequestInit } from "../support/helpers/daemon-port";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -156,6 +157,55 @@ async function expandAndCollapseLongPrompt(page: Page) {
 }
 
 test.describe("Turn collapse", () => {
+  test("keeps personal chat cards inside the native turn disclosure", async ({ page }, info) => {
+    test.setTimeout(120_000);
+    await useChatDisplay(page, "collapseTurns");
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "personal-chat-fold-",
+      title: "Personal chat folding",
+      model: "ten-second-stream",
+      initialPrompt: "Make the fix and run the burst script.",
+    });
+    const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
+    const { config } = await client.getDaemonConfig();
+    try {
+      await client.patchDaemonConfig({ pluginsEnabled: true });
+      await client.enablePlugin("chat-experience");
+      await agent.client.waitForFinish(agent.agentId, 30_000);
+      await page.setViewportSize({ width: 1280, height: 1000 });
+      await openAgentRoute(page, agent);
+      await approveClientPluginsInUi(page, ["chat-experience"]);
+      const summary = page.getByTestId("turn-summary").last().getByRole("button");
+      const reply = page.getByTestId("assistant-message").last();
+      const cards = page.getByTestId("chat-experience-card");
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 1000 });
+        await expect(summary).toBeVisible();
+        await expect(reply).toContainText("(end of synthetic stream)");
+        await expect(page.getByRole("button", { name: "Copy turn" }).last()).toBeVisible();
+        await expect(cards).toHaveCount(0);
+        await summary.click();
+        const card = cards.first();
+        await expect(card.getByRole("button").locator("svg")).toHaveCount(3, { timeout: 20_000 });
+        await card.getByRole("button").click();
+        await expect(card.getByTestId("chat-experience-card-body")).toBeVisible();
+        await page.screenshot({ path: info.outputPath(`personal-chat-expanded-${width}.png`) });
+        await summary.click();
+        await expect(cards).toHaveCount(0);
+      }
+      await client.disablePlugin("chat-experience");
+      await summary.click();
+      await expect.poll(() => rowsBetweenLatestSummaryAndReply(page)).toBeGreaterThan(0);
+      await expect(cards).toHaveCount(0);
+      await expect(reply).toContainText("(end of synthetic stream)");
+    } finally {
+      await client.disablePlugin("chat-experience");
+      await client.patchDaemonConfig({ pluginsEnabled: config.pluginsEnabled ?? false });
+      await client.close();
+      await agent.cleanup();
+    }
+  });
+
   test("folds work before a plugin-rendered reply and reopens it", async ({ page }, info) => {
     test.setTimeout(120_000);
     await useChatDisplay(page, "collapseTurns");

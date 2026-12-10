@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import pino from "pino";
 import {
   builtinPlugins,
+  personalBuiltinPlugins,
   resolveBuiltinPluginsRoot,
 } from "../packages/server/dist/server/server/plugins/builtin/index.js";
 import { compilePlugin } from "../packages/server/dist/server/server/plugins/compiler.js";
@@ -79,5 +80,18 @@ test("built output compiles and starts every listed built-in", async () => {
   } finally {
     await runtime.stopAll();
     await rm(settingsDirectory, { recursive: true, force: true });
+  }
+});
+
+test("packaged personal plugins compile from the shipped directory", async () => {
+  for (const id of personalBuiltinPlugins) {
+    const directory = path.join(packagedRoot, "personal", id);
+    assert.equal((await readPluginManifest(directory)).id, id);
+    const bundles = await compilePlugin({
+      server: await findEntry(directory, ["index.server.ts", "index.server.tsx"]),
+      client: await findEntry(directory, ["index.client.ts", "index.client.tsx"]),
+    });
+    assert.ok(bundles.clientBundle, `${id} must compile a client bundle`);
+    assert.equal(bundles.serverBundle, null);
   }
 });

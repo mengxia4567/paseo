@@ -14,6 +14,7 @@ export const pluginGallery = {
     sections: {
       updates: "Updates",
       installed: "Installed",
+      builtin: "Built-in plugins",
       featured: "Featured",
       all: "All plugins",
       overview: "Overview",
@@ -162,6 +163,7 @@ export const pluginGallery = {
     sections: {
       updates: "التحديثات",
       installed: "المثبّتة",
+      builtin: "الإضافات المضمّنة",
       featured: "مميّزة",
       all: "كل الإضافات",
       overview: "نظرة عامة",
@@ -302,6 +304,7 @@ export const pluginGallery = {
     sections: {
       updates: "Actualizaciones",
       installed: "Instalados",
+      builtin: "Plugins integrados",
       featured: "Destacados",
       all: "Todos los plugins",
       overview: "Descripción general",
@@ -448,6 +451,7 @@ export const pluginGallery = {
     sections: {
       updates: "Mises à jour",
       installed: "Installés",
+      builtin: "Extensions intégrées",
       featured: "À la une",
       all: "Tous les plugins",
       overview: "Présentation",
@@ -597,6 +601,7 @@ export const pluginGallery = {
     sections: {
       updates: "アップデート",
       installed: "インストール済み",
+      builtin: "組み込みプラグイン",
       featured: "おすすめ",
       all: "すべてのプラグイン",
       overview: "概要",
@@ -742,6 +747,7 @@ export const pluginGallery = {
     sections: {
       updates: "업데이트",
       installed: "설치됨",
+      builtin: "기본 제공 플러그인",
       featured: "추천",
       all: "모든 플러그인",
       overview: "개요",
@@ -881,6 +887,7 @@ export const pluginGallery = {
     sections: {
       updates: "Atualizações",
       installed: "Instalados",
+      builtin: "Plugins integrados",
       featured: "Destaques",
       all: "Todos os plugins",
       overview: "Visão geral",
@@ -1031,6 +1038,7 @@ export const pluginGallery = {
     sections: {
       updates: "Обновления",
       installed: "Установленные",
+      builtin: "Встроенные плагины",
       featured: "Рекомендуемые",
       all: "Все плагины",
       overview: "Обзор",
@@ -1172,6 +1180,7 @@ export const pluginGallery = {
     sections: {
       updates: "更新",
       installed: "已安装",
+      builtin: "内置插件",
       featured: "精选",
       all: "全部插件",
       overview: "概览",

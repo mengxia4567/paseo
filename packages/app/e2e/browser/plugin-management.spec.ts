@@ -227,6 +227,44 @@ async function openPluginPageFromSettings(page: Page, name: string): Promise<voi
   await openPluginPage(page, name);
 }
 
+test("manages a bundled personal plugin without source actions", async ({ page }) => {
+  const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
+  const { config } = await client.getDaemonConfig();
+  const id = "chat-experience";
+  const name = "会话外观";
+  test.setTimeout(90_000);
+  try {
+    await client.patchDaemonConfig({ pluginsEnabled: true });
+    await gotoAppShell(page);
+    await openPluginSettings(page);
+    await selectInstalledTab(page);
+    await expect(page.getByText("Built-in plugins", { exact: true })).toBeVisible();
+    await expectPluginOff(page, name);
+    await turnPluginOn(page, name);
+    await approveClientPluginsInUi(page, [id]);
+    await openPluginPage(page, name, id);
+    const cards = page.getByRole("switch", { name: "美化工具和思考卡片" });
+    await expect(cards).toBeChecked();
+    await cards.click();
+    await expect(cards).not.toBeChecked();
+    await page.reload();
+    await expect(cards).toBeVisible();
+    await expect(cards).not.toBeChecked();
+    await openPluginPageActions(page, name);
+    await expect(page.getByRole("menuitem", { name: "Reload", exact: true })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Logs", exact: true })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: /Uninstall|Update/ })).toHaveCount(0);
+    await expect(page.getByRole("checkbox", { name: /Required/ })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await backToPlugins(page, id);
+    await turnPluginOff(page, name);
+  } finally {
+    await client.disablePlugin(id);
+    await client.patchDaemonConfig({ pluginsEnabled: config.pluginsEnabled ?? false });
+    await client.close();
+  }
+});
+
 async function expectContributionBody(page: Page, expectedBody: string): Promise<void> {
   const body = page.getByText(expectedBody, { exact: true }).filter({ visible: true });
   await expect(body).toHaveCount(1);

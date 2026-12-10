@@ -25,6 +25,8 @@ export const builtinPlugins = [
   "zai-usage-source",
 ] as const;
 
+export const personalBuiltinPlugins = ["chat-experience"] as const;
+
 export function resolveBuiltinPluginsRoot(moduleUrl: string | URL = import.meta.url): string {
   const moduleDir = path.dirname(fileURLToPath(moduleUrl));
   const archiveSegment = `${path.sep}app.asar${path.sep}`;
@@ -40,6 +42,10 @@ export function resolveBuiltinPluginsRoot(moduleUrl: string | URL = import.meta.
   return candidates.find((candidate) => existsSync(candidate)) ?? candidates[0]!;
 }
 
+export function isPersonalBuiltinPlugin(id: string): boolean {
+  return personalBuiltinPlugins.some((pluginId) => pluginId === id);
+}
+
 export interface BuiltinPlugin {
   id: string;
   directory: string;
@@ -47,12 +53,15 @@ export interface BuiltinPlugin {
 
 export class BuiltinPluginLoader {
   readonly ids: ReadonlySet<string>;
+  readonly managed: ReadonlyMap<string, string>;
 
   constructor(
     private readonly root = resolveBuiltinPluginsRoot(),
     private readonly list: readonly string[] = builtinPlugins,
+    personal: readonly string[] = list === builtinPlugins ? personalBuiltinPlugins : [],
   ) {
-    this.ids = new Set(list);
+    this.ids = new Set([...list, ...personal]);
+    this.managed = new Map(personal.map((id) => [id, path.join(root, "personal", id)]));
   }
 
   async load(start: (plugin: BuiltinPlugin) => Promise<void>): Promise<void> {

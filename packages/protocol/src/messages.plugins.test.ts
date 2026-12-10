@@ -67,6 +67,18 @@ describe("plugin protocol compatibility", () => {
     expect(SessionOutboundMessageSchema.parse(message)).toEqual(message);
   });
 
+  it("preserves the bundled flag without requiring it on installed plugins", () => {
+    const installed = { id: "review", path: "/plugins/review", enabled: false, status: "disabled" };
+    const message = {
+      type: "plugin.list.response",
+      payload: {
+        requestId: "bundled",
+        plugins: [installed, { ...installed, id: "chat-experience", builtin: true }],
+      },
+    };
+    expect(SessionOutboundMessageSchema.parse(message)).toEqual(message);
+  });
+
   it("parses plugin timeline append messages and advertises the capability", () => {
     expect(
       SessionInboundMessageSchema.parse({

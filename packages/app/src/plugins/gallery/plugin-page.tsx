@@ -187,7 +187,7 @@ function InstalledControls({
   const onAction = useCallback((action: PluginAction) => void act(action), [act]);
   return (
     <View style={styles.controls}>
-      <UpdateButton serverId={serverId} plugin={plugin} />
+      {plugin.builtin ? null : <UpdateButton serverId={serverId} plugin={plugin} />}
       <Switch
         value={plugin.enabled}
         onValueChange={toggle}

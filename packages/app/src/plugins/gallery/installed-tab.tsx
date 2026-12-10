@@ -194,7 +194,7 @@ function InstalledRow({
       icon={listing?.icon}
       badge={badge}
       description={plugin.description ?? listing?.description}
-      meta={installedMeta(plugin, listing)}
+      meta={plugin.builtin ? undefined : installedMeta(plugin, listing)}
       authorAvatar={listing && listingAuthorAvatar(listing)}
       error={error}
       onPress={open}
@@ -235,7 +235,11 @@ export function InstalledTab({
   const prefetchListing = usePrefetchPluginListing(serverId);
   const normalizedQuery = query.trim().toLowerCase();
   const shown = plugins.filter((plugin) => matchesQuery(plugin, normalizedQuery));
-  const byId = new Map(plugins.map((plugin) => [plugin.id, plugin]));
+  const builtins = shown.filter((plugin) => plugin.builtin);
+  const installed = shown.filter((plugin) => !plugin.builtin);
+  const byId = new Map(
+    plugins.filter((plugin) => !plugin.builtin).map((plugin) => [plugin.id, plugin]),
+  );
   const pendingUpdates = (updates.data ?? []).filter((preview) => byId.has(preview.id));
   const listingOf = (plugin: PluginListItem) => {
     const id = installedListingId(plugin);
@@ -283,36 +287,54 @@ export function InstalledTab({
           </SettingsCard>
         </SettingsSection>
       ) : null}
-      <SettingsSection title={t("settings.plugins.gallery.sections.installed")}>
-        <SettingsCard testID="plugin-installed-list">
-          {shown.length ? (
-            shown.map((plugin) => (
+      {builtins.length > 0 ? (
+        <SettingsSection title={t("settings.plugins.gallery.sections.builtin")}>
+          <SettingsCard testID="plugin-builtin-list">
+            {builtins.map((plugin) => (
               <InstalledRow
                 key={plugin.id}
                 serverId={serverId}
                 plugin={plugin}
-                listing={listingOf(plugin)}
                 pending={actions.pending?.pluginId === plugin.id}
                 onToggle={toggle}
                 onPrepareOpen={prefetchListing}
               />
-            ))
-          ) : (
-            <View style={styles.empty}>
-              <Text style={settingsStyles.rowHint}>
-                {normalizedQuery
-                  ? t("settings.plugins.gallery.empty.noMatches")
-                  : t("settings.plugins.states.empty")}
-              </Text>
-              {normalizedQuery ? null : (
-                <Button variant="outline" onPress={onBrowse}>
-                  {t("settings.plugins.gallery.actions.browse")}
-                </Button>
-              )}
-            </View>
-          )}
-        </SettingsCard>
-      </SettingsSection>
+            ))}
+          </SettingsCard>
+        </SettingsSection>
+      ) : null}
+      {installed.length > 0 || builtins.length === 0 ? (
+        <SettingsSection title={t("settings.plugins.gallery.sections.installed")}>
+          <SettingsCard testID="plugin-installed-list">
+            {installed.length ? (
+              installed.map((plugin) => (
+                <InstalledRow
+                  key={plugin.id}
+                  serverId={serverId}
+                  plugin={plugin}
+                  listing={listingOf(plugin)}
+                  pending={actions.pending?.pluginId === plugin.id}
+                  onToggle={toggle}
+                  onPrepareOpen={prefetchListing}
+                />
+              ))
+            ) : (
+              <View style={styles.empty}>
+                <Text style={settingsStyles.rowHint}>
+                  {normalizedQuery
+                    ? t("settings.plugins.gallery.empty.noMatches")
+                    : t("settings.plugins.states.empty")}
+                </Text>
+                {normalizedQuery ? null : (
+                  <Button variant="outline" onPress={onBrowse}>
+                    {t("settings.plugins.gallery.actions.browse")}
+                  </Button>
+                )}
+              </View>
+            )}
+          </SettingsCard>
+        </SettingsSection>
+      ) : null}
     </>
   );
 }

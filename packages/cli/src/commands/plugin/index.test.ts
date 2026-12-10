@@ -425,6 +425,27 @@ describe("plugin require and unrequire commands", () => {
     expect(result.data).toMatchObject({ id: "git-plugin", required: true });
   });
 
+  it("does not make an optional built-in required offline", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "paseo-plugin-offline-"));
+    try {
+      const id = "chat-experience";
+      const source = { source: "directory", path: `builtin:${id}`, enabled: true };
+      await writeFile(
+        path.join(home, "config.json"),
+        JSON.stringify({ version: 1, pluginsEnabled: true, plugins: { [id]: source } }),
+      );
+      await expect(
+        runPluginSetRequiredCommand(id, true, {
+          daemonTarget: { kind: "instance", home },
+          offline: true,
+        }),
+      ).rejects.toThrow(/cannot be marked as required/);
+      expect(readPersistedConfig(home).plugins?.[id]).toEqual(source);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it("updates config.json offline when the local daemon is stopped", async () => {
     const home = await mkdtemp(path.join(tmpdir(), "paseo-plugin-offline-"));
     try {

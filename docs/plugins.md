@@ -133,10 +133,23 @@ one because it resolves through the repository's `node_modules`.
 The packaged-app smoke check requires every listed built-in to start without relying on
 account credentials.
 
-Built-ins run in process and remain active independently of `pluginsEnabled`. They are
+System built-ins run in process and remain active independently of `pluginsEnabled`. They are
 absent from the installed plugin list and source configuration; their client bundles
 appear in the plugin catalog. Editing one in development requires a daemon restart.
 Directory, Git, and npm installs cannot use a built-in ID.
+
+The personal fork ships optional plugins from `plugins/personal/<id>/`. Register them in
+`personalBuiltinPlugins` in `packages/server/src/server/plugins/builtin/index.ts`. They
+appear under **Settings > Host > Plugins > Installed > Built-in plugins**, start disabled,
+and follow the host's `pluginsEnabled` switch and normal client execution approval. The
+daemon persists enablement with a `builtin:<id>` source marker and resolves code only
+from the bundled directory. Optional built-ins cannot be uninstalled, updated separately,
+or marked Required. System built-ins are unaffected by these controls.
+
+`chat-experience` adds two themes to Appearance and optional activity cards for completed
+reasoning and supported successful tools. Turn folding, messages, copy, search, permissions,
+and usage remain host features. Use the plugin settings screen to restore native activity
+rows on the current device without disabling the themes.
 
 A provider registration with `requiresConfiguration: true` participates only while its ID exists
 under `agents.providers`. Hoplite, fx, goose, and Hermes use this for catalog opt-in. Add writes `{ "enabled": true }`

@@ -36,6 +36,8 @@ export function usePluginActions(serverId: string) {
     /** Resolves true once the action is done; false when it was cancelled or failed. */
     async (action: PluginAction, plugin: PluginListItem): Promise<boolean> => {
       if (!client) return false;
+      if (plugin.builtin && (action === "remove" || action === "require" || action === "unrequire"))
+        return false;
       const name = pluginDisplayName(plugin);
       if (action === "remove") {
         const confirmed = await confirmDialog({

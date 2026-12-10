@@ -326,7 +326,8 @@ export class PluginService {
     if (this.started) return;
     this.started = true;
     const config = this.configStore.get();
-    const enabledRequired = Object.entries(config.plugins ?? {})
+    const sources = this.configuredSources();
+    const enabledRequired = sources
       .filter(([, source]) => source.enabled !== false && source.required === true)
       .map(([pluginId]) => pluginId)
       .sort((left, right) => left.localeCompare(right));
@@ -354,7 +355,7 @@ export class PluginService {
     if (config.pluginsEnabled === true) {
       let earlierPublished: Promise<unknown> = Promise.resolve();
       await Promise.all(
-        Object.entries(config.plugins ?? {})
+        sources
           .filter(([, source]) => source.enabled !== false)
           .map(async ([pluginId]) => {
             const publishTurn = earlierPublished;
@@ -394,8 +395,9 @@ export class PluginService {
     const config = this.configStore.get();
     const running = new Set(this.runtime.catalog().map((plugin) => plugin.id));
     const plugins = await Promise.all(
-      Object.entries(config.plugins ?? {}).map(async ([id, source]) => {
+      this.configuredSources().map(async ([id, source]) => {
         const enabled = source.enabled !== false;
+        const builtin = this.builtinPlugins.managed.has(id);
         const item: PluginListItem = {
           id,
           path: source.path,
@@ -414,11 +416,13 @@ export class PluginService {
           item.icon = manifest.icon;
           item.media = manifest.media;
         }
-        item.installation = await this.managedSources
-          ?.describe(id, source.path)
-          .catch(() => undefined);
-        if (!this.managedSources)
-          item.installation = { identity: { kind: "directory", path: path.resolve(source.path) } };
+        if (builtin) {
+          item.builtin = true;
+        } else {
+          item.installation = this.managedSources
+            ? await this.managedSources.describe(id, source.path).catch(() => undefined)
+            : { identity: { kind: "directory", path: path.resolve(source.path) } };
+        }
         if (item.installation?.identity.kind === "git") {
           item.source = "git";
           item.remote = item.installation.identity.remote;
@@ -552,10 +556,10 @@ export class PluginService {
 
   async statusSources(pluginId?: string): Promise<PluginSourceStatusItem[]> {
     return this.enqueue(async () => {
-      const sources = this.configStore.get().plugins ?? {};
+      if (pluginId) this.assertPluginIdNotReserved(pluginId);
       const selected = pluginId
         ? [[pluginId, this.requireSource(pluginId)] as const]
-        : Object.entries(sources);
+        : this.configuredSources().filter(([id]) => !this.builtinPlugins.managed.has(id));
       const managedSources = this.requireManagedSources();
       const statuses: PluginSourceStatusItem[] = [];
       for (const [id, source] of selected) {
@@ -576,11 +580,16 @@ export class PluginService {
   }): Promise<PluginUpdatePreview[]> {
     if (input.target && !input.pluginId)
       throw new Error("An explicit update target requires one plugin ID");
-    const sources = this.configStore.get().plugins ?? {};
-    const ids = input.pluginId ? [input.pluginId] : Object.keys(sources).sort();
+    const ids = input.pluginId
+      ? [input.pluginId]
+      : this.configuredSources()
+          .map(([id]) => id)
+          .filter((id) => !this.builtinPlugins.managed.has(id))
+          .sort();
     return Promise.all(
       ids.map(async (id) => {
         try {
+          this.assertPluginIdNotReserved(id);
           return await this.requireManagedSources().preview(
             id,
             this.requireSource(id).path,
@@ -650,6 +659,7 @@ export class PluginService {
   }
 
   async setPluginRequired(pluginId: string, required: boolean): Promise<PluginListItem> {
+    this.assertPluginIdNotReserved(pluginId);
     return this.enqueue(async () => {
       const source = this.requireSource(pluginId);
       if (required) {
@@ -706,7 +716,10 @@ export class PluginService {
         // Cancellation persistence uses the store queue, so it never waits behind a blocked start.
         await this.waitForPendingOperations(pluginId);
         const current = this.requireSource(pluginId);
-        if (current.enabled !== false && this.configStore.get().pluginsEnabled === true) {
+        if (
+          this.canPublish(pluginId) &&
+          !this.runtime.catalog().some(({ id }) => id === pluginId)
+        ) {
           try {
             await this.startExplicit(pluginId, current.path);
           } catch (error) {
@@ -753,6 +766,7 @@ export class PluginService {
   }
 
   async removePlugin(pluginId: string): Promise<void> {
+    this.assertPluginIdNotReserved(pluginId);
     this.requireSource(pluginId);
     const operation = { kind: "remove", completion: this.removeSource(pluginId) } as const;
     this.pendingOperations.set(pluginId, operation);
@@ -799,7 +813,7 @@ export class PluginService {
     if (!enabled) {
       this.globalStartsBlocked = true;
       const stopping = this.stopConfiguredPlugins();
-      for (const id of Object.keys(this.configStore.get().plugins ?? {})) this.notify(id);
+      for (const [id] of this.configuredSources()) this.notify(id);
       void this.enqueue(async () => {
         await stopping;
       }).catch((error) => this.logger.error({ err: error }, "Failed to disable plugins"));
@@ -807,7 +821,7 @@ export class PluginService {
     }
     void this.enqueue(async () => {
       this.globalStartsBlocked = false;
-      for (const [pluginId, source] of Object.entries(this.configStore.get().plugins ?? {})) {
+      for (const [pluginId, source] of this.configuredSources()) {
         if (source.enabled !== false) await this.startConfigured(pluginId);
         this.notify(pluginId);
       }
@@ -815,7 +829,7 @@ export class PluginService {
   }
 
   private async startConfigured(pluginId: string, publishTurn?: Promise<unknown>): Promise<void> {
-    const source = this.configStore.get().plugins?.[pluginId];
+    const source = this.configuredSource(pluginId);
     if (!source || source.enabled === false || !this.canPublish(pluginId)) return;
     this.errors.delete(pluginId);
     try {
@@ -839,12 +853,13 @@ export class PluginService {
 
   private canPublish(pluginId: string): boolean {
     const config = this.configStore.get();
+    const source = this.configuredSource(pluginId);
     return (
       !this.pendingOperations.has(pluginId) &&
       !this.globalStartsBlocked &&
       config.pluginsEnabled === true &&
-      config.plugins?.[pluginId]?.enabled !== false &&
-      config.plugins?.[pluginId] !== undefined
+      source !== undefined &&
+      source.enabled !== false
     );
   }
 
@@ -879,9 +894,7 @@ export class PluginService {
   }
 
   private async stopConfiguredPlugins(): Promise<void> {
-    const stopping = Object.keys(this.configStore.get().plugins ?? {}).map((id) =>
-      this.stopPlugin(id),
-    );
+    const stopping = this.configuredSources().map(([id]) => this.stopPlugin(id));
     await Promise.all(stopping);
   }
 
@@ -987,7 +1000,8 @@ export class PluginService {
         // configured host launch (which may carry provider secrets such as broker tokens).
         const ownsProviderLaunch =
           source.provider !== undefined &&
-          (pluginRegistersProvider || this.builtinPluginIds.has(pluginId));
+          (pluginRegistersProvider ||
+            (this.builtinPluginIds.has(pluginId) && !this.builtinPlugins.managed.has(pluginId)));
         this.usageSources.register({
           id: source.id,
           label: source.label,
@@ -1187,6 +1201,7 @@ export class PluginService {
 
   private async updateSource(proposal: PluginUpdateProposal): Promise<PluginUpdateResult> {
     const pluginId = proposal.id;
+    this.assertPluginIdNotReserved(pluginId);
     const managedSources = this.requireManagedSources();
     const source = this.requireSource(pluginId);
     let candidate = await managedSources.prepareUpdate(proposal, source.path);
@@ -1284,9 +1299,33 @@ export class PluginService {
 
   private requireSource(pluginId: string): PluginSource {
     PluginIdSchema.parse(pluginId);
-    const source = this.configStore.get().plugins?.[pluginId];
+    const source = this.configuredSource(pluginId);
     if (!source) throw new Error(`Plugin is not configured: ${pluginId}`);
     return source;
+  }
+
+  private configuredSources(): Array<[string, PluginSource]> {
+    const sources = this.configStore.get().plugins ?? {};
+    const configured = Object.entries(sources).filter(([id]) => !this.builtinPluginIds.has(id));
+    for (const [id, directory] of this.builtinPlugins.managed) {
+      configured.push([id, this.managedBuiltinSource(id, directory, sources[id])]);
+    }
+    return configured;
+  }
+
+  private configuredSource(pluginId: string): PluginSource | undefined {
+    const source = this.configStore.get().plugins?.[pluginId];
+    const directory = this.builtinPlugins.managed.get(pluginId);
+    if (directory) return this.managedBuiltinSource(pluginId, directory, source);
+    return this.builtinPluginIds.has(pluginId) ? undefined : source;
+  }
+
+  private managedBuiltinSource(id: string, directory: string, source?: PluginSource): PluginSource {
+    return {
+      source: "directory",
+      path: directory,
+      enabled: source?.path === `builtin:${id}` && source.enabled === true,
+    };
   }
 
   private requireEnabledSource(pluginId: string): PluginSource {
@@ -1299,14 +1338,20 @@ export class PluginService {
     pluginId: string,
     update: PluginSource | ((source: PluginSource) => PluginSource),
   ): Promise<void> {
+    const directory = this.builtinPlugins.managed.get(pluginId);
+    if (!directory) this.assertPluginIdNotReserved(pluginId);
     await this.configStore.patch((current) => {
-      const source = current.plugins?.[pluginId];
+      let source = current.plugins?.[pluginId];
+      if (directory) source = this.managedBuiltinSource(pluginId, directory, source);
       if (typeof update === "function" && !source)
         throw new Error(`Plugin is not configured: ${pluginId}`);
+      const next = typeof update === "function" ? update(source!) : update;
       return {
         plugins: {
           ...current.plugins,
-          [pluginId]: typeof update === "function" ? update(source!) : update,
+          [pluginId]: directory
+            ? { source: "directory", path: `builtin:${pluginId}`, enabled: next.enabled === true }
+            : next,
         },
       };
     });
@@ -1331,7 +1376,7 @@ export class PluginService {
   }
 
   private isEnabledRequired(pluginId: string): boolean {
-    const source = this.configStore.get().plugins?.[pluginId];
+    const source = this.configuredSource(pluginId);
     return source !== undefined && source.enabled !== false && source.required === true;
   }
 

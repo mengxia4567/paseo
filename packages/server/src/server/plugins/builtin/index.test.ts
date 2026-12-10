@@ -117,6 +117,86 @@ export default function contribute() { void payload; return () => {}; }`,
   }
 }, 60_000);
 
+test("optional built-ins use only the bundled path and never become required", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "paseo-personal-builtin-"));
+  roots.push(root);
+  const id = "chat-experience";
+  const bundled = await fixture(path.join(root, "personal"), id, true);
+  await rm(path.join(bundled, "index.server.ts"));
+  const external = await fixture(root, id);
+  const loader = new BuiltinPluginLoader(root, [], [id]);
+  const daemon = await createTestPaseoDaemon({
+    daemonVersion: "0.20.4",
+    pluginsEnabled: true,
+    plugins: { [id]: { source: "directory", path: external, enabled: true, required: true } },
+    builtinPlugins: loader,
+  });
+  const client = new DaemonClient({
+    url: `ws://127.0.0.1:${daemon.port}/ws`,
+    appVersion: "0.20.4",
+  });
+  try {
+    await client.connect();
+    expect(await client.listPlugins()).toMatchObject([
+      { id, builtin: true, enabled: false, required: false, path: bundled, status: "disabled" },
+    ]);
+    expect(await client.getPluginCatalog()).toEqual([]);
+    await client.patchDaemonConfig({ pluginsEnabled: false });
+    await client.patchDaemonConfig({ pluginsEnabled: true });
+    await expect(client.installDirectoryPlugin(external)).rejects.toThrow(/reserved/);
+    expect(await client.enablePlugin(id)).toMatchObject({ builtin: true, status: "running" });
+    expect((await client.getPluginCatalog())[0]?.clientBundle).toContain("builtin-client-marker");
+    await expect(client.setPluginRequired(id, true)).rejects.toThrow(/reserved/);
+    await expect(client.removePlugin(id)).rejects.toThrow(/reserved/);
+    expect(await client.previewPluginUpdates({ pluginId: id })).toMatchObject([
+      { id, outcome: "error", error: expect.stringMatching(/reserved/) },
+    ]);
+    expect(await client.reloadPlugin(id)).toMatchObject({ builtin: true, status: "running" });
+
+    await client.patchDaemonConfig({ pluginsEnabled: false });
+    await expect.poll(() => client.getPluginCatalog()).toEqual([]);
+    expect(await client.listPlugins()).toMatchObject([{ id, enabled: true, status: "disabled" }]);
+    await client.patchDaemonConfig({ pluginsEnabled: true });
+    await expect
+      .poll(() => client.listPlugins(), { timeout: 15_000 })
+      .toMatchObject([{ id, status: "running" }]);
+    expect(await client.disablePlugin(id)).toMatchObject({ enabled: false, status: "disabled" });
+    expect(await client.getPluginCatalog()).toEqual([]);
+  } finally {
+    await client.close();
+    await daemon.close();
+  }
+}, 60_000);
+
+test("a missing enabled optional bundle fails without blocking startup", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "paseo-missing-builtin-"));
+  roots.push(root);
+  const id = "chat-experience";
+  const daemon = await createTestPaseoDaemon({
+    daemonVersion: "0.20.4",
+    pluginsEnabled: true,
+    plugins: {
+      [id]: { source: "directory", path: `builtin:${id}`, enabled: true, required: true },
+    },
+    builtinPlugins: new BuiltinPluginLoader(root, [], [id]),
+  });
+  const client = new DaemonClient({
+    url: `ws://127.0.0.1:${daemon.port}/ws`,
+    appVersion: "0.20.4",
+  });
+  try {
+    await client.connect();
+    expect(await client.listPlugins()).toMatchObject([
+      { id, builtin: true, required: false, status: "failed", error: expect.any(String) },
+    ]);
+    expect(await client.getPluginCatalog()).toEqual([]);
+    expect(await client.disablePlugin(id)).toMatchObject({ enabled: false, status: "disabled" });
+  } finally {
+    await client.close();
+    await daemon.close();
+  }
+}, 60_000);
+
 test("directory, Git, and npm installs reject a reserved ID", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "paseo-builtin-install-"));
   roots.push(root);
