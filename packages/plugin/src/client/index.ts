@@ -135,6 +135,8 @@ import type { SettingsState } from "./contracts.js";
 import type { ZodType } from "zod";
 export declare function useSettings<Schema extends ZodType>(
   definition: SettingsDefinition<Schema>,
+  /** Limit a device preference to the plugin's installation on this host. */
+  options?: { deviceScope?: "host-installation" },
 ): SettingsState<Schema>;
 
 import type {

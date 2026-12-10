@@ -2566,6 +2566,16 @@ export const zhCN: TranslationResources = {
   },
   turnSummary: {
     details: "查看轮次详情",
+    process: "处理过程",
+    activity: {
+      thought: "思考",
+      read: "读取",
+      search: "搜索",
+      edit: "修改",
+      write: "写入",
+      command: "命令",
+      other: "其他",
+    },
     sentBy: "由 {{name}} 发送",
     showMore: "展开",
     showLess: "收起",

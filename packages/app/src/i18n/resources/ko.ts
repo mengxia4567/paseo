@@ -2588,6 +2588,16 @@ export const ko: TranslationResources = {
     output: "출력",
   },
   turnSummary: {
+    process: "처리 과정",
+    activity: {
+      thought: "추론",
+      read: "읽기",
+      search: "검색",
+      edit: "수정",
+      write: "쓰기",
+      command: "명령",
+      other: "기타",
+    },
     details: "턴 세부 정보 보기",
     sentBy: "{{name}}이(가) 보냄",
     showMore: "더 보기",

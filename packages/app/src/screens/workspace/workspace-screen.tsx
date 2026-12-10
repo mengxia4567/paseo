@@ -217,7 +217,7 @@ import {
   WorkspaceHeaderMenuDesktop,
   WorkspaceHeaderMenuMobile,
 } from "@/screens/workspace/workspace-header-menu";
-import { PluginHeaderButtons } from "@/plugins";
+import { ChatAppearanceHeaderButton, PluginHeaderButtons } from "@/plugins";
 import {
   createWorkspaceFileTabTarget,
   normalizeWorkspaceFileLocation,
@@ -2909,12 +2909,14 @@ function WorkspaceScreenContent({
     expanded: isExplorerSidebarShowing,
     onToggle: handleToggleExplorerSidebar,
   });
+  const hasActiveAgent = activeTabDescriptor?.target.kind === "agent";
   const headerRight = useMemo(
     () => (
       <View
         style={[styles.headerRight, isMobile ? styles.headerRightCompact : styles.headerRightWide]}
       >
         {workspaceActionsInBar ? null : <HostRefusalHeaderButton serverId={normalizedServerId} />}
+        {hasActiveAgent ? <ChatAppearanceHeaderButton serverId={normalizedServerId} /> : null}
         <PluginHeaderButtons serverId={normalizedServerId} workspaceId={normalizedWorkspaceId} />
         {workspaceDescriptor && workspaceDescriptor.scripts.length > 0 ? (
           <WorkspaceScriptsButton
@@ -2958,6 +2960,7 @@ function WorkspaceScreenContent({
       handleViewScriptTerminal,
       handleOpenUrlInBrowserTab,
       explorerControls.headerAction,
+      hasActiveAgent,
       workspaceActionsInBar,
       isMobile,
     ],
@@ -3120,6 +3123,7 @@ function WorkspaceScreenContent({
           isSubtitleDistinct={isWorkspaceHeaderSubtitleDistinct}
           serverId={normalizedServerId}
         >
+          {hasActiveAgent ? <ChatAppearanceHeaderButton serverId={normalizedServerId} /> : null}
           <WorkspaceHeaderMenuMobile
             pane={paneTabs?.actions.pane}
             onExitFocusMode={isFocusModeEnabled ? toggleFocusMode : undefined}
@@ -3151,6 +3155,7 @@ function WorkspaceScreenContent({
       canOpenImportSheet,
       compactHeaderScripts,
       createTerminalDisabled,
+      hasActiveAgent,
       currentBranchName,
       handleCopyBranchName,
       handleCopyWorkspacePath,

@@ -179,11 +179,11 @@ export async function expectPluginApprovalPrompt(
 }
 
 export async function allowPluginExecution(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await page.getByTestId("plugin-execution-approval-allow").click();
 }
 
 export async function declinePluginExecution(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Don't allow", exact: true }).click();
+  await page.getByTestId("plugin-execution-approval-decline").click();
 }
 
 async function readPromptIdentity(

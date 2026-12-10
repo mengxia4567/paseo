@@ -243,7 +243,7 @@ test("manages a bundled personal plugin without source actions", async ({ page }
     await turnPluginOn(page, name);
     await approveClientPluginsInUi(page, [id]);
     await openPluginPage(page, name, id);
-    const cards = page.getByRole("switch", { name: "美化工具和思考卡片" });
+    const cards = page.getByRole("switch", { name: "会话外观布局" });
     await expect(cards).toBeChecked();
     await cards.click();
     await expect(cards).not.toBeChecked();

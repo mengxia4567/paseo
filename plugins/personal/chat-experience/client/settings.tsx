@@ -21,8 +21,11 @@ export const preferences = defineSettings({
 
 export function DisplaySettings({
   settings,
+  fallback,
 }: {
   settings: SettingsState<typeof preferences.schema>;
+  /** The older device-wide preference, shown only until this host has its own value. */
+  fallback?: SettingsState<typeof preferences.schema>;
 }) {
   const changeCards = useCallback(
     (cards: boolean) => {
@@ -50,18 +53,26 @@ export function DisplaySettings({
       </SettingsSection>
     );
   }
-  const { values, saving, saveError } = settings;
+  const inheritedValues =
+    settings.revision === "missing" &&
+    fallback?.status === "ready" &&
+    fallback.revision !== "missing"
+      ? fallback.values
+      : null;
+  const values = inheritedValues ?? settings.values;
+  const { saving, saveError } = settings;
   return (
-    <SettingsSection title="会话显示">
+    <SettingsSection title="会话外观布局">
       <SettingsCard>
         <SettingsSwitch
-          label="美化工具和思考卡片"
+          label="会话外观布局"
+          hint="按轮次折叠已完成的过程，使用新版气泡与活动卡片。关闭后回到原生聊天显示。"
           value={values.cards}
           disabled={saving}
           onValueChange={changeCards}
         />
         <SettingsAction
-          label="显示设置"
+          label="外观布局"
           error={saveError}
           actionLabel="恢复默认"
           disabled={saving}

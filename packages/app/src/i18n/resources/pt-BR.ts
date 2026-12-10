@@ -2599,6 +2599,16 @@ export const ptBR: TranslationResources = {
     output: "Saída",
   },
   turnSummary: {
+    process: "Processamento",
+    activity: {
+      thought: "Raciocínio",
+      read: "Leitura",
+      search: "Busca",
+      edit: "Edição",
+      write: "Escrita",
+      command: "Comando",
+      other: "Outros",
+    },
     details: "Ver detalhes do turno",
     sentBy: "Enviado por {{name}}",
     showMore: "Mostrar mais",

@@ -11,11 +11,13 @@ import {
   type UserMessageItem,
 } from "@/types/stream";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
+import type { ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { buildAgentStreamRenderModel } from "./model";
 import { createStreamPresentation } from "./presentation";
 import { createReadingAnchor } from "./reading-anchor";
+import { getChatAppearanceActivity } from "./turn-collapse/chat-appearance";
 
 const runtime = {
   paseo: {},
@@ -100,6 +102,20 @@ function toolCall(callId: string, name: string): ToolCallItem {
       },
     },
   };
+}
+
+function detailedToolCall(
+  callId: string,
+  name: string,
+  detail: ToolCallDetail,
+  status: "completed" | "failed" = "completed",
+): ToolCallItem {
+  const call = toolCall(callId, name);
+  if (call.payload.source !== "agent") throw new Error("Expected agent tool");
+  call.payload.data.detail = detail;
+  call.payload.data.status = status;
+  call.payload.data.error = status === "failed" ? { message: "failed" } : null;
+  return call;
 }
 
 function pluginData(items: StreamItem[]): unknown[] {
@@ -990,4 +1006,146 @@ it("folds a completed turn whose plugin replaces every tool and reasoning row", 
     "plugin",
     "assistant_message",
   ]);
+});
+
+describe("chat appearance presentation", () => {
+  const timestamp = new Date("2026-01-01T00:00:00.000Z");
+  const prompt: StreamItem = { kind: "user_message", id: "prompt", text: "Work", timestamp };
+  const reply: StreamItem = { kind: "assistant_message", id: "reply", text: "Done", timestamp };
+  const reads = [
+    detailedToolCall("read-1", "Read", { type: "read", filePath: "a.ts", content: "a" }),
+    detailedToolCall("read-2", "Read", { type: "read", filePath: "b.ts", content: "b" }),
+  ];
+  const edit = detailedToolCall("edit-1", "Edit", {
+    type: "edit",
+    filePath: "a.ts",
+    unifiedDiff: "+const a = 1;",
+  });
+  const input = {
+    ...presentationOptions,
+    transform: undefined,
+    display: "collapseTurns" as const,
+    isTurnActive: false,
+    chatAppearance: true,
+  };
+
+  it("folds completed work with category counts and opens the original rows", () => {
+    const present = createStreamPresentation();
+    const tail = [prompt, ...reads, edit, reply];
+    const closed = present({ ...input, tail, head: [] });
+
+    expect(closed.tail.map((item) => item.id)).toEqual(["prompt", "turn-summary:prompt", "reply"]);
+    expect(closed.turns.summaryRowsByHostId.get("prompt")?.chatAppearanceCounts).toEqual({
+      thought: 0,
+      read: 2,
+      search: 0,
+      edit: 1,
+      write: 0,
+      command: 0,
+      other: 0,
+    });
+
+    const opened = present({ ...input, tail, head: [], expandedTurnHostIds: new Set(["prompt"]) });
+    expect(opened.tail.map((item) => item.id)).toEqual([
+      "prompt",
+      "turn-summary:prompt",
+      "tool-read-1",
+      "tool-read-2",
+      "tool-edit-1",
+      "reply",
+    ]);
+    // The native grouped run is replaced by the original cards.
+    expect(opened.groupsByHostId.size).toBe(0);
+    expect(opened.tail[2]).toBe(reads[0]);
+    expect(getChatAppearanceActivity(opened.tail[2]!)).toEqual({
+      category: "read",
+      title: "a.ts",
+      detail: "a",
+    });
+    expect(getChatAppearanceActivity(opened.tail[4]!)).toEqual({
+      category: "edit",
+      title: "a.ts",
+      detail: "+const a = 1;",
+    });
+  });
+
+  it("keeps failed work native and outside the summary", () => {
+    const failed = detailedToolCall(
+      "failed",
+      "Bash",
+      { type: "shell", command: "npm test", output: "not ok" },
+      "failed",
+    );
+    const present = createStreamPresentation();
+    const tail = [prompt, ...reads, failed, reply];
+    const result = present({ ...input, tail, head: [] });
+
+    expect(result.tail.map((item) => item.id)).toEqual([
+      "prompt",
+      "turn-summary:prompt",
+      "tool-failed",
+      "reply",
+    ]);
+    expect(result.tail[2]).toBe(failed);
+    expect(result.turns.summaryRowsByHostId.get("prompt")?.chatAppearanceCounts).toMatchObject({
+      read: 2,
+      command: 0,
+    });
+    // The failed row stays mounted, so the reading position is not moved onto the turn.
+    expect(result.readingRowReplacements.get("tool-failed")).toBeUndefined();
+    expect(result.readingRowReplacements.get("tool-read-1")).toBe("prompt");
+  });
+
+  it("folds a thought-only completed turn", () => {
+    const thought: StreamItem = {
+      kind: "thought",
+      id: "thought",
+      text: "Consider it",
+      status: "ready",
+      timestamp,
+    };
+    const result = createStreamPresentation()({
+      ...input,
+      tail: [prompt, thought, reply],
+      head: [],
+    });
+    expect(result.tail.map((item) => item.id)).toEqual(["prompt", "turn-summary:prompt", "reply"]);
+    expect(result.turns.summaryRowsByHostId.get("prompt")?.chatAppearanceCounts).toMatchObject({
+      thought: 1,
+    });
+  });
+
+  it("leaves an active run native", () => {
+    const result = createStreamPresentation()({
+      ...input,
+      tail: [prompt, ...reads],
+      head: [reply],
+      isTurnActive: true,
+    });
+    expect(result.tail.map((item) => item.id)).toEqual(["prompt", "tool-read-1"]);
+    expect(result.turns.summaryRowsByHostId.size).toBe(0);
+  });
+
+  it("folds eligible turns regardless of the native display and restores it when disabled", () => {
+    const present = createStreamPresentation();
+    const tail = [prompt, ...reads, reply];
+    const plain = present({ ...input, tail, head: [], chatAppearance: false });
+    expect(plain.turns.summaryRowsByHostId.get("prompt")).not.toHaveProperty(
+      "chatAppearanceCounts",
+    );
+
+    const styled = present({ ...input, tail, head: [] });
+    expect(styled.turns.summaryRowsByHostId.get("prompt")?.chatAppearanceCounts?.read).toBe(2);
+    const restored = present({ ...input, tail, head: [], chatAppearance: false });
+    expect(restored.turns.summaryRowsByHostId.get("prompt")).not.toHaveProperty(
+      "chatAppearanceCounts",
+    );
+
+    for (const display of ["full", "collapseToolCalls"] as const) {
+      const result = present({ ...input, tail, head: [], display, chatAppearance: true });
+      expect(result.turns.summaryRowsByHostId.get("prompt")?.chatAppearanceCounts?.read).toBe(2);
+      const native = present({ ...input, tail, head: [], display, chatAppearance: false });
+      expect(native.turns.summaryRowsByHostId.size).toBe(0);
+    }
+  });
 });

@@ -442,6 +442,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     olderHistoryProgressKey,
     scrollEnabled,
     contentMaxWidth,
+    contentGutter,
     outlineInset = 0,
     isMobileBreakpoint,
   } = props;
@@ -1577,7 +1578,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   ]);
 
   const contentContainerStyle = useMemo((): CSSProperties => {
-    const gutter = isMobileBreakpoint ? 8 : CHAT_COLUMN_BASE_GUTTER;
+    const gutter = contentGutter ?? (isMobileBreakpoint ? 8 : CHAT_COLUMN_BASE_GUTTER);
     const { paddingLeft, paddingRight } = resolveChatColumnGutters({
       gutter,
       outlineInset,
@@ -1593,7 +1594,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       paddingRight,
       boxSizing: "border-box",
     };
-  }, [contentMaxWidth, isMobileBreakpoint, outlineInset]);
+  }, [contentGutter, contentMaxWidth, isMobileBreakpoint, outlineInset]);
   const scrollContainerStyle = useMemo((): CSSProperties => {
     const overlayScrollbarEnabled = scrollEnabled && !isMobileBreakpoint;
     return {

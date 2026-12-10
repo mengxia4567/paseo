@@ -1,6 +1,6 @@
 {
   "id": "chat-experience",
   "name": "会话外观",
-  "description": "会话主题与工具、思考卡片。",
+  "description": "会话主题与外观布局设置。",
   "requirements": { "paseo": ">=0.20.3" }
 }

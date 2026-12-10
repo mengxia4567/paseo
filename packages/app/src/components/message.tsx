@@ -46,6 +46,7 @@ import { getDefaultMarkdownClipboardEnvironment } from "@/utils/rich-clipboard-d
 import { formatDuration, formatMessageTimestamp } from "@/utils/time";
 import { resolveToolCallIcon } from "@/utils/tool-call-icon";
 import { useToolCallExpanded } from "@/tool-calls/expansion-context";
+import { ChatAppearanceLayoutContext } from "@/agent-stream/chat-appearance-layout";
 import { useTargetAgentTitle } from "@/tool-calls/use-target-agent-title";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
@@ -281,6 +282,9 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     maxWidth: "100%",
     cursor: "auto",
   },
+  appearanceContent: {
+    maxWidth: "87%",
+  },
   containerSpacing: {
     marginBottom: theme.spacing[1],
   },
@@ -298,6 +302,14 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     paddingVertical: theme.spacing[4],
     minWidth: 0,
     flexShrink: 1,
+  },
+  appearanceBubble: {
+    borderRadius: 8,
+    borderTopRightRadius: 8,
+    borderWidth: 1,
+    borderColor: theme.colors.chatAppearance.bubbleBorder,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
   },
   text: {
     color: theme.colors.foreground,
@@ -344,6 +356,10 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
   },
   trailingRowHidden: {
     opacity: 0,
+  },
+  appearanceTrailingRow: {
+    marginTop: 0,
+    height: 16,
   },
   trailingRowVisible: {
     opacity: 1,
@@ -464,6 +480,7 @@ export const UserMessage = memo(function UserMessage({
   isPending = false,
   disableOuterSpacing,
 }: UserMessageProps) {
+  const chatAppearance = useContext(ChatAppearanceLayoutContext) !== null;
   const revealsWithoutHover = useRevealsWithoutHover();
   const { t } = useTranslation();
   const [isHovered, setIsHovered] = useState(false);
@@ -522,22 +539,32 @@ export const UserMessage = memo(function UserMessage({
   const trailingRowStyle = useMemo(
     () => [
       userMessageStylesheet.trailingRow,
+      chatAppearance && userMessageStylesheet.appearanceTrailingRow,
       showTrailingRow
         ? userMessageStylesheet.trailingRowVisible
         : userMessageStylesheet.trailingRowHidden,
     ],
-    [showTrailingRow],
+    [chatAppearance, showTrailingRow],
   );
 
   return (
     <View style={containerStyle} testID="user-message" aria-busy={isPending}>
       <View
-        style={userMessageStylesheet.content}
+        style={[
+          userMessageStylesheet.content,
+          chatAppearance && userMessageStylesheet.appearanceContent,
+        ]}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
         {sender ? <MessageSender sender={sender} serverId={serverId} /> : null}
-        <View style={userMessageStylesheet.bubble}>
+        <View
+          testID={chatAppearance ? "chat-appearance-bubble" : undefined}
+          style={[
+            userMessageStylesheet.bubble,
+            chatAppearance && userMessageStylesheet.appearanceBubble,
+          ]}
+        >
           <MessagePreview itemId={itemId}>
             {hasImages ? (
               <View style={imagePreviewContainerStyle}>

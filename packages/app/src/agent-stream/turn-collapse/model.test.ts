@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { StreamItem, ToolCallItem } from "@/types/stream";
+import type { ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import { collapseTurns, type CollapseTurnsInput } from "./model";
+import { getChatAppearanceActivity } from "./chat-appearance";
 
 const at = new Date("2026-01-01T00:00:00.000Z");
 
@@ -44,6 +46,30 @@ function shell(id: string): ToolCallItem {
         status: "completed",
         error: null,
         detail: { type: "shell", command: "ls" },
+      },
+    },
+  };
+}
+
+function tool(
+  id: string,
+  name: string,
+  detail: ToolCallDetail,
+  status: "running" | "completed" | "failed" | "canceled" = "completed",
+): ToolCallItem {
+  return {
+    kind: "tool_call",
+    id,
+    timestamp: at,
+    payload: {
+      source: "agent",
+      data: {
+        provider: "claude",
+        callId: id,
+        name,
+        status,
+        error: status === "failed" ? { message: "failed" } : null,
+        detail,
       },
     },
   };
@@ -300,5 +326,224 @@ describe("collapseTurns", () => {
     });
 
     expect(result.summaryRowsByHostId.get("u1")?.tools).toMatchObject({ commandCount: 3 });
+  });
+
+  describe("chat appearance", () => {
+    it("counts original work by category and separates edit from write", () => {
+      const items = [
+        user("u1"),
+        thought("t1"),
+        tool("r1", "Read", { type: "read", filePath: "a.ts", content: "const a = 1;" }),
+        tool("r2", "Read", { type: "read", filePath: "a.ts", content: "const a = 1;" }),
+        tool("s1", "grep", { type: "search", query: "parse", filePaths: ["a.ts"] }),
+        tool("e1", "Edit", { type: "edit", filePath: "a.ts", unifiedDiff: "+const b = 2;" }),
+        tool("w1", "Write", { type: "write", filePath: "b.ts", content: "export {};" }),
+        tool("c1", "Bash", { type: "shell", command: "npm test", output: "ok" }),
+        tool("o1", "Task", { type: "plain_text", text: "done" }),
+        reply("final"),
+      ];
+      const result = collapse(items, { chatAppearance: true });
+
+      expect(ids(result.tail)).toEqual(["u1", "turn-summary:u1", "final"]);
+      expect(result.summaryRowsByHostId.get("u1")?.chatAppearanceCounts).toEqual({
+        thought: 1,
+        read: 2,
+        search: 1,
+        edit: 1,
+        write: 1,
+        command: 1,
+        other: 1,
+      });
+    });
+
+    it("folds a thought-only turn and keeps the final reply required", () => {
+      const folded = collapse([user("u1"), thought("t1"), reply("r1")], {
+        chatAppearance: true,
+      });
+      expect(ids(folded.tail)).toEqual(["u1", "turn-summary:u1", "r1"]);
+      expect(folded.summaryRowsByHostId.get("u1")?.chatAppearanceCounts).toMatchObject({
+        thought: 1,
+      });
+
+      const unanswered = collapse([user("u1"), thought("t1")], { chatAppearance: true });
+      expect(ids(unanswered.tail)).toEqual(["u1", "t1"]);
+      expect(unanswered.summaryRowsByHostId.size).toBe(0);
+    });
+
+    it("keeps failed work native and outside the summary while counting only completed work", () => {
+      const items = [
+        user("u1"),
+        tool("r1", "Read", { type: "read", filePath: "a.ts", content: "a" }),
+        tool("f1", "Bash", { type: "shell", command: "npm test", output: "failed" }, "failed"),
+        reply("final"),
+      ];
+      const result = collapse(items, { chatAppearance: true });
+
+      expect(ids(result.tail)).toEqual(["u1", "turn-summary:u1", "f1", "final"]);
+      expect(result.tail[2]).toBe(items[2]);
+      expect(result.summaryRowsByHostId.get("u1")?.chatAppearanceCounts).toMatchObject({
+        read: 1,
+        command: 0,
+      });
+      expect(result.nestedItemIds.has("f1")).toBe(false);
+      expect(result.hostIdByHiddenRowId.has("f1")).toBe(false);
+    });
+
+    it("keeps notifications native, visible and excluded from the counts", () => {
+      const notification: StreamItem = {
+        kind: "notification",
+        sourceType: "notification",
+        id: "notice",
+        timestamp: at,
+        level: "warning",
+        message: "Command blocked",
+      };
+      const items = [
+        user("u1"),
+        notification,
+        tool("c1", "Bash", { type: "shell", command: "npm test", output: "ok" }),
+        reply("final"),
+      ];
+      const result = collapse(items, { chatAppearance: true });
+
+      expect(ids(result.tail)).toEqual(["u1", "turn-summary:u1", "notice", "final"]);
+      expect(result.tail[2]).toBe(notification);
+      expect(result.summaryRowsByHostId.get("u1")?.chatAppearanceCounts).toMatchObject({
+        command: 1,
+      });
+    });
+
+    it("opens a completed grouped run into its original calls in timeline order", () => {
+      const calls = [
+        tool("read", "Read", { type: "read", filePath: "a.ts", content: "a" }),
+        tool("edit", "Edit", { type: "edit", filePath: "a.ts", newString: "b" }),
+        tool("failed", "Bash", { type: "shell", command: "npm test", output: "no" }, "failed"),
+      ];
+      const tail: StreamItem[] = [user("u1"), { ...calls[0]!, id: "group" }, reply("final")];
+      const getGroupedCalls = (id: string) => (id === "group" ? calls : undefined);
+      const closed = collapse(tail, { chatAppearance: true, getGroupedCalls });
+
+      expect(ids(closed.tail)).toEqual(["u1", "turn-summary:u1", "failed", "final"]);
+      expect(closed.replacedGroupHostIds.has("group")).toBe(true);
+      expect(closed.summaryRowsByHostId.get("u1")?.chatAppearanceCounts).toMatchObject({
+        read: 1,
+        edit: 1,
+        command: 0,
+      });
+
+      const opened = collapse(tail, {
+        chatAppearance: true,
+        getGroupedCalls,
+        expandedHostIds: new Set(["u1"]),
+      });
+      expect(ids(opened.tail)).toEqual([
+        "u1",
+        "turn-summary:u1",
+        "read",
+        "edit",
+        "failed",
+        "final",
+      ]);
+      expect(opened.replacedGroupHostIds.has("group")).toBe(true);
+      expect(opened.nestedItemIds.has("read")).toBe(true);
+      expect(opened.nestedItemIds.has("edit")).toBe(true);
+      expect(opened.nestedItemIds.has("failed")).toBe(false);
+    });
+
+    it("does not add counts or change the fold when chat appearance is off", () => {
+      const items = [user("u1"), shell("c1"), reply("final")];
+      const result = collapse(items);
+      expect(result.summaryRowsByHostId.get("u1")).not.toHaveProperty("chatAppearanceCounts");
+    });
+
+    it("counts one source once even when plugins render it as several cards", () => {
+      const source = tool("read", "Read", {
+        type: "read",
+        filePath: "a.ts",
+        content: "source",
+      });
+      const card = (part: string): StreamItem => ({
+        kind: "plugin",
+        id: `plugin/${part}`,
+        source,
+        timestamp: at,
+        pluginId: "p",
+        pluginItemId: part,
+        itemKind: "card",
+        version: 1,
+        data: {},
+      });
+      const result = collapse([user("u1"), card("a"), card("b"), reply("final")], {
+        chatAppearance: true,
+      });
+
+      expect(result.summaryRowsByHostId.get("u1")?.chatAppearanceCounts).toMatchObject({
+        read: 1,
+      });
+      expect(ids(result.tail)).toEqual(["u1", "turn-summary:u1", "final"]);
+    });
+
+    it("reuses an unchanged summary row across folds", () => {
+      const items = [user("u1"), shell("c1"), reply("final")];
+      const first = collapse(items, { chatAppearance: true });
+      const again = collapse(items, {
+        chatAppearance: true,
+        previousSummaryRowsByHostId: first.summaryRowsByHostId,
+      });
+      expect(again.summaryRowsByHostId.get("u1")).toBe(first.summaryRowsByHostId.get("u1"));
+    });
+
+    it("describes an eligible original card and refuses native-only rows", () => {
+      expect(
+        getChatAppearanceActivity(
+          tool("read", "Read", { type: "read", filePath: "src/a.ts", content: "source" }),
+        ),
+      ).toEqual({ category: "read", title: "src/a.ts", detail: "source" });
+      expect(
+        getChatAppearanceActivity(
+          tool("edit", "Edit", { type: "edit", filePath: "src/a.ts", unifiedDiff: "+line" }),
+        ),
+      ).toEqual({ category: "edit", title: "src/a.ts", detail: "+line" });
+      expect(
+        getChatAppearanceActivity(
+          tool("cmd", "Bash", { type: "shell", command: "npm test", output: "ok" }),
+        ),
+      ).toEqual({ category: "command", title: "npm test", detail: "ok" });
+      expect(getChatAppearanceActivity(thought("plan"))).toEqual({
+        category: "thought",
+        title: "",
+        detail: "plan",
+      });
+      expect(
+        getChatAppearanceActivity(
+          tool("failed", "Bash", { type: "shell", command: "x" }, "failed"),
+        ),
+      ).toBeNull();
+      expect(
+        getChatAppearanceActivity(tool("plan", "ExitPlanMode", { type: "plan", text: "Do it" })),
+      ).toBeNull();
+      expect(
+        getChatAppearanceActivity({
+          kind: "notification",
+          sourceType: "notification",
+          id: "notice",
+          timestamp: at,
+          level: "info",
+          message: "hi",
+        }),
+      ).toBeNull();
+      expect(
+        getChatAppearanceActivity({
+          kind: "plugin",
+          id: "plugin",
+          timestamp: at,
+          pluginId: "p",
+          pluginItemId: "p/0",
+          itemKind: "card",
+          version: 1,
+          data: {},
+        }),
+      ).toBeNull();
+    });
   });
 });

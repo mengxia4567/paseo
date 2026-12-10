@@ -14,11 +14,13 @@ export const INDENT_RAIL_CONTENT_OFFSET = 21;
 export function IndentRail({
   children,
   style,
+  appearance = false,
 }: {
   children?: ReactNode;
   style?: StyleProp<ViewStyle>;
+  appearance?: boolean;
 }) {
-  return <View style={[styles.rail, style]}>{children}</View>;
+  return <View style={[styles.rail, appearance && styles.appearance, style]}>{children}</View>;
 }
 
 const styles = StyleSheet.create((theme) => ({
@@ -28,4 +30,5 @@ const styles = StyleSheet.create((theme) => ({
     borderLeftWidth: RAIL_WIDTH,
     borderLeftColor: theme.colors.border,
   },
+  appearance: { marginLeft: 15, paddingLeft: 9 },
 }));

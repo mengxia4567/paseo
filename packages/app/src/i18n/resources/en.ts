@@ -2627,6 +2627,16 @@ export const en = {
   },
   turnSummary: {
     details: "View turn details",
+    process: "Processing details",
+    activity: {
+      thought: "Thought",
+      read: "Read",
+      search: "Search",
+      edit: "Edit",
+      write: "Write",
+      command: "Command",
+      other: "Other",
+    },
     sentBy: "Sent by {{name}}",
     showMore: "Show more",
     showLess: "Show less",

@@ -5,6 +5,7 @@ import { useDisclosureHold } from "@/agent-stream/disclosure";
 import { ExpandableBadge } from "@/components/message";
 import { useOverviewSummaryLabel } from "@/tool-calls/detail-level/overview/label";
 import type { TurnSummaryItem } from "@/types/stream";
+import { ChatAppearanceSummary } from "./appearance-rows";
 
 /**
  * The row a collapsed turn leaves under its user message, styled like a tool-call group.
@@ -24,6 +25,16 @@ export const TurnSummaryLine = memo(function TurnSummaryLine({
     () => hold(() => onExpandedChange(item.hostId, !item.expanded)),
     [hold, onExpandedChange, item.expanded, item.hostId],
   );
+
+  if (item.chatAppearanceCounts) {
+    return (
+      <ChatAppearanceSummary
+        counts={item.chatAppearanceCounts}
+        expanded={item.expanded}
+        onToggle={toggle}
+      />
+    );
+  }
 
   return (
     <ExpandableBadge

@@ -817,8 +817,14 @@ export function runPluginClientBundle(
     if (name === "@getpaseo/plugin/client")
       return {
         ...pluginClientRuntime,
-        useSettings: (definition: import("@getpaseo/plugin").SettingsDefinition) =>
-          useSettings(definition, id),
+        useSettings: (
+          definition: import("@getpaseo/plugin").SettingsDefinition,
+          options?: { deviceScope?: "host-installation" },
+        ) =>
+          useSettings(
+            definition,
+            options?.deviceScope === "host-installation" ? `${installation.serverId}/${id}` : id,
+          ),
         useActionScope: shortcutRuntime.useActionScope,
         useActionHandler: shortcutRuntime.useActionHandler,
         openExternalUrl,

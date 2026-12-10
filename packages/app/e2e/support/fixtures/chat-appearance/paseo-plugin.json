@@ -1,0 +1,4 @@
+{
+  "id": "chat-appearance-fixture",
+  "requirements": { "paseo": ">=0.20.3" }
+}

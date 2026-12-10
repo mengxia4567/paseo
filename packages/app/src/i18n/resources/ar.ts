@@ -2562,6 +2562,16 @@ export const ar: TranslationResources = {
     output: "الإخراج",
   },
   turnSummary: {
+    process: "تفاصيل المعالجة",
+    activity: {
+      thought: "تفكير",
+      read: "قراءة",
+      search: "بحث",
+      edit: "تعديل",
+      write: "كتابة",
+      command: "أمر",
+      other: "أخرى",
+    },
     details: "عرض تفاصيل الجولة",
     sentBy: "أرسلها {{name}}",
     showMore: "عرض المزيد",

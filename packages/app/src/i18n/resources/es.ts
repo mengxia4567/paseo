@@ -2618,6 +2618,16 @@ export const es: TranslationResources = {
     output: "Producción",
   },
   turnSummary: {
+    process: "Proceso",
+    activity: {
+      thought: "Razonamiento",
+      read: "Lectura",
+      search: "Búsqueda",
+      edit: "Edición",
+      write: "Escritura",
+      command: "Comando",
+      other: "Otros",
+    },
     details: "Ver detalles del turno",
     sentBy: "Enviado por {{name}}",
     showMore: "Mostrar más",

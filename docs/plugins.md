@@ -146,10 +146,12 @@ daemon persists enablement with a `builtin:<id>` source marker and resolves code
 from the bundled directory. Optional built-ins cannot be uninstalled, updated separately,
 or marked Required. System built-ins are unaffected by these controls.
 
-`chat-experience` adds two themes to Appearance and optional activity cards for completed
-reasoning and supported successful tools. Turn folding, messages, copy, search, permissions,
-and usage remain host features. Use the plugin settings screen to restore native activity
-rows on the current device without disabling the themes.
+`chat-experience` adds two themes and a per-host, per-device chat appearance layout that folds
+completed turns into host-rendered activity cards. It only applies on a host where the bundled
+plugin is enabled and running and the client is approved; an explicitly disabled device
+preference keeps the native activity rows. Turn folding, messages, copy, search, permissions, and usage remain host
+features. The plugin settings screen restores native activity rows on the current device without
+disabling the themes.
 
 A provider registration with `requiresConfiguration: true` participates only while its ID exists
 under `agents.providers`. Hoplite, fx, goose, and Hermes use this for catalog opt-in. Add writes `{ "enabled": true }`

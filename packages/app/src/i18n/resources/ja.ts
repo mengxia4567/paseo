@@ -2584,6 +2584,16 @@ export const ja: TranslationResources = {
     output: "出力",
   },
   turnSummary: {
+    process: "処理の詳細",
+    activity: {
+      thought: "思考",
+      read: "読み取り",
+      search: "検索",
+      edit: "編集",
+      write: "書き込み",
+      command: "コマンド",
+      other: "その他",
+    },
     details: "ターンの詳細を表示",
     sentBy: "{{name}} から送信",
     showMore: "もっと見る",

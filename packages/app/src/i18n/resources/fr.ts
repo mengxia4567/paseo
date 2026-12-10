@@ -2616,6 +2616,16 @@ export const fr: TranslationResources = {
     output: "Sortie",
   },
   turnSummary: {
+    process: "Traitement",
+    activity: {
+      thought: "Réflexion",
+      read: "Lecture",
+      search: "Recherche",
+      edit: "Modification",
+      write: "Écriture",
+      command: "Commande",
+      other: "Autre",
+    },
     details: "Voir les détails du tour",
     sentBy: "Envoyé par {{name}}",
     showMore: "Afficher plus",

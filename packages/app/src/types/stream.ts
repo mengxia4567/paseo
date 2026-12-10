@@ -989,6 +989,17 @@ export interface PluginTimelineStreamItem {
   data: JsonValue;
 }
 
+/** Per-category work counts for the personal chat appearance. */
+export interface ChatAppearanceCounts {
+  thought: number;
+  read: number;
+  search: number;
+  edit: number;
+  write: number;
+  command: number;
+  other: number;
+}
+
 /**
  * The row a folded turn leaves between its host and its reply, standing in for the work it
  * hides. Turn collapse produces it from the loaded rows; it is never stored.
@@ -1006,6 +1017,11 @@ export interface TurnSummaryItem {
   hostId: string;
   expanded: boolean;
   tools: OverviewSummary;
+  /**
+   * Present when the personal chat appearance folded this turn. Native `tools` still drives
+   * existing summary labels; these counts describe the cards the appearance shows.
+   */
+  chatAppearanceCounts?: ChatAppearanceCounts;
 }
 
 export interface TodoEntry {

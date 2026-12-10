@@ -1,5 +1,5 @@
 import type { AgentMetric } from "@getpaseo/protocol/agent-types";
-import React, { memo, useCallback, useMemo, type ReactNode } from "react";
+import React, { memo, useCallback, useContext, useMemo, type ReactNode } from "react";
 import { View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { SPACING, type Theme } from "@/styles/theme";
@@ -20,6 +20,7 @@ import type { TurnFooterHost } from "./layout";
 import { AssistantForkMenu } from "@/components/assistant-fork-menu";
 import { SyncedLoader } from "@/components/synced-loader";
 import { useRetainedPanelActive } from "@/components/retained-panel";
+import { ChatAppearanceLayoutContext, chatAppearanceColumnStyles } from "./chat-appearance-layout";
 
 const ThemedSyncedLoader = withUnistyles(SyncedLoader);
 const workingIndicatorColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
@@ -219,7 +220,16 @@ function CompletedTurnFooter({
 }
 
 function TurnFooterRow({ children }: { children: ReactNode }) {
-  const rowStyle = useMemo(() => [stylesheet.streamItemWrapper, stylesheet.turnFooterRow], []);
+  const appearanceWidth = useContext(ChatAppearanceLayoutContext);
+  const rowStyle = useMemo(
+    () => [
+      stylesheet.streamItemWrapper,
+      stylesheet.turnFooterRow,
+      appearanceWidth !== null && chatAppearanceColumnStyles.row,
+      appearanceWidth !== null && { maxWidth: appearanceWidth },
+    ],
+    [appearanceWidth],
+  );
   return (
     <View style={rowStyle} testID="turn-footer">
       {children}

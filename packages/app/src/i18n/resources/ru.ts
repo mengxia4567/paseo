@@ -2602,6 +2602,16 @@ export const ru: TranslationResources = {
     output: "Выходные данные",
   },
   turnSummary: {
+    process: "Ход обработки",
+    activity: {
+      thought: "Размышление",
+      read: "Чтение",
+      search: "Поиск",
+      edit: "Правка",
+      write: "Запись",
+      command: "Команда",
+      other: "Прочее",
+    },
     details: "Показать подробности хода",
     sentBy: "Отправлено агентом {{name}}",
     showMore: "Показать больше",

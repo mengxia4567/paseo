@@ -1,5 +1,7 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import path from "node:path";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import {
   expectTimelinePromptVisible,
   holdOlderHistoryPages,
@@ -8,7 +10,7 @@ import {
   waitForTimelineGeometryToSettle,
 } from "../support/helpers/timeline-pagination";
 import { getActiveTabTestId } from "../support/helpers/launcher";
-import type { Page, Locator } from "@playwright/test";
+import { _electron as electron, type Page, type Locator } from "@playwright/test";
 import { test, expect } from "../support/fixtures";
 import { expectComposerVisible } from "../support/helpers/composer";
 import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
@@ -17,6 +19,9 @@ import { createWsTextFrameDecoder } from "../support/helpers/ws-frames";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { connectNewWorkspaceDaemonClient } from "../support/helpers/new-workspace";
 import { getE2EDaemonPort, getE2EMcpRequestInit } from "../support/helpers/daemon-port";
+import { seedWorkspace } from "../support/helpers/seed-client";
+import { buildSeededHost } from "../support/helpers/daemon-registry";
+import { getServerId } from "../support/helpers/server-id";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
@@ -32,6 +37,51 @@ test.use({
         },
       },
     },
+  },
+});
+
+// Opt-in: reuse the same fixture and assertions in the actual Electron application.
+const realElectron = process.env.E2E_CHAT_APPEARANCE_ELECTRON === "1";
+const appearanceTest = test.extend({
+  page: async ({ page }, provide) => {
+    if (!realElectron) return provide(page);
+    const root = await mkdtemp(path.join(tmpdir(), "paseo-chat-appearance-electron-"));
+    try {
+      const origin = `http://localhost:${process.env.E2E_METRO_PORT}`;
+      const desktop = await electron.launch({
+        args: ["--no-sandbox", path.resolve("../desktop")],
+        env: {
+          ...process.env,
+          EXPO_DEV_URL: origin,
+          PASEO_HOME: process.env.E2E_PASEO_HOME!,
+          PASEO_ELECTRON_USER_DATA_DIR: root,
+          PASEO_DISABLE_SINGLE_INSTANCE_LOCK: "1",
+          PASEO_ELECTRON_FLAGS: "--disable-gpu",
+        },
+      });
+      try {
+        const window = await desktop.firstWindow();
+        await window.route(/:(6767|6768)\b/, (route) => route.abort());
+        await window.routeWebSocket(/:(6767|6768)\b/, (ws) => ws.close());
+        const goto = window.goto.bind(window);
+        // Browser specs navigate relative to the Playwright base URL, which Electron lacks.
+        window.goto = (url, options) => goto(new URL(url, origin).href, options);
+        const resize = async (viewport: { width: number; height: number }) => {
+          const nativeWindow = await desktop.browserWindow(window);
+          await nativeWindow.evaluate(
+            (win, { width, height }) => win.setContentSize(width, height),
+            viewport,
+          );
+          await expect.poll(() => window.evaluate(() => innerWidth)).toBe(viewport.width);
+        };
+        window.setViewportSize = resize;
+        await provide(window);
+      } finally {
+        await desktop.close();
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   },
 });
 
@@ -157,54 +207,196 @@ async function expandAndCollapseLongPrompt(page: Page) {
 }
 
 test.describe("Turn collapse", () => {
-  test("keeps personal chat cards inside the native turn disclosure", async ({ page }, info) => {
-    test.setTimeout(120_000);
-    await useChatDisplay(page, "collapseTurns");
-    const agent = await seedMockAgentWorkspace({
-      repoPrefix: "personal-chat-fold-",
-      title: "Personal chat folding",
-      model: "ten-second-stream",
-      initialPrompt: "Make the fix and run the burst script.",
-    });
-    const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
-    const { config } = await client.getDaemonConfig();
-    try {
-      await client.patchDaemonConfig({ pluginsEnabled: true });
-      await client.enablePlugin("chat-experience");
-      await agent.client.waitForFinish(agent.agentId, 30_000);
-      await page.setViewportSize({ width: 1280, height: 1000 });
-      await openAgentRoute(page, agent);
-      await approveClientPluginsInUi(page, ["chat-experience"]);
-      const summary = page.getByTestId("turn-summary").last().getByRole("button");
-      const reply = page.getByTestId("assistant-message").last();
-      const cards = page.getByTestId("chat-experience-card");
-      for (const width of [1280, 390]) {
-        await page.setViewportSize({ width, height: 1000 });
-        await expect(summary).toBeVisible();
-        await expect(reply).toContainText("(end of synthetic stream)");
-        await expect(page.getByRole("button", { name: "Copy turn" }).last()).toBeVisible();
-        await expect(cards).toHaveCount(0);
-        await summary.click();
-        const card = cards.first();
-        await expect(card.getByRole("button").locator("svg")).toHaveCount(3, { timeout: 20_000 });
-        await card.getByRole("button").click();
-        await expect(card.getByTestId("chat-experience-card-body")).toBeVisible();
-        await page.screenshot({ path: info.outputPath(`personal-chat-expanded-${width}.png`) });
-        await summary.click();
-        await expect(cards).toHaveCount(0);
+  appearanceTest(
+    "personal chat folds completed work without changing the native display",
+    async ({ page }, info) => {
+      test.setTimeout(180_000);
+      if (realElectron) {
+        const host = buildSeededHost({
+          serverId: getServerId(),
+          endpoint: `127.0.0.1:${getE2EDaemonPort()}`,
+          nowIso: new Date().toISOString(),
+        });
+        await page.addInitScript((testHost) => {
+          localStorage.setItem("@paseo:daemon-registry", JSON.stringify([testHost]));
+          localStorage.setItem(
+            "@paseo:onboarding",
+            JSON.stringify({ completedAt: new Date(0).toISOString() }),
+          );
+        }, host);
       }
-      await client.disablePlugin("chat-experience");
-      await summary.click();
-      await expect.poll(() => rowsBetweenLatestSummaryAndReply(page)).toBeGreaterThan(0);
-      await expect(cards).toHaveCount(0);
-      await expect(reply).toContainText("(end of synthetic stream)");
-    } finally {
-      await client.disablePlugin("chat-experience");
-      await client.patchDaemonConfig({ pluginsEnabled: config.pluginsEnabled ?? false });
-      await client.close();
-      await agent.cleanup();
-    }
-  });
+      await page.addInitScript(() => {
+        if (JSON.parse(localStorage.getItem("@paseo:app-settings") ?? "{}").language === "zh-CN")
+          return;
+        localStorage.setItem(
+          "@paseo:app-settings",
+          JSON.stringify({
+            chatDisplay: "full",
+            language: "zh-CN",
+            theme: "plugin",
+            pluginThemeId: "chat-experience/theme/chat-dark",
+          }),
+        );
+      });
+      const workspace = await seedWorkspace({
+        repoPrefix: "personal-chat-fold-",
+        title: "示例工作区",
+      });
+      const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
+      const { config } = await client.getDaemonConfig();
+      try {
+        await client.patchDaemonConfig({ pluginsEnabled: true });
+        await client.enablePlugin("chat-experience");
+        await client.installDirectoryPlugin(path.resolve("e2e/support/fixtures/chat-appearance"));
+        const agent = await workspace.client.createAgent({
+          provider: "chat-appearance-fixture",
+          model: "fixture",
+          title: "修复列表滚动",
+          cwd: workspace.repoPath,
+          workspaceId: workspace.workspaceId,
+          initialPrompt: "修一下返回列表后滚动位置丢失的问题，再跑相关测试。",
+        });
+        await workspace.client.waitForFinish(agent.id, 30_000);
+        await page.setViewportSize({ width: 1280, height: 1000 });
+        await openAgentRoute(page, { workspaceId: workspace.workspaceId, agentId: agent.id });
+        await approveClientPluginsInUi(page, ["chat-experience"]);
+        const summary = page.getByTestId("chat-appearance-summary").last();
+        const reply = page.getByTestId("assistant-message").last();
+        const cards = page.getByTestId("chat-experience-card");
+        for (const width of realElectron ? [1280, 800] : [1280, 800, 390]) {
+          await page.setViewportSize({ width, height: 1000 });
+          await expect(summary).toBeVisible();
+          await expect(summary).toHaveCSS("min-height", "44px");
+          await expect(summary.getByTestId("chat-appearance-counts")).toHaveText(
+            "1 思考 · 2 读取 · 1 修改 · 1 命令",
+          );
+          await expect(reply).toContainText("返回列表时已恢复滚动位置");
+          await expect(
+            page.getByRole("button", { name: "复制回合", exact: true }).last(),
+          ).toBeVisible();
+          await expect(page.getByTestId("turn-metrics-trigger").last()).toBeVisible();
+          await expect(cards).toHaveCount(0);
+          await page.screenshot({ path: info.outputPath(`personal-chat-collapsed-${width}.png`) });
+          await summary.click();
+          await expect(cards).toHaveCount(5);
+          const firstBox = (await cards.nth(0).boundingBox())!;
+          const secondBox = (await cards.nth(1).boundingBox())!;
+          expect(secondBox.y - firstBox.y - firstBox.height).toBeCloseTo(5, 0);
+          expect(firstBox.x + firstBox.width).toBeLessThanOrEqual(width - 12);
+          await expect(cards.getByRole("button")).toHaveText([
+            "思考",
+            "读取src/list-view.tsx",
+            "读取src/list-view.test.tsx",
+            "修改src/list-view.tsx",
+            "命令npm test -- list-view",
+          ]);
+          const card = cards.first();
+          const button = card.getByRole("button");
+          await expect(button).toHaveCSS("min-height", "38px");
+          await page.mouse.move(0, 0);
+          await page.screenshot({ path: info.outputPath(`personal-chat-expanded-${width}.png`) });
+          await button.focus();
+          await button.press("Enter");
+          await expect(card.getByTestId("chat-experience-card-body")).toBeVisible();
+          await button.press("Enter");
+          await expect(card.getByTestId("chat-experience-card-body")).toHaveCount(0);
+          await summary.click();
+          await expect(cards).toHaveCount(0);
+        }
+        await page.evaluate(() => {
+          const key = "@paseo:app-settings";
+          const settings = JSON.parse(localStorage.getItem(key)!);
+          localStorage.setItem(
+            key,
+            JSON.stringify({ ...settings, pluginThemeId: "chat-experience/theme/chat-light" }),
+          );
+        });
+        await page.reload();
+        await expect(summary).toBeVisible();
+        await page.setViewportSize({ width: 1280, height: 1000 });
+        await summary.click();
+        await expect(cards).toHaveCount(5);
+        await expect(cards.first()).toHaveCSS("background-color", "rgb(240, 245, 244)");
+        await expect(page.getByTestId("chat-appearance-bubble")).toHaveCSS(
+          "border-top-color",
+          "rgb(197, 219, 210)",
+        );
+        await page.mouse.move(0, 0);
+        await page.screenshot({ path: info.outputPath("personal-chat-light-expanded.png") });
+        await summary.click();
+        await expect(cards).toHaveCount(0);
+        const settingsShortcut = page
+          .getByTestId("chat-appearance-settings-button")
+          .filter({ visible: true });
+        await settingsShortcut.click();
+        const layout = page.getByRole("switch", { name: "会话外观布局" });
+        await expect(layout).toBeChecked();
+        await layout.click();
+        await expect(layout).not.toBeChecked();
+        const route = { workspaceId: workspace.workspaceId, agentId: agent.id };
+        await openAgentRoute(page, route);
+        await expect(reply).toContainText("返回列表时已恢复滚动位置");
+        await expect(summary).toHaveCount(0);
+        await settingsShortcut.click();
+        await expect(layout).not.toBeChecked();
+        await layout.click();
+        await expect(layout).toBeChecked();
+        await openAgentRoute(page, route);
+        await expect(summary).toBeVisible();
+        await page.reload();
+        await expect(summary).toBeVisible();
+        await workspace.client.sendAgentMessage(agent.id, "失败后重试并完成");
+        await workspace.client.waitForFinish(agent.id, 30_000);
+        await expect(page.getByTestId("chat-appearance-summary")).toHaveCount(2);
+        await expect(summary.getByTestId("chat-appearance-counts")).toHaveText(
+          "1 思考 · 2 读取 · 1 修改 · 1 命令",
+        );
+        await expect(page.getByText("npm test -- first-attempt", { exact: true })).toHaveCount(1);
+        await workspace.client.sendAgentMessage(agent.id, "无过程：只回答是否可以保留列表滚动位置");
+        await workspace.client.waitForFinish(agent.id, 30_000);
+        await expect(reply).toContainText("可以保留列表滚动位置");
+        await expect(page.getByTestId("chat-appearance-summary")).toHaveCount(2);
+        const metrics = page.getByTestId("turn-metrics-trigger");
+        await expect(metrics).toHaveCount(3);
+        // Every live turn has a model metric. Only the first two reported input tokens.
+        let reportedTokens = 0;
+        for (const trigger of await metrics.all()) {
+          await trigger.hover();
+          const details = page.getByTestId("turn-metrics-details");
+          await expect(details.getByText("fixture", { exact: true })).toBeVisible();
+          reportedTokens += await details.getByText("1,240", { exact: true }).count();
+          await page.mouse.move(0, 0);
+          await expect(details).toHaveCount(0);
+        }
+        expect(reportedTokens).toBe(2);
+        await workspace.client.sendAgentMessage(agent.id, "等待授权：先检查，再运行测试");
+        await expect(page.getByText("等待命令执行授权", { exact: true })).toBeVisible();
+        await expect(cards).toHaveCount(0);
+        await page.screenshot({ path: info.outputPath("personal-chat-approval.png") });
+        await page.getByRole("button", { name: "拒绝", exact: true }).click();
+        await workspace.client.waitForFinish(agent.id, 30_000);
+        await expect(
+          page.getByText("执行未获授权：测试命令未执行。", { exact: true }),
+        ).toBeVisible();
+        await expect(page.getByTestId("chat-appearance-summary")).toHaveCount(2);
+        await client.disablePlugin("chat-experience");
+        await expect(page.getByTestId("turn-summary")).toHaveCount(0);
+        await expect(cards).toHaveCount(0);
+        await expect(reply).toContainText("可以保留列表滚动位置");
+        expect(
+          await page.evaluate(
+            () => JSON.parse(localStorage.getItem("@paseo:app-settings")!).chatDisplay,
+          ),
+        ).toBe("full");
+      } finally {
+        await client.disablePlugin("chat-experience");
+        await client.removePlugin("chat-appearance-fixture");
+        await client.patchDaemonConfig({ pluginsEnabled: config.pluginsEnabled ?? false });
+        await client.close();
+        await workspace.cleanup();
+      }
+    },
+  );
 
   test("folds work before a plugin-rendered reply and reopens it", async ({ page }, info) => {
     test.setTimeout(120_000);

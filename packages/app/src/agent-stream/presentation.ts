@@ -30,6 +30,8 @@ interface PresentationInput {
   expandedTurnHostIds: ReadonlySet<string>;
   isTurnActive: boolean;
   activeTurnId?: string | null;
+  /** Fold completed turns into the personal appearance's cards and category counts. */
+  chatAppearance?: boolean;
 }
 
 export interface StreamPresentation extends ToolCallDetailProjection {
@@ -50,6 +52,21 @@ function groupedRowHosts(
     }
   }
   return hosts;
+}
+
+function latestTurnIsOpen(
+  last: StreamItem | null,
+  first: StreamItem | null,
+  input: Pick<PresentationInput, "isTurnActive" | "activeTurnId">,
+): boolean {
+  const activeTurnIsAnother = Boolean(
+    input.activeTurnId && last?.turnId && input.activeTurnId !== last.turnId,
+  );
+  // Without head rows, the latest retained turn is live only while the active run is that
+  // turn. A run that has not opened yet carries no id and belongs to the next turn.
+  return first
+    ? !isTurnBoundary(last, first) && !activeTurnIsAnother
+    : input.isTurnActive && (last?.turnId === undefined || input.activeTurnId === last.turnId);
 }
 
 const NO_COLLAPSED_TURNS: StreamPresentation["turns"] = collapseTurns({
@@ -104,6 +121,7 @@ export function createStreamPresentation() {
   let collapsedSource: StreamItem[] | undefined;
   let collapsedIsLatestTurnOpen = false;
   let collapsedExpandedHostIds: ReadonlySet<string> | undefined;
+  let collapsedChatAppearance = false;
   let collapsed: TurnCollapse | undefined;
 
   function presentRows(item: StreamItem): StreamItem[] {
@@ -131,26 +149,21 @@ export function createStreamPresentation() {
     projection: ToolCallDetailProjection,
     input: PresentationInput,
   ): Omit<StreamPresentation, "readingRowReplacements"> {
-    if (input.display !== "collapseTurns") {
+    const chatAppearance = input.chatAppearance === true;
+    if (input.display !== "collapseTurns" && !chatAppearance) {
       return { ...projection, turns: NO_COLLAPSED_TURNS };
     }
     // Live text updates reach the head only, so the folded history is reused until the
     // retained rows, the latest turn's liveness, or the reader's expanded turns change.
     const last = projection.tail.at(-1) ?? null;
     const first = projection.head[0] ?? null;
-    const activeTurnIsAnother = Boolean(
-      input.activeTurnId && last?.turnId && input.activeTurnId !== last.turnId,
-    );
-    // Without head rows, the latest retained turn is live only while the active run is that
-    // turn. A run that has not opened yet carries no id and belongs to the next turn.
-    const isLatestTurnOpen = first
-      ? !isTurnBoundary(last, first) && !activeTurnIsAnother
-      : input.isTurnActive && (last?.turnId === undefined || input.activeTurnId === last.turnId);
+    const isLatestTurnOpen = latestTurnIsOpen(last, first, input);
     if (
       !collapsed ||
       collapsedSource !== projection.tail ||
       collapsedIsLatestTurnOpen !== isLatestTurnOpen ||
-      collapsedExpandedHostIds !== input.expandedTurnHostIds
+      collapsedExpandedHostIds !== input.expandedTurnHostIds ||
+      collapsedChatAppearance !== chatAppearance
     ) {
       collapsed = collapseTurns({
         tail: projection.tail,
@@ -159,18 +172,23 @@ export function createStreamPresentation() {
         getGroupedCalls: (itemId) => projection.groupsByHostId.get(itemId)?.run.calls,
         previousSummaryRowsByHostId:
           collapsed?.summaryRowsByHostId ?? NO_COLLAPSED_TURNS.summaryRowsByHostId,
+        chatAppearance,
       });
       collapsedSource = projection.tail;
       collapsedIsLatestTurnOpen = isLatestTurnOpen;
       collapsedExpandedHostIds = input.expandedTurnHostIds;
+      collapsedChatAppearance = chatAppearance;
     }
     const { tail, ...turns } = collapsed;
-    if (turns.nestedItemIds.size === 0) return { ...projection, tail, turns };
+    if (turns.nestedItemIds.size === 0 && turns.replacedGroupHostIds.size === 0) {
+      return { ...projection, tail, turns };
+    }
     // Opening a turn reveals its raw calls; those rows must not become group hosts again.
+    const replacedIds = new Set([...turns.nestedItemIds, ...turns.replacedGroupHostIds]);
     const withoutExpandedRows = (groups: StreamPresentation["groupsByHostId"]) => ({
-      size: groups.size - [...turns.nestedItemIds].filter((id) => groups.has(id)).length,
-      get: (id: string) => (turns.nestedItemIds.has(id) ? undefined : groups.get(id)),
-      has: (id: string) => !turns.nestedItemIds.has(id) && groups.has(id),
+      size: groups.size - [...replacedIds].filter((id) => groups.has(id)).length,
+      get: (id: string) => (replacedIds.has(id) ? undefined : groups.get(id)),
+      has: (id: string) => !replacedIds.has(id) && groups.has(id),
     });
     return {
       ...projection,
@@ -231,6 +249,13 @@ export function createStreamPresentation() {
         get(id) {
           if (result.turns.nestedItemIds.has(id)) return undefined;
           const groupHost = liveGroupHosts.get(id) ?? retainedGroupHosts.get(id) ?? id;
+          const groupWasOpened =
+            result.turns.replacedGroupHostIds.has(id) ||
+            (groupHost !== id && result.turns.replacedGroupHostIds.has(groupHost));
+          if (groupWasOpened) {
+            // Cards from an opened group keep their own rows; only hidden ones resolve to the turn.
+            return result.turns.hostIdByHiddenRowId.get(id);
+          }
           return (
             result.turns.hostIdByHiddenRowId.get(id) ??
             result.turns.hostIdByHiddenRowId.get(groupHost) ??

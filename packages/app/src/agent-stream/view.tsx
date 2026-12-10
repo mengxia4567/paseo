@@ -5,6 +5,7 @@ import React, {
   forwardRef,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -80,6 +81,14 @@ import { createStreamPresentation } from "./presentation";
 import { OverviewToolCallGroupView } from "@/tool-calls/detail-level/overview/view";
 import { IndentRail } from "@/components/indent-rail";
 import { TurnSummaryLine } from "./turn-collapse/summary-line";
+import { ChatAppearanceActivityCard } from "./turn-collapse/appearance-rows";
+import { getChatAppearanceActivity } from "./turn-collapse/chat-appearance";
+import {
+  getChatAppearanceColumn,
+  ChatAppearanceLayoutContext,
+  chatAppearanceColumnStyles,
+} from "./chat-appearance-layout";
+import { useChatAppearance } from "@/plugins/use-chat-appearance";
 import { type AgentStreamRenderModel, buildAgentStreamRenderModel } from "./model";
 import { resolveStreamRenderStrategy } from "./strategy-resolver";
 import { type StreamSegmentRenderers, type StreamViewportHandle } from "./strategy";
@@ -180,6 +189,7 @@ function renderStreamItemWithTurnFooter(input: {
   content: ReactNode;
   layoutItem: StreamLayoutItem;
   turnIndent: TurnIndent;
+  appearanceIndent: boolean;
   strategy: TurnContentStrategy;
   supportsTimelineCursor: boolean;
   onForkAssistantTurn?: AssistantTurnForkHandler;
@@ -200,8 +210,19 @@ function renderStreamItemWithTurnFooter(input: {
       onForkAssistantTurn={input.onForkAssistantTurn}
     />
   ) : null;
+  const { item, belowItem, gapBelow } = input.layoutItem;
+  const nextIsAppearanceSummary =
+    item.kind === "user_message" &&
+    belowItem?.kind === "turn_summary" &&
+    belowItem.chatAppearanceCounts;
+  const appearanceEndGap = belowItem?.kind === "assistant_message" ? 4 : 16;
+  const rowGap = input.appearanceIndent ? appearanceEndGap : gapBelow;
   const content = (
-    <StreamItemWrapper gapBelow={input.layoutItem.gapBelow} turnIndent={input.turnIndent}>
+    <StreamItemWrapper
+      gapBelow={nextIsAppearanceSummary ? 0 : rowGap}
+      turnIndent={input.turnIndent}
+      appearanceIndent={input.appearanceIndent}
+    >
       {input.content}
     </StreamItemWrapper>
   );
@@ -403,6 +424,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
 
     // Get serverId (fallback to agent's serverId if not provided)
     const resolvedServerId = serverId ?? context.serverId ?? "";
+    const chatAppearance = useChatAppearance(resolvedServerId);
+    const appearanceColumn = getChatAppearanceColumn(chatAppearance, isMobile, contentMaxWidth);
     const transformTimelineItem = useInstalledTimelineTransform(resolvedServerId);
 
     const client = useSessionStore((state) => state.sessions[resolvedServerId]?.client ?? null);
@@ -544,6 +567,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           head: effectiveStreamHead ?? EMPTY_STREAM_HEAD,
           transform: transformTimelineItem,
           display: chatDisplay,
+          chatAppearance,
           autoExpandReasoning,
           expandedTurnHostIds,
           isTurnActive,
@@ -555,6 +579,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         effectiveStreamHead,
         transformTimelineItem,
         chatDisplay,
+        chatAppearance,
         autoExpandReasoning,
         expandedTurnHostIds,
         isTurnActive,
@@ -888,11 +913,18 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const getToolCallGroup = useStableEvent((hostId: string) =>
       presentation.groupsByHostId.get(hostId),
     );
+    const isNestedTurnItem = useStableEvent((id: string) =>
+      presentation.turns.nestedItemIds.has(id),
+    );
     const renderToolCallItem = useCallback(
       (
         layoutItem: StreamLayoutItem,
         item: Extract<StreamItem, { kind: "tool_call" | "thought" }>,
       ) => {
+        if (chatAppearance && isNestedTurnItem(item.id)) {
+          const activity = getChatAppearanceActivity(item);
+          if (activity) return <ChatAppearanceActivityCard itemId={item.id} activity={activity} />;
+        }
         const group = getToolCallGroup(item.id);
         if (!group) {
           return item.kind === "thought"
@@ -936,6 +968,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         );
       },
       [
+        chatAppearance,
+        isNestedTurnItem,
         expandedToolCallGroups,
         renderThoughtItem,
         setInlineDetailsExpanded,
@@ -1014,16 +1048,20 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const renderStreamItem = useCallback<RenderStreamItem>(
       (item, layoutItem) => {
         const content = renderStreamItemContent(item, layoutItem);
+        const turnIndent = getTurnIndent(layoutItem);
         return renderStreamItemWithTurnFooter({
           content,
           layoutItem,
-          turnIndent: getTurnIndent(layoutItem),
+          turnIndent,
+          appearanceIndent:
+            chatAppearance && (turnIndent !== "none" || item.kind === "turn_summary"),
           strategy: streamRenderStrategy,
           supportsTimelineCursor: supportsAgentForkContextCursor,
           onForkAssistantTurn: readOnly ? undefined : handleForkAssistantTurn,
         });
       },
       [
+        chatAppearance,
         getTurnIndent,
         handleForkAssistantTurn,
         readOnly,
@@ -1194,6 +1232,10 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       !streamRenderStrategy.shouldDisableParentScrollOnInlineDetailsExpansion() ||
       expandedInlineToolCallIds.size === 0;
     const { nestedItemIds } = presentation.turns;
+    const liveHeadRowRevision = useMemo(
+      () => ({ expandedToolCallGroups, chatAppearance }),
+      [expandedToolCallGroups, chatAppearance],
+    );
     const historyRowRevision = useMemo(
       () => ({
         contentById: {
@@ -1234,43 +1276,49 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       >
         <ToolCallSheetProvider>
           <AssistantSelectionCopySurface style={stylesheet.container}>
-            <MessageOuterSpacingProvider disableOuterSpacing>
-              <ToolCallExpansionContext.Provider value={toolCallExpansion}>
-                <UserMessageExpansionContext.Provider value={userMessageExpansion}>
-                  {streamRenderStrategy.render({
-                    readingRowReplacements: presentation.readingRowReplacements,
-                    agentId,
-                    segments: renderModel.segments,
-                    historyRowRevision,
-                    liveHeadRowRevision: expandedToolCallGroups,
-                    boundary,
-                    renderers,
-                    listEmptyComponent,
-                    pluginFooters,
-                    viewportRef,
-                    routeBottomAnchorRequest,
-                    isAuthoritativeHistoryReady,
-                    isInitialHistoryLoading,
-                    revealInitialHistory,
-                    onInitialHistoryVisibilityChange,
-                    onNearBottomChange: nearBottom.set,
-                    onReadingPositionChange: handleReadingPositionChange,
-                    onNearHistoryStart: loadOlder,
-                    isLoadingOlderHistory: isLoadingOlder,
-                    hasOlderHistory: hasOlder,
-                    olderHistoryProgressKey: progressKey,
-                    scrollEnabled: streamScrollEnabled,
-                    listStyle: stylesheet.list,
-                    baseListContentContainerStyle: isMobile
-                      ? stylesheet.listContentContainerCompact
-                      : stylesheet.listContentContainerWide,
-                    forwardListContentContainerStyle: stylesheet.forwardListContentContainer,
-                    contentMaxWidth,
-                    outlineInset,
-                  })}
-                </UserMessageExpansionContext.Provider>
-              </ToolCallExpansionContext.Provider>
-            </MessageOuterSpacingProvider>
+            <ChatAppearanceLayoutContext.Provider value={appearanceColumn.width}>
+              <MessageOuterSpacingProvider disableOuterSpacing>
+                <ToolCallExpansionContext.Provider value={toolCallExpansion}>
+                  <UserMessageExpansionContext.Provider value={userMessageExpansion}>
+                    {streamRenderStrategy.render({
+                      readingRowReplacements: presentation.readingRowReplacements,
+                      agentId,
+                      segments: renderModel.segments,
+                      historyRowRevision,
+                      liveHeadRowRevision,
+                      boundary,
+                      renderers,
+                      listEmptyComponent,
+                      pluginFooters,
+                      viewportRef,
+                      routeBottomAnchorRequest,
+                      isAuthoritativeHistoryReady,
+                      isInitialHistoryLoading,
+                      revealInitialHistory,
+                      onInitialHistoryVisibilityChange,
+                      onNearBottomChange: nearBottom.set,
+                      onReadingPositionChange: handleReadingPositionChange,
+                      onNearHistoryStart: loadOlder,
+                      isLoadingOlderHistory: isLoadingOlder,
+                      hasOlderHistory: hasOlder,
+                      olderHistoryProgressKey: progressKey,
+                      scrollEnabled: streamScrollEnabled,
+                      listStyle: stylesheet.list,
+                      baseListContentContainerStyle: [
+                        isMobile
+                          ? stylesheet.listContentContainerCompact
+                          : stylesheet.listContentContainerWide,
+                        appearanceColumn.padding,
+                      ],
+                      forwardListContentContainerStyle: stylesheet.forwardListContentContainer,
+                      contentMaxWidth: appearanceColumn.maxWidth,
+                      contentGutter: appearanceColumn.gutter,
+                      outlineInset,
+                    })}
+                  </UserMessageExpansionContext.Provider>
+                </ToolCallExpansionContext.Provider>
+              </MessageOuterSpacingProvider>
+            </ChatAppearanceLayoutContext.Provider>
             {outlineInset > 0 && chatOutline.prompts.length >= 2 ? (
               <ChatOutlineRail
                 prompts={chatOutline.prompts}
@@ -1935,37 +1983,54 @@ const permissionStyles = StyleSheet.create((theme) => ({
 interface StreamItemWrapperProps {
   gapBelow: number;
   turnIndent: TurnIndent;
+  appearanceIndent: boolean;
   children: ReactNode;
 }
 
-function StreamItemWrapper({ gapBelow, turnIndent, children }: StreamItemWrapperProps) {
+function StreamItemWrapper({
+  gapBelow,
+  turnIndent,
+  appearanceIndent,
+  children,
+}: StreamItemWrapperProps) {
+  const appearanceWidth = useContext(ChatAppearanceLayoutContext);
   const wrapperStyle = useMemo(
     () => [
       stylesheet.streamItemWrapper,
-      { marginBottom: turnIndent === "nested" || turnIndent === "openedHost" ? 0 : gapBelow },
+      appearanceWidth !== null && chatAppearanceColumnStyles.row,
+      {
+        ...(appearanceWidth !== null ? { maxWidth: appearanceWidth } : {}),
+        marginBottom: turnIndent === "nested" || turnIndent === "openedHost" ? 0 : gapBelow,
+      },
     ],
-    [gapBelow, turnIndent],
+    [appearanceWidth, gapBelow, turnIndent],
   );
-  const gapStyle = useMemo(() => ({ paddingBottom: gapBelow }), [gapBelow]);
+  const appearanceGap = turnIndent === "openedHost" ? 3 : 5;
+  const gap = appearanceIndent ? appearanceGap : gapBelow;
+  const gapStyle = useMemo(() => ({ paddingBottom: gap }), [gap]);
   switch (turnIndent) {
     case "none":
     case "openedHost":
       return (
         <View style={wrapperStyle}>
           {children}
-          {turnIndent === "openedHost" ? <IndentRail style={gapStyle} /> : null}
+          {turnIndent === "openedHost" ? (
+            <IndentRail appearance={appearanceIndent} style={gapStyle} />
+          ) : null}
         </View>
       );
     case "nested":
       return (
         <View style={wrapperStyle}>
-          <IndentRail style={gapStyle}>{children}</IndentRail>
+          <IndentRail appearance={appearanceIndent} style={gapStyle}>
+            {children}
+          </IndentRail>
         </View>
       );
     case "lastNested":
       return (
         <View style={wrapperStyle}>
-          <IndentRail>{children}</IndentRail>
+          <IndentRail appearance={appearanceIndent}>{children}</IndentRail>
         </View>
       );
   }
