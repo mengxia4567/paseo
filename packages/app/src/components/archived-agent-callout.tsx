@@ -7,7 +7,7 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { isDelegatedAgent } from "@getpaseo/protocol/agent-labels";
 import { useDeleteArchivedAgents } from "@/archived-agents";
 import { CHAT_COLUMN_RAIL_DATASET } from "@/chat-rail";
-import { FOOTER_HEIGHT } from "@/constants/layout";
+import { FOOTER_HEIGHT, useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
 import { useUnarchiveAgent } from "@/hooks/use-unarchive-agent";
 import { KeyboardTranslateView } from "@/keyboard/shift";
@@ -101,6 +101,7 @@ export function ArchivedAgentCallout({
   isWorkspaceRestoring = false,
 }: ArchivedAgentCalloutProps) {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
   const targetKey = `${serverId}:${agentId}`;
   const toast = useToast();
   const { unarchive, isUnarchiving, canUnarchive, isConnected } = useUnarchiveAgent({
@@ -201,7 +202,7 @@ export function ArchivedAgentCallout({
         <View style={styles.inputAreaContent}>
           <View style={styles.calloutStack}>
             <View
-              style={styles.callout}
+              style={[styles.callout, isCompact ? styles.calloutCompact : styles.calloutWide]}
               testID={isShowingUnarchiving ? "agent-unarchiving-callout" : "agent-archived-callout"}
             >
               <ArchivedCalloutRow
@@ -246,14 +247,14 @@ const styles = StyleSheet.create((theme: Theme) => ({
     borderWidth: theme.borderWidth[1],
     borderColor: theme.colors.borderAccent,
     borderRadius: theme.borderRadius["2xl"],
-    paddingVertical: {
-      xs: theme.spacing[3],
-      md: theme.spacing[4],
-    },
-    paddingHorizontal: {
-      xs: theme.spacing[4],
-      md: theme.spacing[6],
-    },
+  },
+  calloutCompact: {
+    paddingVertical: theme.spacing[3],
+    paddingHorizontal: theme.spacing[4],
+  },
+  calloutWide: {
+    paddingVertical: theme.spacing[4],
+    paddingHorizontal: theme.spacing[6],
   },
   calloutRow: {
     minHeight: CONTROL_HEIGHTS.md,
