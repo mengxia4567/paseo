@@ -1,9 +1,102 @@
 import { expect, test } from "../support/fixtures";
+import { sessionUiTest } from "../support/session-ui-runtime";
 import { composerLocator, submitMessageWithButton } from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { decodeWsTextFrame, parseWsJsonFrame } from "../support/helpers/ws-frames";
 import { runWorkspaceActionFromCommandCenter } from "../support/helpers/command-center-workspace-actions";
+
+sessionUiTest(
+  "shows live group counts and individual states even for closed member tabs",
+  async ({ page }) => {
+    const workspace = await seedMockAgentWorkspace({
+      repoPrefix: "session-group-state-",
+      title: "Ungrouped session",
+    });
+    const { client, cwd, workspaceId } = workspace;
+    const createMember = (title: string) =>
+      client.createAgent({
+        provider: "mock",
+        cwd,
+        workspaceId,
+        title,
+        modeId: "load-test",
+        model: "one-minute-stream",
+      });
+    const groupId = "live-group";
+    try {
+      const [first, second, idle] = await Promise.all([
+        createMember("First live task"),
+        createMember("Second live task"),
+        createMember("Idle task"),
+      ]);
+      await client.setWorkspaceMetadata(workspaceId, {
+        "paseo.sessionOrganization": {
+          groups: [{ id: groupId, name: "Builds", members: [first.id, second.id, idle.id] }],
+          pinned: [],
+        },
+      });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await openAgentRoute(page, workspace);
+      const running = page.getByTestId(`session-group-running-${groupId}`);
+      const firstRow = page.getByTestId(`session-group-member-${first.id}`);
+      const secondRow = page.getByTestId(`session-group-member-${second.id}`);
+      const idleRow = page.getByTestId(`session-group-member-${idle.id}`);
+      const openGroup = page.getByRole("button", { name: /^Open Builds sessions/ });
+      await expect(openGroup).toHaveAccessibleName("Open Builds sessions, 3 total, 0 running");
+      const before = await openGroup.boundingBox();
+
+      await openGroup.click();
+      await firstRow.click();
+      await submitMessageWithButton(page, "Start first group task");
+      await expect(running).toHaveText("1");
+      await client.sendAgentMessage(second.id, "Start second group task");
+      await expect(running).toHaveText("2");
+      await expect(openGroup).toHaveAccessibleName("Open Builds sessions, 3 total, 2 running");
+      expect((await openGroup.boundingBox())?.x).toBe(before?.x);
+
+      await openGroup.click();
+      await expect(firstRow.getByTestId("status-ring")).toBeVisible();
+      await expect(secondRow.getByTestId("status-ring")).toBeVisible();
+      await expect(idleRow.getByTestId("status-ring")).toHaveCount(0);
+      await page.getByRole("combobox", { name: "Search sessions" }).fill("Idle");
+      await expect(firstRow).toHaveCount(0);
+      await expect(running).toHaveText("2");
+      await page.keyboard.press("Escape");
+
+      await client.cancelAgent(first.id);
+      await expect(running).toHaveText("1");
+      await client.sendAgentMessage(first.id, "Emit synthetic plan approval.");
+      await openGroup.click();
+      await expect(firstRow).toHaveAccessibleName("First live task, Needs input");
+      await expect(running).toHaveText("1");
+      await expect(firstRow.getByTestId("status-ring")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await client.cancelAgent(first.id);
+      await client.archiveAgent(idle.id);
+      await expect(openGroup).toHaveAccessibleName("Open Builds sessions, 2 total, 1 running");
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByTestId("workspace-tab-switcher-trigger").click();
+      await expect(running).toHaveText("1");
+      await openGroup.click();
+      await expect(firstRow.getByTestId("status-ring")).toHaveCount(0);
+      await expect(secondRow.getByTestId("status-ring")).toBeVisible();
+      await expect(idleRow).toHaveCount(0);
+      await client.cancelAgent(second.id);
+      await expect(secondRow.getByTestId("status-ring")).toHaveCount(0);
+      await client.sendAgentMessage(
+        second.id,
+        "Please start a background shell command for 90000ms.",
+      );
+      await expect(secondRow.getByTestId("status-waiting-ring")).toBeVisible();
+      await client.sendAgentMessage(first.id, "Emit synthetic turn failure.");
+      await expect(firstRow).toHaveAccessibleName("First live task, Failed");
+    } finally {
+      await workspace.cleanup();
+    }
+  },
+);
 
 test("organizes sessions across layouts and sends selected source context", async ({ page }) => {
   const workspace = await seedMockAgentWorkspace({

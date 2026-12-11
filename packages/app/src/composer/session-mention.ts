@@ -44,7 +44,7 @@ export interface SessionMentionChoice {
 export interface SessionMentionSessionChoice {
   id: string;
   title: string;
-  description: string;
+  description?: string;
 }
 
 export interface SessionMentionLists {
@@ -212,29 +212,37 @@ export function buildSessionMentionLists(input: {
     .filter((workspace) => matchesQuery(query, workspace.title, workspace.id))
     .sort(byTitle);
 
-  const sessions =
+  const candidates =
     workspaceId === null
       ? []
       : input.sessions
           .filter(
             (session) =>
               isReferenceableMentionSession(session, workspaceId) &&
-              !input.excludeSessionIds.has(session.id) &&
-              matchesQuery(query, session.title ?? "", session.id),
+              !input.excludeSessionIds.has(session.id),
           )
           .map((session) => ({
             id: session.id,
             title: session.title?.trim() || session.id.slice(0, 8),
-            description: session.id.slice(0, 8),
             lastUserMessageAt: session.lastUserMessageAt ?? null,
-          }))
-          .sort((left, right) => {
-            const leftAt = left.lastUserMessageAt ?? Number.NEGATIVE_INFINITY;
-            const rightAt = right.lastUserMessageAt ?? Number.NEGATIVE_INFINITY;
-            if (leftAt !== rightAt) return rightAt - leftAt;
-            return byTitle(left, right);
-          })
-          .map(({ id, title, description }) => ({ id, title, description }));
+          }));
+  const titleCounts = new Map<string, number>();
+  for (const { title } of candidates) {
+    titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
+  }
+  const sessions = candidates
+    .filter(({ title, id }) => matchesQuery(query, title, id))
+    .sort((left, right) => {
+      const leftAt = left.lastUserMessageAt ?? Number.NEGATIVE_INFINITY;
+      const rightAt = right.lastUserMessageAt ?? Number.NEGATIVE_INFINITY;
+      if (leftAt !== rightAt) return rightAt - leftAt;
+      return byTitle(left, right);
+    })
+    .map(({ id, title }) =>
+      (titleCounts.get(title) ?? 0) > 1
+        ? { id, title, description: id.slice(0, 8) }
+        : { id, title },
+    );
 
   const namedProject = input.projects.find((project) => project.id === projectId);
   const namedWorkspace = input.workspaces.find((workspace) => workspace.id === workspaceId);

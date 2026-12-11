@@ -1,5 +1,6 @@
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
-import { expect, test } from "../support/fixtures";
+import { expect } from "../support/fixtures";
+import { sessionUiTest as test, sessionUiUsesElectron } from "../support/session-ui-runtime";
 import { composerLocator, submitMessageWithButton } from "../support/helpers/composer";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { openAgentRoute } from "../support/helpers/mock-agent";
@@ -8,7 +9,9 @@ import { decodeWsTextFrame } from "../support/helpers/ws-frames";
 
 test.use({ hasTouch: true });
 
-test("mentions sessions by project and workspace on the current host", async ({ page }) => {
+test("mentions sessions by project and workspace on the current host", async ({
+  page,
+}, testInfo) => {
   const current = await seedWorkspace({ repoPrefix: "mention-current-", title: "Main chat" });
   try {
     const other = await seedWorkspace({ repoPrefix: "mention-other-", title: "Other chat" });
@@ -27,6 +30,12 @@ test("mentions sessions by project and workspace on the current host", async ({ 
         client.createAgent({ modeId: "load-test", model: "e2e-fast-stream", ...options });
       const local = { provider: "mock", cwd: current.repoPath, workspaceId: current.workspaceId };
       const open = await create({ ...local, title: "Open session" });
+      const history = Array.from(
+        { length: 10 },
+        (_, index) => `History paragraph ${index}: previous context from this conversation.`,
+      ).join("\n\n");
+      await client.sendAgentMessage(open.id, history);
+      await client.waitForFinish(open.id, 15_000);
       await create({
         ...local,
         title: "Delegated session",
@@ -66,6 +75,11 @@ test("mentions sessions by project and workspace on the current host", async ({ 
       await openAgentRoute(page, { workspaceId: current.workspaceId, agentId: open.id });
       const input = composerLocator(page);
       const menu = page.getByTestId("composer-autocomplete-popover");
+      const surface = menu.getByTestId("composer-autocomplete-surface");
+      const historyMessage = page
+        .getByTestId("user-message")
+        .filter({ hasText: "History paragraph 9" });
+      await expect(historyMessage).toBeInViewport();
       await input.fill("Use this @");
       await expect(menu.getByTestId("composer-session-mention-project")).toContainText(
         "Current project",
@@ -79,6 +93,27 @@ test("mentions sessions by project and workspace on the current host", async ({ 
       const firstLocalRow = menu.getByText("Local session 1", { exact: true });
       const ninthLocalRow = menu.getByText("Local session 9", { exact: true });
       await expect(recentRow).toBeInViewport();
+      await expect(surface.getByText("Recently used", { exact: true })).toBeVisible();
+      await expect(surface.getByTestId("composer-session-mention-close")).toBeVisible();
+      await expect(surface.getByTestId("composer-session-mention-project")).toBeVisible();
+      await expect(surface.getByTestId("composer-session-mention-workspace")).toBeVisible();
+      await expect(surface.getByTestId("composer-session-mention-search")).toBeVisible();
+      expect(
+        await surface.evaluate((element) => getComputedStyle(element).backgroundColor),
+      ).toMatch(/^rgb\(\d+, \d+, \d+\)$/);
+      await testInfo.attach("session-mentions-desktop", {
+        body: await page.screenshot(),
+        contentType: "image/png",
+      });
+      const bottom = (await surface.boundingBox())!;
+      await menu.getByRole("button", { name: "Files", exact: true }).click();
+      await expect(surface).toHaveCount(0);
+      await expect(menu.getByText("README.md", { exact: true })).toBeVisible();
+      const filesBounds = (await menu.boundingBox())!;
+      expect(
+        Math.abs(filesBounds.y + filesBounds.height - (bottom.y + bottom.height)),
+      ).toBeLessThan(2);
+      await menu.getByRole("button", { name: "Sessions", exact: true }).click();
       await expect(firstLocalRow).toBeVisible();
       expect((await recentRow.boundingBox())!.y).toBeLessThan(
         (await firstLocalRow.boundingBox())!.y,
@@ -95,7 +130,7 @@ test("mentions sessions by project and workspace on the current host", async ({ 
       await menu.getByTestId("composer-session-mention-workspace").click();
       await expect(search).toHaveValue("");
       await search.fill("no such workspace");
-      await expect(menu.getByText("No matching workspaces", { exact: true })).toBeVisible();
+      await expect(surface.getByText("No matching workspaces", { exact: true })).toBeVisible();
       await search.press("Escape");
       await expect(menu.getByTestId("composer-session-mention-workspace")).toBeVisible();
       await menu.getByTestId("composer-session-mention-workspace").click();
@@ -133,13 +168,19 @@ test("mentions sessions by project and workspace on the current host", async ({ 
 
       await page.setViewportSize({ width: 390, height: 844 });
       await input.fill("@");
-      await menu.getByTestId("composer-session-mention-project").tap();
-      await menu.getByText("Other project", { exact: true }).tap();
-      await menu.getByText("Other chat", { exact: true }).tap();
-      await menu.getByText("Other session", { exact: true }).tap();
+      await expect(surface).toBeInViewport({ ratio: 1 });
+      await testInfo.attach("session-mentions-narrow", {
+        body: await page.screenshot(),
+        contentType: "image/png",
+      });
+      const press = sessionUiUsesElectron ? "click" : "tap";
+      await menu.getByTestId("composer-session-mention-project")[press]();
+      await menu.getByText("Other project", { exact: true })[press]();
+      await menu.getByText("Other chat", { exact: true })[press]();
+      await menu.getByText("Other session", { exact: true })[press]();
       const reference = page.getByRole("button", { name: "@Other session", exact: true });
       await expect(reference).toContainText("Other project / Other chat");
-      await reference.tap();
+      await reference[press]();
       await expect(page).toHaveURL(new RegExp(`/workspace/${other.workspaceId}`));
       await expect(
         page.getByTestId("user-message").getByText("Context from the other project"),

@@ -240,6 +240,39 @@ describe("session mention candidates", () => {
     expect(byId.map((item) => item.id)).toEqual(["abc123"]);
   });
 
+  it("only shows short IDs for duplicate titles among available sessions, before filtering", () => {
+    const makeSession = (id: string, title: string, extra?: Partial<MentionSessionInput>) =>
+      session({ id, title, workspaceId: notesWorkspace.id, ...extra });
+    const options = {
+      ...directory(),
+      sessions: [
+        makeSession("12345678-first", "Same title"),
+        makeSession("23456789-second", " Same title "),
+        makeSession("34567890-unique", "Unique title"),
+        makeSession("archived", "Unique title", { archived: true }),
+        makeSession("elsewhere", "Unique title", { workspaceId: devWorkspace.id }),
+        makeSession("selected", "Unique title"),
+      ],
+      currentProjectId: notes.id,
+      currentWorkspaceId: notesWorkspace.id,
+      scopeProjectId: null,
+      scopeWorkspaceId: null,
+      pendingProjectId: null,
+      excludeSessionIds: new Set(["selected"]),
+    };
+    const search = (query: string) => buildSessionMentionLists({ ...options, query }).sessions;
+
+    expect(search("")).toEqual([
+      { id: "12345678-first", title: "Same title", description: "12345678" },
+      { id: "23456789-second", title: "Same title", description: "23456789" },
+      { id: "34567890-unique", title: "Unique title" },
+    ]);
+    expect(search("23456789")).toEqual([
+      { id: "23456789-second", title: "Same title", description: "23456789" },
+    ]);
+    expect(search("34567890-unique")).toEqual([{ id: "34567890-unique", title: "Unique title" }]);
+  });
+
   it("switches workspace directly and changes project only after a workspace is chosen", () => {
     const opened = initialSessionMentionPicker();
     const direct = openSessionMentionWorkspaces(opened, notes.id);

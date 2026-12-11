@@ -124,6 +124,22 @@ describe("computeWorkspaceTabLayout", () => {
     expect(result.items.every((item) => item.showLabel)).toBe(true);
   });
 
+  it("keeps the group count and disclosure space when neighboring tabs shrink", () => {
+    const input = {
+      tabLabelWidths: [98, 98],
+      tabMinWidths: [92, 64],
+      metrics,
+      compact: false,
+    };
+    const exactFit = computeWorkspaceTabLayout({ ...input, viewportWidth: 296 });
+    expect(exactFit.requiresHorizontalScrollFallback).toBe(false);
+    expect(exactFit.items.map(({ width }) => width)).toEqual([92, 64]);
+
+    const tooNarrow = computeWorkspaceTabLayout({ ...input, viewportWidth: 295 });
+    expect(tooNarrow.requiresHorizontalScrollFallback).toBe(true);
+    expect(tooNarrow.items.map(({ width }) => width)).toEqual([132, 132]);
+  });
+
   it("keeps natural widths and no inline close on compact layouts while the tabs fit", () => {
     const result = computeWorkspaceTabLayout({
       viewportWidth: 600,

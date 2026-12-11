@@ -548,6 +548,7 @@ export const en = {
       groupName: "Group name",
       searchGroup: "Search sessions",
       openGroup: "Open {{name}} sessions",
+      groupSummary: "{{group}}, {{count}} total, {{running}} running",
       pin: "Pin {{name}}",
       unpin: "Unpin {{name}}",
       pinTab: "Pin tab",

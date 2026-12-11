@@ -16,7 +16,7 @@ import { AppearanceText as Text } from "@/appearance/text";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { AdaptiveRenameModal } from "@/components/rename-modal";
 import { Button } from "@/components/ui/button";
-import { Combobox, ComboboxItem } from "@/components/ui/combobox";
+import { Combobox, ComboboxItem, type ComboboxOption } from "@/components/ui/combobox";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -24,6 +24,12 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { FormTextInput } from "@/components/ui/form-field";
+import { useProviderIcon } from "@/components/provider-icons";
+import { StatusIcon } from "@/components/status-icon";
+import { StatusRing } from "@/components/status-ring";
+import { STATUS_RING_FRAME_SIZE } from "@/components/status-ring/geometry";
+import { getStatusBucketLabel } from "@/hooks/sidebar-status-view-model";
+import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 import {
   groupKey,
   moveSessionItem,
@@ -32,7 +38,10 @@ import {
   writeSessionGroup,
   type SessionGroup,
 } from "./session-organization";
-import type { SessionOrganizationController } from "./use-session-organization";
+import {
+  useSessionGroupStatuses,
+  type SessionOrganizationController,
+} from "./use-session-organization";
 
 const GroupIcon = withUnistyles(Layers, (theme) => ({ color: theme.colors.foregroundMuted }));
 const Chevron = withUnistyles(ChevronDown, (theme) => ({ color: theme.colors.foregroundMuted }));
@@ -42,6 +51,14 @@ const MENU_PENCIL_ICON = <MenuPencil size={16} />;
 const MENU_UNGROUP_ICON = <MenuUngroup size={16} />;
 const noSelect = () => {};
 const noOptions: [] = [];
+const GROUP_COUNT_DIGIT_WIDTH = 8;
+const GROUP_COUNT_GAP = 4;
+
+export function sessionGroupStatusWidth(memberCount: number): number {
+  return (
+    STATUS_RING_FRAME_SIZE + GROUP_COUNT_GAP + String(memberCount).length * GROUP_COUNT_DIGIT_WIDTH
+  );
+}
 export const SessionPinIcon = withUnistyles(Pin, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
@@ -88,14 +105,39 @@ function GroupMemberOption({
   active,
   onPress,
   onRename,
+  serverId,
+  provider,
+  bucket,
 }: {
-  option: { id: string; label: string; description?: string };
+  option: ComboboxOption;
   selected: boolean;
   active: boolean;
   onPress: () => void;
   onRename: (id: string, title: string) => void;
+  serverId: string;
+  provider: string;
+  bucket: SidebarStateBucket | null;
 }) {
   const { t } = useTranslation();
+  const Icon = useProviderIcon(provider, serverId);
+  const status = bucket && bucket !== "done" ? getStatusBucketLabel(bucket, t) : null;
+  const statusIcon = useMemo(
+    () => (
+      <StatusIcon statusBucket={bucket} backdrop={active ? "surfaceSelected" : "surface1"}>
+        <Icon size={14} color={styles.muted.color} />
+      </StatusIcon>
+    ),
+    [Icon, active, bucket],
+  );
+  const statusText = useMemo(
+    () =>
+      status ? (
+        <Text numberOfLines={1} style={styles.memberStatus}>
+          {status}
+        </Text>
+      ) : undefined,
+    [status],
+  );
   const rename = useCallback(
     () => onRename(option.id, option.label),
     [onRename, option.id, option.label],
@@ -104,7 +146,10 @@ function GroupMemberOption({
     <ContextMenu>
       <ComboboxItem
         label={option.label}
-        description={option.description}
+        accessibilityLabel={status ? `${option.label}, ${status}` : undefined}
+        leadingSlot={statusIcon}
+        trailingSlot={statusText}
+        testID={`session-group-member-${option.id}`}
         selected={selected}
         active={active}
         onPress={onPress}
@@ -122,6 +167,7 @@ function GroupMemberOption({
 export function SessionGroupChip({
   group,
   controller,
+  serverId,
   paneId,
   activeAgentId,
   fixed,
@@ -130,6 +176,7 @@ export function SessionGroupChip({
 }: {
   group: SessionGroup;
   controller: SessionOrganizationController;
+  serverId: string;
   paneId?: string;
   activeAgentId?: string;
   fixed: boolean;
@@ -140,9 +187,25 @@ export function SessionGroupChip({
   const anchor = useRef<View>(null);
   const [open, setOpen] = useState(false);
   const [lastAgentId, setLastAgentId] = useState<string>();
-  const options = group.members.flatMap((id) => {
-    const agent = controller.agentsById.get(id);
-    return agent ? [{ id, label: agent.title, description: id.slice(0, 8) }] : [];
+  const { agentsById } = controller;
+  const { options, memberIds } = useMemo(() => {
+    const ids = [...new Set(group.members)].filter((id) => agentsById.has(id));
+    return {
+      memberIds: ids,
+      options: ids.map((id) => ({
+        id,
+        label: agentsById.get(id)!.title,
+        searchText: id.slice(0, 8),
+      })),
+    };
+  }, [agentsById, group.members]);
+  const statuses = useSessionGroupStatuses(serverId, memberIds);
+  const statusById = useMemo(() => new Map(statuses.map((item) => [item.id, item])), [statuses]);
+  const runningCount = statuses.filter(({ bucket }) => bucket === "running").length;
+  const groupSummary = t("workspace.sessionOrganization.groupSummary", {
+    group: t("workspace.sessionOrganization.openGroup", { name: group.name }),
+    count: options.length,
+    running: runningCount,
   });
   const selected =
     activeAgentId ?? (options.some(({ id }) => id === lastAgentId) ? lastAgentId : options[0]?.id);
@@ -169,12 +232,23 @@ export function SessionGroupChip({
   }, []);
   const renderOption = useCallback(
     (props: {
-      option: { id: string; label: string; description?: string };
+      option: ComboboxOption;
       selected: boolean;
       active: boolean;
       onPress: () => void;
-    }) => <GroupMemberOption {...props} onRename={renameMember} />,
-    [renameMember],
+    }) => {
+      const status = statusById.get(props.option.id);
+      return (
+        <GroupMemberOption
+          {...props}
+          onRename={renameMember}
+          serverId={serverId}
+          provider={status?.provider ?? "codex"}
+          bucket={status?.bucket ?? null}
+        />
+      );
+    },
+    [renameMember, serverId, statusById],
   );
   const submitRename = useCallback(
     async (name: string) => {
@@ -241,15 +315,29 @@ export function SessionGroupChip({
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
+      <View
+        style={[styles.runningCount, { width: sessionGroupStatusWidth(group.members.length) }]}
+        aria-hidden
+        testID={`session-group-running-${group.id}`}
+      >
+        {runningCount > 0 ? (
+          <>
+            <StatusRing />
+            <Text numberOfLines={1} style={styles.runningNumber}>
+              {runningCount}
+            </Text>
+          </>
+        ) : null}
+      </View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={t("workspace.sessionOrganization.openGroup", { name: group.name })}
+        accessibilityLabel={groupSummary}
         accessibilityState={expanded}
         onPress={openGroup}
         onPressIn={stopArrowPress}
         style={styles.arrow}
       >
-        <Text style={styles.muted}>{options.length}</Text>
+        <Text style={styles.groupTotal}>{options.length}</Text>
         <Chevron size={14} />
       </Pressable>
       <Combobox
@@ -730,7 +818,7 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surface1,
   },
   active: { backgroundColor: theme.colors.surfaceSelected },
-  expandedGroup: { alignSelf: "stretch", maxWidth: undefined, height: 42 },
+  expandedGroup: { alignSelf: "stretch", maxWidth: undefined, height: 44 },
   closedSession: { paddingHorizontal: 7, gap: 6 },
   groupLabel: {
     flex: 1,
@@ -752,6 +840,27 @@ const styles = StyleSheet.create((theme) => ({
   },
   label: { fontSize: 13, color: theme.colors.foreground, flexShrink: 1 },
   muted: { fontSize: 11, color: theme.colors.foregroundMuted },
+  runningCount: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: GROUP_COUNT_GAP,
+    flexShrink: 0,
+    marginRight: 4,
+  },
+  runningNumber: {
+    fontSize: 11,
+    fontVariant: ["tabular-nums"],
+    color: theme.colors.statusDotRunning,
+  },
+  groupTotal: {
+    minWidth: 12,
+    textAlign: "center",
+    fontSize: 11,
+    fontVariant: ["tabular-nums"],
+    color: theme.colors.foregroundMuted,
+  },
+  memberStatus: { fontSize: 11, color: theme.colors.foregroundMuted, maxWidth: 88 },
   hint: {
     fontSize: 12,
     color: theme.colors.foregroundMuted,

@@ -22,6 +22,7 @@ export interface WorkspaceTabLayoutMetrics {
 export interface WorkspaceTabLayoutInput {
   viewportWidth: number;
   tabLabelWidths: number[];
+  tabMinWidths?: number[];
   metrics: WorkspaceTabLayoutMetrics;
   /**
    * Compact layouts are touch-first. Tabs keep their natural width and the row scrolls as soon as
@@ -87,11 +88,18 @@ export function computeWorkspaceTabLayout(
     input.metrics.tabContentGap +
     input.metrics.tabHorizontalPadding * 2 +
     input.metrics.closeButtonWidth;
-  const naturalWidths = input.tabLabelWidths.map((labelWidth) =>
-    clamp(tabChromeWidth + labelWidth, input.metrics.minTabWidth, input.metrics.maxTabWidth),
+  const minimumWidths = input.tabLabelWidths.map((_, index) =>
+    clamp(
+      input.tabMinWidths?.[index] ?? input.metrics.minTabWidth,
+      input.metrics.minTabWidth,
+      input.metrics.maxTabWidth,
+    ),
+  );
+  const naturalWidths = input.tabLabelWidths.map((labelWidth, index) =>
+    clamp(tabChromeWidth + labelWidth, minimumWidths[index]!, input.metrics.maxTabWidth),
   );
   const naturalTotalWidth = naturalWidths.reduce((total, width) => total + width, 0);
-  const minimumTotalWidth = input.metrics.minTabWidth * tabCount;
+  const minimumTotalWidth = minimumWidths.reduce((total, width) => total + width, 0);
   // A row that scrolls has no reason to truncate: the tabs keep their natural widths and the
   // viewport pans over them. Pointer layouts first shrink toward the clickable minimum and scroll
   // only once even that does not fit; compact layouts skip the shrink.
@@ -109,12 +117,12 @@ export function computeWorkspaceTabLayout(
     const shrinkCapacity = naturalTotalWidth - minimumTotalWidth;
     const shrinkRatio = widthToRemove / shrinkCapacity;
     resolvedWidths = naturalWidths.map(
-      (width) => width - (width - input.metrics.minTabWidth) * shrinkRatio,
+      (width, index) => width - (width - minimumWidths[index]!) * shrinkRatio,
     );
   }
 
-  const roundedWidths = resolvedWidths.map((width) =>
-    Math.round(clamp(width, input.metrics.minTabWidth, input.metrics.maxTabWidth)),
+  const roundedWidths = resolvedWidths.map((width, index) =>
+    Math.round(clamp(width, minimumWidths[index]!, input.metrics.maxTabWidth)),
   );
 
   return {
