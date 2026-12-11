@@ -1452,7 +1452,6 @@ export const en = {
     },
     filterEmpty: {
       title: "No workspaces match",
-      description: "Change or clear the sidebar filters to see workspaces.",
       clear: "Clear filters",
     },
     archived: {
@@ -1530,7 +1529,8 @@ export const en = {
       },
       empty: {
         title: "No projects yet",
-        description: "Add a project to get started",
+        addProjectDescription: "Open a folder or repo",
+        importSessionDescription: "Continue a past agent session",
       },
     },
     workspace: {
@@ -1881,26 +1881,6 @@ export const en = {
       loading: "Loading daemon logs...",
       unavailable: "No daemon logs available.",
       loadFailed: "Unable to load daemon logs: {{message}}",
-    },
-  },
-  openProject: {
-    tiles: {
-      addProject: {
-        title: "Add a project",
-        description: "Open a folder on your machine",
-      },
-      importSession: {
-        title: "Import session",
-        description: "Open a Claude Code, Codex or other session you started in a terminal",
-      },
-      setupProviders: {
-        title: "Setup providers",
-        description: "Configure Claude Code, Codex, and more",
-      },
-      pairDevice: {
-        title: "Pair device",
-        description: "Connect your phone to this daemon",
-      },
     },
   },
   projectPicker: {
@@ -3359,6 +3339,7 @@ export const en = {
           midnight: "Midnight",
           claude: "Claude",
           ghostty: "Ghostty",
+          nikus: "Nikus",
           pureBlack: "Pure black",
           auto: "System",
         },
@@ -3385,10 +3366,6 @@ export const en = {
           title: "Footer",
           description:
             "Choose which rows appear at the bottom of the sidebar and in what order. Add project and the icon row always show",
-        },
-        listTop: {
-          title: "Top of list",
-          description: "Off, Usage moves to the More menu",
         },
         plugins: {
           title: "Plugins",
@@ -4089,6 +4066,8 @@ export const en = {
         saving: "Saving...",
         cancel: "Cancel",
       },
+      dangerZone: "Danger zone",
+      removeHint: "Removes this project from Paseo without deleting files on disk",
     },
   },
   externalProtocolPrompt: {

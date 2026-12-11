@@ -77,6 +77,7 @@ export const pluginGallery = {
       updated: "Updated",
       published: "Published",
       compatibility: "Compatibility",
+      appCompatibility: "App compatibility",
       platforms: "Platforms",
       platformNames: {
         desktop: "Desktop",
@@ -226,6 +227,7 @@ export const pluginGallery = {
       updated: "آخر تحديث",
       published: "تاريخ النشر",
       compatibility: "التوافق",
+      appCompatibility: "توافق التطبيق",
       platforms: "المنصات",
       platformNames: {
         desktop: "سطح المكتب",
@@ -367,6 +369,7 @@ export const pluginGallery = {
       updated: "Actualizado",
       published: "Publicado",
       compatibility: "Compatibilidad",
+      appCompatibility: "Compatibilidad de la aplicación",
       platforms: "Plataformas",
       platformNames: {
         desktop: "Escritorio",
@@ -514,6 +517,7 @@ export const pluginGallery = {
       updated: "Mis à jour",
       published: "Publié",
       compatibility: "Compatibilité",
+      appCompatibility: "Compatibilité de l’application",
       platforms: "Plateformes",
       platformNames: {
         desktop: "Bureau",
@@ -669,6 +673,7 @@ export const pluginGallery = {
       updated: "更新日",
       published: "公開日",
       compatibility: "互換性",
+      appCompatibility: "アプリの互換性",
       platforms: "プラットフォーム",
       platformNames: {
         desktop: "デスクトップ",
@@ -809,6 +814,7 @@ export const pluginGallery = {
       updated: "업데이트",
       published: "게시일",
       compatibility: "호환성",
+      appCompatibility: "앱 호환성",
       platforms: "플랫폼",
       platformNames: {
         desktop: "데스크톱",
@@ -950,6 +956,7 @@ export const pluginGallery = {
       updated: "Atualizado",
       published: "Publicado",
       compatibility: "Compatibilidade",
+      appCompatibility: "Compatibilidade do app",
       platforms: "Plataformas",
       platformNames: {
         desktop: "Desktop",
@@ -1101,6 +1108,7 @@ export const pluginGallery = {
       updated: "Обновлён",
       published: "Опубликован",
       compatibility: "Совместимость",
+      appCompatibility: "Совместимость приложения",
       platforms: "Платформы",
       platformNames: {
         desktop: "Десктоп",
@@ -1242,6 +1250,7 @@ export const pluginGallery = {
       updated: "更新于",
       published: "首次上架",
       compatibility: "兼容性",
+      appCompatibility: "应用兼容性",
       platforms: "平台",
       platformNames: {
         desktop: "桌面端",

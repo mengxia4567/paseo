@@ -1,9 +1,7 @@
 import { useCallback, useRef, useState } from "react";
-import { View } from "react-native";
 import { useTranslation } from "react-i18next";
-import { AppearanceText as Text } from "@/appearance/text";
+import { SettingsRow } from "@/components/settings";
 import { Button } from "@/components/ui/button";
-import { settingsStyles } from "@/styles/settings";
 import {
   checkAndroidUpdate,
   checkWebUpdate,
@@ -146,21 +144,15 @@ export function PersonalUpdateRow({
   }
 
   return (
-    <View style={[settingsStyles.row, settingsStyles.rowBorder]} testID="personal-update-row">
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>{t("settings.about.updates.label")}</Text>
-        {hint ? (
-          <Text
-            accessibilityLiveRegion="polite"
-            style={failed ? settingsStyles.rowError : settingsStyles.rowHint}
-          >
-            {hint}
-          </Text>
-        ) : null}
-      </View>
+    <SettingsRow
+      label={t("settings.about.updates.label")}
+      hint={failed ? undefined : hint}
+      error={failed ? hint : undefined}
+      testID="personal-update-row"
+    >
       <Button variant="secondary" disabled={disabled} onPress={pressAction}>
         {label}
       </Button>
-    </View>
+    </SettingsRow>
   );
 }

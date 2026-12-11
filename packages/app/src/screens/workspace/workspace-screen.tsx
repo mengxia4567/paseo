@@ -3739,7 +3739,7 @@ const styles = StyleSheet.create((theme) => ({
     height: 30,
     borderRadius: theme.borderRadius.md,
     borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
+    borderColor: theme.colors.borderAccent,
     backgroundColor: theme.colors.surface1,
     alignItems: "center",
     justifyContent: "center",

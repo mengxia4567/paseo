@@ -1772,6 +1772,7 @@ export const DaemonGetStatusRequestSchema = z.object({
   type: z.literal("daemon.get_status.request"),
   requestId: z.string(),
   includeProviders: z.boolean().optional(),
+  forceRefresh: z.boolean().optional(),
 });
 
 export const DaemonGetPairingOfferRequestSchema = z.object({
@@ -8028,7 +8029,9 @@ export const TerminalAttentionRequiredSchema = z.object({
   }),
 });
 
-export const PluginNotificationOpenTargetSchema = z.discriminatedUnion("type", [
+const KNOWN_PLUGIN_NOTIFICATION_OPEN_TYPES = new Set(["agent", "workspace", "screen"]);
+
+const KnownPluginNotificationOpenTargetSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("agent"),
     agentId: z.string(),
@@ -8041,6 +8044,13 @@ export const PluginNotificationOpenTargetSchema = z.discriminatedUnion("type", [
     type: z.literal("screen"),
     screenId: z.string(),
     params: z.record(z.string(), z.string()).optional(),
+  }),
+]);
+
+export const PluginNotificationOpenTargetSchema = z.union([
+  KnownPluginNotificationOpenTargetSchema,
+  z.object({
+    type: z.string().refine((value) => !KNOWN_PLUGIN_NOTIFICATION_OPEN_TYPES.has(value)),
   }),
 ]);
 
