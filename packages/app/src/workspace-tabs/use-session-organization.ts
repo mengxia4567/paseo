@@ -6,7 +6,8 @@ import { useOptionalToast } from "@/contexts/toast-context";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
-import { useSessionStore } from "@/stores/session-store";
+import { selectAgentTurnPresentation, useSessionStore } from "@/stores/session-store";
+import { getAgentTabStatusBucket } from "@/agent-presentation";
 import {
   useWorkspaceLayoutStore,
   collectAllTabs,
@@ -49,6 +50,35 @@ export function useWorkspaceSessions(serverId: string, workspaceId: string | nul
           ? [{ id: agent.id, title: agent.title ?? agent.id.slice(0, 8) }]
           : [],
       );
+    },
+    equal,
+  );
+}
+
+export function useSessionGroupStatuses(serverId: string, memberIds: readonly string[]) {
+  return useStoreWithEqualityFn(
+    useSessionStore,
+    (state) => {
+      const session = state.sessions[serverId];
+      return memberIds.flatMap((id) => {
+        const agent = session?.agents.get(id);
+        if (!agent) return [];
+        return [
+          {
+            id,
+            provider: agent.provider,
+            bucket: getAgentTabStatusBucket({
+              status: agent.status,
+              backgroundWork: agent.backgroundWork,
+              waitingOn: agent.waitingOn,
+              requiresAttention: agent.requiresAttention ?? false,
+              attentionReason: agent.attentionReason ?? null,
+              pendingPermissionCount: agent.pendingPermissions.length,
+              isTurnActive: selectAgentTurnPresentation(session, id).isActive,
+            }),
+          },
+        ];
+      });
     },
     equal,
   );

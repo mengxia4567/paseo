@@ -547,6 +547,7 @@ export const zhCN: TranslationResources = {
       groupName: "组名",
       searchGroup: "搜索会话",
       openGroup: "展开「{{name}}」会话",
+      groupSummary: "{{group}}，共 {{count}} 个，{{running}} 个运行中",
       pin: "固定「{{name}}」",
       unpin: "取消固定「{{name}}」",
       pinTab: "固定标签",

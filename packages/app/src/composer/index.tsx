@@ -1134,6 +1134,7 @@ function ComposerAutocompleteBinding({
       onSelect={onSelect}
       status={autocomplete.status}
       toolbar={toolbar}
+      unifiedSurface={mentionSource === "sessions"}
     >
       {children}
     </ComposerAutocomplete>

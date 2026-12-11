@@ -8,6 +8,7 @@ import {
 } from "react-native";
 import { Portal } from "@gorhom/portal";
 import { useAnimatedReaction, useAnimatedRef } from "react-native-reanimated";
+import { StyleSheet as ThemedStyleSheet } from "react-native-unistyles";
 import { scheduleOnRN } from "react-native-worklets";
 import {
   Autocomplete,
@@ -20,6 +21,8 @@ import {
 } from "@/components/ui/floating-panel-portal";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { KeyboardTranslateView, useKeyboardAnchor, useKeyboardShift } from "@/keyboard/shift";
+import type { Theme } from "@/styles/theme";
+import { paintHexOver } from "@/utils/color";
 import { PopoverFrame } from "./internal/frame";
 import type { AnchorAtRest } from "./internal/placement";
 
@@ -32,6 +35,7 @@ interface AutocompletePopoverProps {
   onSelect: (option: AutocompleteOption) => void;
   status?: AutocompleteStatus | null;
   toolbar?: ReactNode;
+  unifiedSurface?: boolean;
 }
 
 export function AutocompletePopover({
@@ -43,6 +47,7 @@ export function AutocompletePopover({
   onSelect,
   status,
   toolbar,
+  unifiedSurface = false,
 }: AutocompletePopoverProps): ReactElement | null {
   "use no memo";
   // React Compiler memoizes effect captures by reading SharedValue.value during render.
@@ -115,6 +120,16 @@ export function AutocompletePopover({
     [isMoving, remeasure],
   );
 
+  const results = (
+    <Autocomplete
+      options={options}
+      selectedIndex={selectedIndex}
+      onSelect={onSelect}
+      status={status}
+      embedded={unifiedSurface}
+    />
+  );
+
   // The layer covers the host and rides the anchor's keyboard translation; the frame inside it
   // places the popover. A layer that spans the host keeps the popover inside its parent's bounds,
   // which Android hit-testing requires.
@@ -133,13 +148,17 @@ export function AutocompletePopover({
               anchorAtRest={anchorAtRest}
               reservedLift={anchor.reservedLift}
             >
-              {toolbar}
-              <Autocomplete
-                options={options}
-                selectedIndex={selectedIndex}
-                onSelect={onSelect}
-                status={status}
-              />
+              {unifiedSurface ? (
+                <View style={styles.surface} testID="composer-autocomplete-surface">
+                  {toolbar ? <View style={styles.header}>{toolbar}</View> : null}
+                  {results}
+                </View>
+              ) : (
+                <>
+                  {toolbar}
+                  {results}
+                </>
+              )}
             </PopoverFrame>
           </KeyboardTranslateView>
         </Portal>
@@ -147,3 +166,21 @@ export function AutocompletePopover({
     </View>
   );
 }
+
+const styles = ThemedStyleSheet.create((theme: Theme) => ({
+  surface: {
+    flexShrink: 1,
+    backgroundColor: paintHexOver(theme.colors.surface0, theme.colors.surface1),
+    borderColor: theme.colors.borderAccent,
+    borderWidth: theme.borderWidth[1],
+    borderRadius: Math.min(theme.borderRadius.lg, 8),
+    overflow: "hidden",
+    ...theme.shadow.md,
+  },
+  header: {
+    paddingTop: theme.spacing[1],
+    paddingHorizontal: theme.spacing[2],
+    borderBottomColor: theme.colors.border,
+    borderBottomWidth: theme.borderWidth[1],
+  },
+}));

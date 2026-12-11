@@ -587,6 +587,7 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
             <SessionGroupChip
               group={entry.group}
               controller={switcherOrganization}
+              serverId={normalizedServerId}
               paneId={paneId}
               fixed={entry.fixed}
               activeAgentId={

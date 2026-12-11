@@ -63,6 +63,7 @@ interface AutocompleteProps {
   onSelect: (option: AutocompleteOption) => void;
   status?: AutocompleteStatus | null;
   maxHeight?: number;
+  embedded?: boolean;
 }
 
 const ROW_ICONS = {
@@ -330,6 +331,7 @@ export function Autocomplete({
   onSelect,
   status,
   maxHeight = DEFAULT_MAX_HEIGHT,
+  embedded = false,
 }: AutocompleteProps) {
   const { t } = useTranslation();
   const scroller = useScroller(options, selectedIndex);
@@ -341,7 +343,10 @@ export function Autocomplete({
     scroller.restsAt === "composer" && selectedIndex >= 0
       ? options.length - 1 - selectedIndex
       : selectedIndex;
-  const containerStyle = useMemo(() => [styles.container, { maxHeight }], [maxHeight]);
+  const containerStyle = useMemo(
+    () => [styles.container, !embedded && styles.surface, { maxHeight }],
+    [embedded, maxHeight],
+  );
 
   const noResultsMessage = t("common.empty.noResults");
   const shownStatus = useMemo<AutocompleteStatus | null>(
@@ -376,11 +381,13 @@ const styles = StyleSheet.create((theme: Theme) => ({
     flexShrink: 1,
     // Keep a complete selectable row (36), list padding (8), and borders (2).
     minHeight: 46,
+    overflow: "hidden",
+  },
+  surface: {
     backgroundColor: theme.colors.surface1,
     borderWidth: theme.borderWidth[1],
     borderColor: theme.colors.borderAccent,
     borderRadius: theme.borderRadius.lg,
-    overflow: "hidden",
     ...theme.shadow.md,
   },
   scrollView: {

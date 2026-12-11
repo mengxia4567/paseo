@@ -112,6 +112,7 @@ import {
   SessionJoinDialog,
   SessionOrganizationButton,
   SessionPinIcon,
+  sessionGroupStatusWidth,
 } from "@/workspace-tabs/session-organization-controls";
 import {
   useMissingOrganizedTabs,
@@ -512,7 +513,7 @@ interface WorkspaceTabLabel {
   key: string;
   label: string;
   modified: boolean;
-  group: boolean;
+  groupSize: number;
 }
 
 interface WorkspaceTabLabelMeasurement {
@@ -543,12 +544,18 @@ function workspaceTabLabelSignature(labels: WorkspaceTabLabel[]): string {
   return JSON.stringify(labels);
 }
 
+function getWorkspaceTabMinWidths(snapshot: WorkspaceTabTrackSnapshot | null) {
+  return snapshot?.labels.map(({ groupSize }) =>
+    groupSize ? 66 + sessionGroupStatusWidth(groupSize) : TAB_MIN_WIDTH,
+  );
+}
+
 function completeWorkspaceTabLabelWidths(
   labels: WorkspaceTabLabel[],
   measurements: Map<string, WorkspaceTabLabelMeasurement>,
 ): number[] | null {
   const widths: number[] = [];
-  for (const { key, label, modified, group } of labels) {
+  for (const { key, label, modified, groupSize } of labels) {
     const measurement = measurements.get(key);
     if (!measurement || measurement.label !== label || measurement.width <= 0) {
       return null;
@@ -556,7 +563,7 @@ function completeWorkspaceTabLabelWidths(
     // The modified dot sits in the content row, so a modified tab needs that much more width
     // before its label starts truncating.
     const modifiedAllowance = modified ? TAB_CONTENT_GAP + TAB_MODIFIED_DOT_SIZE : 0;
-    const groupAllowance = group ? 36 : 0;
+    const groupAllowance = groupSize ? 40 + sessionGroupStatusWidth(groupSize) : 0;
     widths.push(
       measurement.width + TAB_LABEL_LAYOUT_ALLOWANCE + modifiedAllowance + groupAllowance,
     );
@@ -1446,7 +1453,7 @@ function ResolvedWorkspaceDesktopTabsRow({
           key: getSessionTabDisplayKey(tab),
           label,
           modified: !tab.group && tab.presentation.modified,
-          group: Boolean(tab.group),
+          groupSize: tab.group?.members.length ?? 0,
         };
       }),
     [fallbackTabLabels, presentedTabs],
@@ -1482,8 +1489,10 @@ function ResolvedWorkspaceDesktopTabsRow({
     });
   }, [tabLabels, presentedTabs, trackSnapshot]);
 
+  const tabMinWidths = useMemo(() => getWorkspaceTabMinWidths(trackSnapshot), [trackSnapshot]);
   const { layout } = useWorkspaceTabLayout({
     tabLabelWidths: trackSnapshot?.labelWidths ?? [],
+    tabMinWidths,
     viewportWidthOverride: tabsContainerWidth > 0 ? tabsContainerWidth : null,
     metrics: layoutMetrics,
     compact: isCompact,
@@ -1557,6 +1566,7 @@ function ResolvedWorkspaceDesktopTabsRow({
           <SessionGroupChip
             group={item.group}
             controller={organization}
+            serverId={normalizedServerId}
             paneId={paneId}
             width={resolvedTabWidth}
             fixed={Boolean(item.fixed)}

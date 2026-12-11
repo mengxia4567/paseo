@@ -63,9 +63,7 @@ function describeWaiting(backgroundWork: Agent["backgroundWork"]): string {
     : i18n.t("message.waitingOnAgents");
 }
 
-export function buildAgentDescriptor(input: {
-  provider: Agent["provider"];
-  title: string | null;
+interface AgentTabStatusInput {
   status: Agent["status"] | null;
   backgroundWork?: Agent["backgroundWork"];
   waitingOn?: Agent["waitingOn"];
@@ -73,20 +71,30 @@ export function buildAgentDescriptor(input: {
   requiresAttention: boolean;
   attentionReason: Agent["attentionReason"];
   isTurnActive: boolean;
-  icon: PanelDescriptor["icon"];
-}): PanelDescriptor {
+}
+
+export function getAgentTabStatusBucket(input: AgentTabStatusInput) {
+  if (!input.status) return null;
+  return deriveSidebarStateBucket({
+    status: input.isTurnActive ? "running" : input.status,
+    backgroundWork: input.backgroundWork,
+    waitingOn: input.waitingOn,
+    pendingPermissionCount: input.pendingPermissionCount,
+    requiresAttention: input.requiresAttention,
+    attentionReason: input.attentionReason,
+  });
+}
+
+export function buildAgentDescriptor(
+  input: AgentTabStatusInput & {
+    provider: Agent["provider"];
+    title: string | null;
+    icon: PanelDescriptor["icon"];
+  },
+): PanelDescriptor {
   const provider = input.provider;
   const label = resolveAgentLabel(input.title);
-  const statusBucket = input.status
-    ? deriveSidebarStateBucket({
-        status: input.isTurnActive ? "running" : input.status,
-        backgroundWork: input.backgroundWork,
-        waitingOn: input.waitingOn,
-        pendingPermissionCount: input.pendingPermissionCount,
-        requiresAttention: input.requiresAttention,
-        attentionReason: input.attentionReason,
-      })
-    : null;
+  const statusBucket = getAgentTabStatusBucket(input);
 
   return {
     label: label ?? "",

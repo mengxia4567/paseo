@@ -684,7 +684,6 @@ function useWorkspaceMentionOptions(
       label: item.title,
       description: item.description,
       icon: "session" as const,
-      tag: t("workspace.sessionOrganization.session"),
     }));
   }, [lists, onSelectSession, picker.panel, picker.pendingProjectId, showFileAutocomplete, t]);
   const emptyMessage = sessionMentionEmptyMessage(picker.panel, t);
