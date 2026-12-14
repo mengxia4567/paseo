@@ -25,7 +25,7 @@ export const builtinPlugins = [
   "zai-usage-source",
 ] as const;
 
-export const personalBuiltinPlugins = ["chat-experience"] as const;
+export const personalBuiltinPlugins = ["beautiful-chat"] as const;
 
 export function resolveBuiltinPluginsRoot(moduleUrl: string | URL = import.meta.url): string {
   const moduleDir = path.dirname(fileURLToPath(moduleUrl));
@@ -44,6 +44,11 @@ export function resolveBuiltinPluginsRoot(moduleUrl: string | URL = import.meta.
 
 export function isPersonalBuiltinPlugin(id: string): boolean {
   return personalBuiltinPlugins.some((pluginId) => pluginId === id);
+}
+
+// COMPAT(chat-appearance): keep the legacy opt-in available for rollback through 2027-06-01.
+export function isRetiredPersonalBuiltinSource(id: string, sourcePath: string): boolean {
+  return id === "chat-experience" && sourcePath === "builtin:chat-experience";
 }
 
 export interface BuiltinPlugin {

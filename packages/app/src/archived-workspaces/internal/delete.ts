@@ -6,6 +6,7 @@ import { useOptionalToast } from "@/contexts/toast-context";
 import { getFocusedWorkspaceSelection } from "@/navigation/workspace-route-navigation";
 import { selectHostFeature, useHostFeature, useHostFeatureMap } from "@/runtime/host-features";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { reportArchiveDeletion } from "@/stores/archive-deletions";
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { confirmDialog, type ConfirmDialogInput } from "@/utils/confirm-dialog";
@@ -13,7 +14,6 @@ import { redirectIfArchivingActiveWorkspace } from "@/utils/sidebar-workspace-ar
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { toArchiveErrorMessage } from "./errors";
 import type { ArchivedWorkspace } from "./hosts";
-import { forgetArchivedWorkspace, refreshArchivedWorkspaces } from "./live-hosts";
 
 export interface ArchivedWorkspaceDeleteTarget {
   key: string;
@@ -30,8 +30,6 @@ export interface DeleteArchivedWorkspaceDeps {
   confirm(input: ConfirmDialogInput): Promise<boolean>;
   supportsDeletion(serverId: string): boolean;
   getClient(serverId: string): Pick<DaemonClient, "deleteArchivedWorkspace"> | null;
-  forget(serverId: string, workspaceId: string): void;
-  refresh(serverId: string): void;
   purgeLayout(serverId: string, workspaceId: string): void;
   redirectIfOpen(serverId: string, workspaceId: string): void;
   toastError(message: string): void;
@@ -99,8 +97,6 @@ function createDefaultDeps(
     supportsDeletion: (serverId) =>
       selectHostFeature(useSessionStore.getState(), serverId, DELETION_FEATURE),
     getClient: (serverId) => getHostRuntimeStore().getClient(serverId),
-    forget: forgetArchivedWorkspace,
-    refresh: refreshArchivedWorkspaces,
     purgeLayout,
     redirectIfOpen,
     toastError,
@@ -118,7 +114,6 @@ export async function deleteArchivedWorkspace(
     deps.toastError(
       deps.text("archivedWorkspaces.deleteFailed", { reason: toArchiveErrorMessage(error) }),
     );
-    deps.refresh(target.serverId);
   };
   try {
     if (!deps.supportsDeletion(target.serverId)) return;
@@ -140,10 +135,9 @@ export async function deleteArchivedWorkspace(
     const client = deps.getClient(target.serverId);
     if (!client) throw new Error(deps.text("archivedWorkspaces.hostUnavailable"));
     await client.deleteArchivedWorkspace(target.workspaceId, target.archiveTimestamp);
-    deps.forget(target.serverId, target.workspaceId);
+    reportArchiveDeletion(`workspace:${target.serverId}:${target.workspaceId}`);
     deps.purgeLayout(target.serverId, target.workspaceId);
     deps.redirectIfOpen(target.serverId, target.workspaceId);
-    deps.refresh(target.serverId);
   } catch (error) {
     fail(error);
   } finally {

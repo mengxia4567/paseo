@@ -1,9 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ArchivedWorkspacePayload } from "@getpaseo/protocol/messages";
-import { queryClient } from "@/data/query-client";
 import type { ConfirmDialogInput } from "@/utils/confirm-dialog";
 import type { ArchivedWorkspace } from "./hosts";
-import { archivedWorkspacesQueryKey, forgetArchivedWorkspace } from "./live-hosts";
 import {
   deleteArchivedWorkspace,
   resetArchivedWorkspaceDeletionForTests,
@@ -46,8 +43,6 @@ function harness(input: Partial<DeleteArchivedWorkspaceDeps> = {}) {
   const calls = {
     confirm: [] as ConfirmDialogInput[],
     deleted: [] as [string, string][],
-    forgot: [] as [string, string][],
-    refreshed: [] as string[],
     purged: [] as [string, string][],
     redirected: [] as [string, string][],
     errors: [] as string[],
@@ -63,12 +58,6 @@ function harness(input: Partial<DeleteArchivedWorkspaceDeps> = {}) {
         calls.deleted.push([workspaceId, expectedArchivedAt]);
       },
     }),
-    forget: (serverId, workspaceId) => {
-      calls.forgot.push([serverId, workspaceId]);
-    },
-    refresh: (serverId) => {
-      calls.refreshed.push(serverId);
-    },
     purgeLayout: (serverId, workspaceId) => {
       calls.purged.push([serverId, workspaceId]);
     },
@@ -126,9 +115,7 @@ describe("deleteArchivedWorkspace", () => {
       cancelLabel: "common.actions.cancel|{}",
     });
     expect(calls.deleted).toEqual([]);
-    expect(calls.forgot).toEqual([]);
     expect(calls.redirected).toEqual([]);
-    expect(calls.refreshed).toEqual([]);
   });
 
   it("confirms deletion without giving a count if the host omitted it", async () => {
@@ -142,20 +129,18 @@ describe("deleteArchivedWorkspace", () => {
     expect(calls.deleted).toEqual([["ws", "2026-11-01T10:00:00.000Z"]]);
   });
 
-  it("deletes with the raw stamp, then drops both lists and leaves the open route", async () => {
+  it("deletes with the raw stamp, then leaves the open route", async () => {
     const { calls, deps } = harness();
 
     await deleteArchivedWorkspace(target(), deps);
 
     expect(calls.deleted).toEqual([["ws", "2026-11-01T10:00:00.000Z"]]);
-    expect(calls.forgot).toEqual([["host", "ws"]]);
     expect(calls.purged).toEqual([["host", "ws"]]);
     expect(calls.redirected).toEqual([["host", "ws"]]);
-    expect(calls.refreshed).toEqual(["host"]);
     expect(calls.errors).toEqual([]);
   });
 
-  it("toasts and refreshes when the host fails, without hiding the row", async () => {
+  it("toasts when the host fails, without hiding the row", async () => {
     const { calls, deps } = harness({
       getClient: () => ({
         deleteArchivedWorkspace: async () => {
@@ -169,9 +154,8 @@ describe("deleteArchivedWorkspace", () => {
     expect(calls.errors).toEqual([
       'archivedWorkspaces.deleteFailed|{"reason":"agents already removed"}',
     ]);
-    expect(calls.forgot).toEqual([]);
     expect(calls.redirected).toEqual([]);
-    expect(calls.refreshed).toEqual(["host"]);
+    expect(calls.purged).toEqual([]);
   });
 
   it("ignores a second delete while the first confirm is still open", async () => {
@@ -205,53 +189,5 @@ describe("deleteArchivedWorkspace", () => {
 
     expect(calls.confirm).toEqual([]);
     expect(calls.deleted).toEqual([]);
-  });
-});
-
-function listed(workspaceId: string): ArchivedWorkspacePayload {
-  return {
-    workspaceId,
-    projectId: "p",
-    projectName: "Paseo",
-    name: workspaceId,
-    branch: null,
-    archivedAt: "2026-11-01T10:00:00.000Z",
-    agents: [],
-  };
-}
-
-describe("forgetArchivedWorkspace", () => {
-  it("removes the workspace from every cached list for that host", () => {
-    const sidebar = [...archivedWorkspacesQueryKey("host"), { limit: 8 }];
-    const showAll = [...archivedWorkspacesQueryKey("host"), { limit: 200, query: "" }];
-    const otherHost = [...archivedWorkspacesQueryKey("other"), { limit: 8 }];
-    queryClient.setQueryData(sidebar, {
-      serverId: "host",
-      hasMore: false,
-      workspaces: [listed("gone"), listed("stay")],
-    });
-    queryClient.setQueryData(showAll, {
-      serverId: "host",
-      hasMore: true,
-      workspaces: [listed("gone")],
-    });
-    queryClient.setQueryData(otherHost, {
-      serverId: "other",
-      hasMore: false,
-      workspaces: [listed("gone")],
-    });
-
-    forgetArchivedWorkspace("host", "gone");
-
-    expect(
-      queryClient.getQueryData<{ workspaces: { workspaceId: string }[] }>(sidebar)?.workspaces,
-    ).toEqual([expect.objectContaining({ workspaceId: "stay" })]);
-    expect(queryClient.getQueryData<{ workspaces: unknown[] }>(showAll)?.workspaces).toEqual([]);
-    expect(
-      queryClient.getQueryData<{ workspaces: { workspaceId: string }[] }>(otherHost)?.workspaces,
-    ).toEqual([expect.objectContaining({ workspaceId: "gone" })]);
-
-    queryClient.removeQueries({ queryKey: archivedWorkspacesQueryKey("host") });
-    queryClient.removeQueries({ queryKey: archivedWorkspacesQueryKey("other") });
   });
 });

@@ -2,7 +2,6 @@ import { isTurnBoundary, isTurnTrigger } from "../turn-membership";
 import {
   getStreamItemMessageId,
   getAssistantReply,
-  type ChatAppearanceCounts,
   type StreamItem,
   type ThoughtItem,
   type TimelinePosition,
@@ -10,13 +9,12 @@ import {
   type TurnSummaryItem,
 } from "@/types/stream";
 import { summarizeToolCalls, type OverviewSummary } from "@/tool-calls/detail-level/overview/model";
-import {
-  createChatAppearanceCounts,
-  getChatAppearanceActivity,
-  hasChatAppearanceWork,
-  hasSameChatAppearanceCounts,
-  type ChatAppearanceActivity,
-} from "./chat-appearance";
+
+/** The turn still running, and the ids of the calls the reader could have opened inside it. */
+export interface LiveTurnInfo {
+  hostId: string;
+  callIds: readonly string[];
+}
 
 export interface TurnCollapse {
   tail: StreamItem[];
@@ -31,11 +29,8 @@ export interface TurnCollapse {
    * keeps the previous row object for a turn whose work and open state are unchanged.
    */
   summaryRowsByHostId: ReadonlyMap<string, TurnSummaryItem>;
-  /**
-   * Native group rows opened into their original calls. Presentation drops these groups so the
-   * original cards render instead of the group card.
-   */
-  replacedGroupHostIds: ReadonlySet<string>;
+  /** The latest turn while it is running. Its rows render flat and fold when it ends. */
+  liveTurn: LiveTurnInfo | null;
 }
 
 export interface CollapseTurnsInput {
@@ -43,12 +38,12 @@ export interface CollapseTurnsInput {
   /** The latest turn is still producing output, so it stays unfolded. */
   isLatestTurnOpen: boolean;
   expandedHostIds: ReadonlySet<string>;
+  /** Turns that ended with a tool call or group open; they stay as they ran. */
+  unfoldedHostIds: ReadonlySet<string>;
   /** The calls a tool-call group row stands for; undefined for a single call. */
   getGroupedCalls: (itemId: string) => readonly (ToolCallItem | ThoughtItem)[] | undefined;
   /** The previous fold of the same history, whose unchanged summary rows are reused. */
   previousSummaryRowsByHostId: ReadonlyMap<string, TurnSummaryItem>;
-  /** Fold completed turns into the personal appearance's cards and category counts. */
-  chatAppearance?: boolean;
 }
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
@@ -96,14 +91,12 @@ function summaryRow(
   host: StreamItem,
   expanded: boolean,
   tools: OverviewSummary,
-  chatAppearanceCounts: ChatAppearanceCounts | undefined,
   previous: TurnSummaryItem | undefined,
 ): TurnSummaryItem {
   if (
     previous &&
     previous.expanded === expanded &&
     hasSameWork(previous.tools, tools) &&
-    hasSameChatAppearanceCounts(previous.chatAppearanceCounts, chatAppearanceCounts) &&
     hasSamePosition(previous.timelineCursor, host.timelineCursor)
   ) {
     return previous;
@@ -119,12 +112,20 @@ function summaryRow(
     hostId: host.id,
     expanded,
     tools,
-    ...(chatAppearanceCounts ? { chatAppearanceCounts } : {}),
   };
 }
 
 function staysVisibleWhenCollapsed(item: StreamItem): boolean {
-  return isTurnTrigger(item) || item.kind === "compaction" || item.kind === "provider_switch";
+  const source = item.kind === "plugin" ? (item.source ?? item) : item;
+  return (
+    isTurnTrigger(source) ||
+    source.kind === "compaction" ||
+    source.kind === "provider_switch" ||
+    (source.kind === "notification" && source.level !== "info") ||
+    (source.kind === "tool_call" &&
+      source.payload.source === "agent" &&
+      source.payload.data.status === "failed")
+  );
 }
 
 function findLastReplyIndex(tail: StreamItem[], start: number, end: number): number {
@@ -143,162 +144,57 @@ function findLastReplyIndex(tail: StreamItem[], start: number, end: number): num
   return -1;
 }
 
-/** A folded row and the original tool or thought whose details it carries. */
-interface ChatAppearanceEntry {
-  row: StreamItem;
-  source: ToolCallItem | ThoughtItem | null;
-  activity: ChatAppearanceActivity | null;
-}
-
-function originalSource(item: StreamItem): ToolCallItem | ThoughtItem | null {
-  if (item.kind === "tool_call" || item.kind === "thought") return item;
-  if (item.kind === "plugin") {
-    const source = item.source;
-    return source?.kind === "tool_call" || source?.kind === "thought" ? source : null;
-  }
-  return null;
-}
-
-/**
- * The personal appearance never shows a native tool-call group inside a folded turn: it opens
- * the group into its original calls so each card keeps the original row's identity and details.
- */
-function chatAppearanceEntries(
-  folded: readonly StreamItem[],
+function collectCallIds(
+  items: readonly StreamItem[],
   getGroupedCalls: CollapseTurnsInput["getGroupedCalls"],
-) {
-  const entries: ChatAppearanceEntry[] = [];
-  const groupHostIds = new Set<string>();
-  for (const item of folded) {
-    if (item.kind === "tool_call" || item.kind === "thought") {
-      const calls = getGroupedCalls(item.id);
-      if (calls) {
-        groupHostIds.add(item.id);
-        for (const call of calls) {
-          entries.push({
-            row: call,
-            source: call,
-            activity: getChatAppearanceActivity(call),
-          });
-        }
-        continue;
-      }
-    }
-    const source = originalSource(item);
-    entries.push({
-      row: item,
-      source,
-      activity: source ? getChatAppearanceActivity(source) : null,
-    });
+): string[] {
+  const ids = new Set<string>();
+  for (const item of items) {
+    const source = item.kind === "plugin" ? item.source : item;
+    if (source?.kind !== "tool_call" && source?.kind !== "thought") continue;
+    if (isTurnTrigger(item)) continue;
+    ids.add(item.id);
+    for (const call of getGroupedCalls(item.id) ?? []) ids.add(call.id);
   }
-  return { entries, groupHostIds };
+  return [...ids];
 }
 
-function keepsNativeRowVisible(entry: ChatAppearanceEntry): boolean {
-  if (entry.activity) return false;
-  // Failed, canceled, pending and plan calls retain their native row outside the summary.
-  if (entry.source) return true;
-  return entry.row.kind === "notification" || staysVisibleWhenCollapsed(entry.row);
-}
-
-function countChatAppearance(entries: readonly ChatAppearanceEntry[]): ChatAppearanceCounts {
-  const counts = createChatAppearanceCounts();
-  const counted = new Set<string>();
-  for (const entry of entries) {
-    if (!entry.activity || !entry.source) continue;
-    if (counted.has(entry.source.id)) continue;
-    counted.add(entry.source.id);
-    counts[entry.activity.category] += 1;
-  }
-  return counts;
+function canHostTurn(item: StreamItem | undefined): item is StreamItem {
+  const source = item?.kind === "plugin" ? item.source : item;
+  return source?.kind === "user_message" || source?.kind === "tool_call";
 }
 
 /**
  * Folds each answered turn behind a summary row under its user message: everything the agent
  * did before its last message collapses into that row, and the last message stays in the chat.
  * A turn folds only once it is complete, its user message is loaded, and it sent messages or
- * called tools before its reply. Reasoning is revealed only when the turn opens.
- *
- * With `chatAppearance`, completed work is counted by original card category and opened into
- * those original rows. Failed work, notifications and plan rows stay native and outside the
- * summary, and a turn with no eligible work keeps its native display.
+ * called tools before its reply. Reasoning is revealed only when the turn opens. The running
+ * turn is not folded; it reports the calls inside it so the view can leave it as it ran when
+ * the reader had one open.
  */
 export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
   const { tail } = input;
-  const chatAppearance = input.chatAppearance === true;
   const output: StreamItem[] = [];
   const summaryRowsByHostId = new Map<string, TurnSummaryItem>();
   const nestedItemIds = new Set<string>();
   const hostIdByFoldedMessageId = new Map<string, string>();
   const hostIdByHiddenRowId = new Map<string, string>();
-  const replacedGroupHostIds = new Set<string>();
-
-  const flushAppearanceRun = (
-    runStart: number,
-    runEnd: number,
-    host: StreamItem,
-    replyIndex: number,
-  ) => {
-    const folded = tail.slice(runStart, replyIndex);
-    const { entries, groupHostIds } = chatAppearanceEntries(folded, input.getGroupedCalls);
-    const counts = countChatAppearance(entries);
-    if (!hasChatAppearanceWork(counts)) {
-      output.push(...tail.slice(runStart, runEnd));
-      return;
-    }
-    const expanded = input.expandedHostIds.has(host.id);
-    const tools = summarizeTurn(folded, input.getGroupedCalls);
-    const summary = summaryRow(
-      host,
-      expanded,
-      tools,
-      counts,
-      input.previousSummaryRowsByHostId.get(host.id),
-    );
-    summaryRowsByHostId.set(host.id, summary);
-
-    const nativeRows: StreamItem[] = [];
-    const processRows: StreamItem[] = [];
-    for (const entry of entries) {
-      if (keepsNativeRowVisible(entry)) {
-        nativeRows.push(entry.row);
-        continue;
-      }
-      hostIdByFoldedMessageId.set(getStreamItemMessageId(entry.row), host.id);
-      if (expanded) {
-        nestedItemIds.add(entry.row.id);
-        processRows.push(entry.row);
-      } else hostIdByHiddenRowId.set(entry.row.id, host.id);
-    }
-    const visibleIds = new Set(nativeRows.map((row) => row.id));
-    for (const groupHostId of groupHostIds) {
-      replacedGroupHostIds.add(groupHostId);
-      // The group's host is usually its first raw call, which may have stayed visible.
-      if (!expanded && !visibleIds.has(groupHostId)) {
-        hostIdByHiddenRowId.set(groupHostId, host.id);
-      }
-    }
-
-    // Keep the rail contiguous while preserving source order inside the expanded process.
-    output.push(summary, ...processRows, ...nativeRows, ...tail.slice(replyIndex, runEnd));
-  };
+  let liveTurn: LiveTurnInfo | null = null;
 
   let runStart = 0;
   const flushRun = (runEnd: number) => {
     const host = tail[runStart - 1];
     const isClosed = runEnd < tail.length || !input.isLatestTurnOpen;
-    const replyIndex = findLastReplyIndex(tail, runStart, runEnd);
-    if (
-      !host ||
-      (host.kind !== "user_message" && host.kind !== "tool_call") ||
-      !isClosed ||
-      replyIndex <= runStart
-    ) {
-      output.push(...tail.slice(runStart, runEnd));
-      return;
+    const hasHost = canHostTurn(host);
+    if (hasHost && !isClosed) {
+      liveTurn = {
+        hostId: host.id,
+        callIds: collectCallIds(tail.slice(runStart, runEnd), input.getGroupedCalls),
+      };
     }
-    if (chatAppearance) {
-      flushAppearanceRun(runStart, runEnd, host, replyIndex);
+    const replyIndex = findLastReplyIndex(tail, runStart, runEnd);
+    if (!hasHost || !isClosed || replyIndex <= runStart || input.unfoldedHostIds.has(host.id)) {
+      output.push(...tail.slice(runStart, runEnd));
       return;
     }
     const folded = tail.slice(runStart, replyIndex);
@@ -312,7 +208,6 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
       host,
       expanded,
       tools,
-      undefined,
       input.previousSummaryRowsByHostId.get(host.id),
     );
     summaryRowsByHostId.set(host.id, summary);
@@ -355,7 +250,7 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
       hostIdByFoldedMessageId: EMPTY_HOSTS,
       hostIdByHiddenRowId: EMPTY_HOSTS,
       summaryRowsByHostId: EMPTY_ROWS,
-      replacedGroupHostIds: EMPTY_IDS,
+      liveTurn,
     };
   }
   return {
@@ -364,6 +259,6 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
     hostIdByFoldedMessageId,
     hostIdByHiddenRowId,
     summaryRowsByHostId,
-    replacedGroupHostIds,
+    liveTurn,
   };
 }

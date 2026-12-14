@@ -6,6 +6,7 @@ import equal from "fast-deep-equal";
 import { useOptionalToast } from "@/contexts/toast-context";
 import { useHostFeature } from "@/runtime/host-features";
 import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
+import { reportArchiveDeletion } from "@/stores/archive-deletions";
 import { collectAllTabs, useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
@@ -124,6 +125,7 @@ export function useDeleteArchivedAgents(workspace: WorkspaceRef | null) {
               expectedArchive: { workspaceId, archivedAt: agent.archivedAt },
             });
             deleted.push(agent.id);
+            reportArchiveDeletion(`archived-agent:${serverId}:${agent.id}`);
           } catch (error) {
             failures.push(
               `${agent.name} — ${error instanceof Error ? error.message : String(error)}`,
@@ -139,7 +141,7 @@ export function useDeleteArchivedAgents(workspace: WorkspaceRef | null) {
           }
         }
         await queryClient.invalidateQueries({
-          queryKey: ["archivedAgents", serverId, workspaceId],
+          queryKey: ["latestArchivedAgents", serverId, workspaceId],
         });
         if (organized && deleted.length > 0) {
           await removeDeletedMembership(client, workspaceId, deleted);

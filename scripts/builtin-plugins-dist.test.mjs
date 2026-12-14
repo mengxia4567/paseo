@@ -91,7 +91,10 @@ test("packaged personal plugins compile from the shipped directory", async () =>
       server: await findEntry(directory, ["index.server.ts", "index.server.tsx"]),
       client: await findEntry(directory, ["index.client.ts", "index.client.tsx"]),
     });
-    assert.ok(bundles.clientBundle, `${id} must compile a client bundle`);
-    assert.equal(bundles.serverBundle, null);
+    assert.ok(bundles.clientBundle || bundles.serverBundle, `${id} must compile a plugin bundle`);
+    if (id === "beautiful-chat") {
+      assert.ok(bundles.clientBundle);
+      assert.ok(bundles.serverBundle);
+    }
   }
 });

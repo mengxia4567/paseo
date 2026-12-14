@@ -1,0 +1,4 @@
+{
+  "id": "beautiful-chat-fixture",
+  "requirements": { "paseo": ">=0.20.3" }
+}

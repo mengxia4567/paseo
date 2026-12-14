@@ -766,12 +766,6 @@ export function buildDarkTheme(semanticColors: ReturnType<typeof buildDarkSemant
     colorScheme: "dark" as const,
     colors: {
       ...semanticColors,
-      chatAppearance: {
-        bubbleBorder: "#395b51",
-        code: "#111719",
-        success: "#96d3b4",
-        command: "#f0c67e",
-      },
       palette: baseColors,
       syntax: darkHighlightColors,
     },
@@ -834,12 +828,6 @@ export function buildLightTheme(semanticColors: ReturnType<typeof buildLightSema
     colorScheme: "light" as const,
     colors: {
       ...semanticColors,
-      chatAppearance: {
-        bubbleBorder: "#c5dbd2",
-        code: "#f0f3f4",
-        success: "#276746",
-        command: "#815500",
-      },
       palette: baseColors,
       syntax: lightHighlightColors,
     },

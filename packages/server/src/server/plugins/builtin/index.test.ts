@@ -120,7 +120,7 @@ export default function contribute() { void payload; return () => {}; }`,
 test("optional built-ins use only the bundled path and never become required", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "paseo-personal-builtin-"));
   roots.push(root);
-  const id = "chat-experience";
+  const id = "beautiful-chat";
   const bundled = await fixture(path.join(root, "personal"), id, true);
   await rm(path.join(bundled, "index.server.ts"));
   const external = await fixture(root, id);
@@ -128,7 +128,15 @@ test("optional built-ins use only the bundled path and never become required", a
   const daemon = await createTestPaseoDaemon({
     daemonVersion: "0.20.4",
     pluginsEnabled: true,
-    plugins: { [id]: { source: "directory", path: external, enabled: true, required: true } },
+    plugins: {
+      [id]: { source: "directory", path: external, enabled: true, required: true },
+      "chat-experience": {
+        source: "directory",
+        path: "builtin:chat-experience",
+        enabled: true,
+        required: true,
+      },
+    },
     builtinPlugins: loader,
   });
   const client = new DaemonClient({
@@ -171,7 +179,7 @@ test("optional built-ins use only the bundled path and never become required", a
 test("a missing enabled optional bundle fails without blocking startup", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "paseo-missing-builtin-"));
   roots.push(root);
-  const id = "chat-experience";
+  const id = "beautiful-chat";
   const daemon = await createTestPaseoDaemon({
     daemonVersion: "0.20.4",
     pluginsEnabled: true,

@@ -14,6 +14,34 @@ function thought(text: string, status: "loading" | "ready" = "loading"): StreamI
 }
 
 describe("plugin timeline projection", () => {
+  it("leaves visual attachments and sender attribution with the native renderer", () => {
+    const plain = {
+      kind: "user_message",
+      id: "prompt",
+      text: "hello",
+      timestamp: new Date(0),
+    } as const;
+    const rows: StreamItem[] = [
+      { ...plain, images: [] },
+      {
+        ...plain,
+        images: [
+          {
+            id: "screenshot",
+            mimeType: "image/png",
+            storageType: "web-indexeddb",
+            storageKey: "screenshot",
+            createdAt: 0,
+          },
+        ],
+      },
+      { ...plain, sender: { id: "reviewer", title: "Reviewer" } },
+    ];
+    const transform = vi.fn<TimelineItemTransform>(() => undefined);
+    expect(projectPluginTimelineItems(rows, transform)).toBe(rows);
+    expect(transform).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["message", "finished", "errored", "permission-required", "closed"] as const)(
     "preserves immutable agent-message provenance for %s cards",
     (event) => {

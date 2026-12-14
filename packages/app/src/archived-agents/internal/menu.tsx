@@ -14,20 +14,15 @@ import {
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { useProviderIcon } from "@/components/provider-icons";
 import { getCommandCenterIcon } from "@/command-center/icon";
-import { COMMAND_CENTER_ARCHIVED_AGENTS_SUBLIST_ID } from "@/command-center/sublist";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { formatCompactTimeAgo } from "@/utils/time";
+import { ARCHIVED_AGENTS_PREVIEW_LIMIT } from "../limits";
 import type { ArchivedAgent } from "./fetch";
 import { useDeleteArchivedAgents } from "./delete";
+import { useLatestArchivedAgents } from "./head";
 import { openArchivedAgent } from "./open";
-import {
-  useArchivedAgents,
-  useCanListArchivedAgents,
-  type WorkspaceRef,
-} from "./use-archived-agents";
+import { useCanListArchivedAgents, type WorkspaceRef } from "./use-archived-agents";
 
-/** How many of the latest archived agents the menu lists before Show all. */
-export const ARCHIVED_AGENTS_MENU_LIMIT = 5;
 const PAGE_ID = "archived-agents";
 const ThemedArchiveRestore = withUnistyles(ArchiveRestore);
 const ThemedTrash = withUnistyles(Trash2, (theme) => ({ color: theme.colors.foregroundMuted }));
@@ -35,11 +30,11 @@ const TRIGGER_ICON = (
   <ThemedArchiveRestore size={16} uniProps={(theme) => ({ color: theme.colors.foregroundMuted })} />
 );
 
-/** Opens Command Center on the open workspace's archived agents. */
+/** Opens Command Center on the unified Archived tab, already listing every archived agent. */
 export function showAllArchivedAgents(): void {
   useKeyboardShortcutsStore
     .getState()
-    .setCommandCenterOpen(true, { sublistId: COMMAND_CENTER_ARCHIVED_AGENTS_SUBLIST_ID });
+    .setCommandCenterOpen(true, { tab: "archived", archivedAgentsExpanded: true });
 }
 
 function ArchivedAgentRow({
@@ -93,12 +88,7 @@ function ArchivedAgentRow({
 function ArchivedAgentsPage({ serverId, workspaceId }: WorkspaceRef) {
   const { t } = useTranslation();
   const workspace = useMemo(() => ({ serverId, workspaceId }), [serverId, workspaceId]);
-  const list = useArchivedAgents({
-    workspace,
-    query: "",
-    pageSize: ARCHIVED_AGENTS_MENU_LIMIT,
-    enabled: true,
-  });
+  const list = useLatestArchivedAgents(workspace, ARCHIVED_AGENTS_PREVIEW_LIMIT);
   const { remove, supported, pending } = useDeleteArchivedAgents(workspace);
   const deleteAgent = useCallback(
     (agent: ArchivedAgent) => {
@@ -155,7 +145,7 @@ export interface ArchivedAgentsMenu {
 
 /**
  * The workspace's archived agents as a page of a header menu: a row on the root, and a page with
- * the latest few and Show all. The page reads the host each time it opens.
+ * the latest few and Show all. The page reads the workspace's synced head.
  */
 export function useArchivedAgentsMenu(workspace: WorkspaceRef | null): ArchivedAgentsMenu {
   const { t } = useTranslation();

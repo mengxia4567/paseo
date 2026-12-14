@@ -32,20 +32,16 @@ export interface ArchivedWorkspace {
   agents: ArchivedWorkspaceAgent[];
 }
 
-/** One host's reply: its latest archives, cut at the limit asked for. */
-export interface HostArchive {
-  serverId: string;
-  workspaces: readonly ArchivedWorkspacePayload[];
-  hasMore: boolean;
-}
-
 export function latestArchiveFirst(left: ArchivedWorkspace, right: ArchivedWorkspace): number {
   return (
     right.archivedAt.getTime() - left.archivedAt.getTime() || left.key.localeCompare(right.key)
   );
 }
 
-function fromPayload(serverId: string, payload: ArchivedWorkspacePayload): ArchivedWorkspace {
+export function fromPayload(
+  serverId: string,
+  payload: ArchivedWorkspacePayload,
+): ArchivedWorkspace {
   return {
     key: `${serverId}:${payload.workspaceId}`,
     serverId,
@@ -58,18 +54,5 @@ function fromPayload(serverId: string, payload: ArchivedWorkspacePayload): Archi
     archiveTimestamp: payload.archivedAt,
     archivedAgentCount: payload.archivedAgentCount,
     agents: payload.agents,
-  };
-}
-
-export function mergeHostArchives(input: { hosts: readonly HostArchive[]; limit: number }): {
-  workspaces: ArchivedWorkspace[];
-  hasMore: boolean;
-} {
-  const all = input.hosts
-    .flatMap((host) => host.workspaces.map((payload) => fromPayload(host.serverId, payload)))
-    .sort(latestArchiveFirst);
-  return {
-    workspaces: all.slice(0, input.limit),
-    hasMore: all.length > input.limit || input.hosts.some((host) => host.hasMore),
   };
 }

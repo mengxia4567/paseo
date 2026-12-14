@@ -22,7 +22,10 @@ import type { AgentSkillSelection } from "@getpaseo/protocol/messages";
 import type { SpeechSettingsPatch } from "@getpaseo/protocol/speech/rpc-schemas";
 import { mergeSpeechSettingsPatch, type SpeechSettingsOwner } from "./speech/speech-settings.js";
 import { resolveDaemonToolsFromMutableConfig } from "./tools-config.js";
-import { isPersonalBuiltinPlugin } from "./plugins/builtin/index.js";
+import {
+  isPersonalBuiltinPlugin,
+  isRetiredPersonalBuiltinSource,
+} from "./plugins/builtin/index.js";
 
 export type { MutableDaemonConfig, MutableDaemonConfigPatch } from "@getpaseo/protocol/messages";
 
@@ -1109,7 +1112,10 @@ function enabledRequiredPluginIds(plugins: MutableDaemonConfig["plugins"]): stri
   return Object.entries(plugins ?? {})
     .filter(
       ([id, source]) =>
-        !isPersonalBuiltinPlugin(id) && source.enabled !== false && source.required === true,
+        !isPersonalBuiltinPlugin(id) &&
+        !isRetiredPersonalBuiltinSource(id, source.path) &&
+        source.enabled !== false &&
+        source.required === true,
     )
     .map(([pluginId]) => pluginId)
     .sort((left, right) => left.localeCompare(right));

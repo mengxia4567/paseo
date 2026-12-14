@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import type { StoredAgentRecord } from "./agent/agent-storage.js";
-import { listArchivedWorkspaces } from "./workspace-archive-list.js";
+import { listArchivedWorkspaces } from "./archive/internal/list.js";
 import {
   createPersistedProjectRecord,
   createPersistedWorkspaceRecord,

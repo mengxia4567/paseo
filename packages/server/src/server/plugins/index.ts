@@ -26,7 +26,11 @@ import { expandTilde } from "../../utils/path.js";
 import { runPluginBuild } from "./preparation.js";
 import { PluginRuntime, type PluginWorktreeManagerRuntime } from "./runtime.js";
 import type { PluginRuntimeSubscription } from "./runtime-subscription.js";
-import { BuiltinPluginLoader, type BuiltinPlugin } from "./builtin/index.js";
+import {
+  BuiltinPluginLoader,
+  isRetiredPersonalBuiltinSource,
+  type BuiltinPlugin,
+} from "./builtin/index.js";
 import type {
   PluginProviderInstallationMetadata,
   PluginProviderMetadata,
@@ -1316,7 +1320,10 @@ export class PluginService {
 
   private configuredSources(): Array<[string, PluginSource]> {
     const sources = this.configStore.get().plugins ?? {};
-    const configured = Object.entries(sources).filter(([id]) => !this.builtinPluginIds.has(id));
+    const configured = Object.entries(sources).filter(
+      ([id, source]) =>
+        !this.builtinPluginIds.has(id) && !isRetiredPersonalBuiltinSource(id, source.path),
+    );
     for (const [id, directory] of this.builtinPlugins.managed) {
       configured.push([id, this.managedBuiltinSource(id, directory, sources[id])]);
     }
@@ -1327,7 +1334,10 @@ export class PluginService {
     const source = this.configStore.get().plugins?.[pluginId];
     const directory = this.builtinPlugins.managed.get(pluginId);
     if (directory) return this.managedBuiltinSource(pluginId, directory, source);
-    return this.builtinPluginIds.has(pluginId) ? undefined : source;
+    return this.builtinPluginIds.has(pluginId) ||
+      (source && isRetiredPersonalBuiltinSource(pluginId, source.path))
+      ? undefined
+      : source;
   }
 
   private managedBuiltinSource(id: string, directory: string, source?: PluginSource): PluginSource {

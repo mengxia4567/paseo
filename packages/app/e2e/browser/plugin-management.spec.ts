@@ -230,8 +230,8 @@ async function openPluginPageFromSettings(page: Page, name: string): Promise<voi
 test("manages a bundled personal plugin without source actions", async ({ page }) => {
   const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
   const { config } = await client.getDaemonConfig();
-  const id = "chat-experience";
-  const name = "会话外观";
+  const id = "beautiful-chat";
+  const name = "Beautiful Chat";
   test.setTimeout(90_000);
   try {
     await client.patchDaemonConfig({ pluginsEnabled: true });
@@ -243,7 +243,7 @@ test("manages a bundled personal plugin without source actions", async ({ page }
     await turnPluginOn(page, name);
     await approveClientPluginsInUi(page, [id]);
     await openPluginPage(page, name, id);
-    const cards = page.getByRole("switch", { name: "会话外观布局" });
+    const cards = page.getByRole("switch", { name: "Assistant markdown" });
     await expect(cards).toBeChecked();
     await cards.click();
     await expect(cards).not.toBeChecked();

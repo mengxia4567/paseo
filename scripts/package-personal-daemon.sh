@@ -16,14 +16,16 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p "$stage/release/bin" "$stage/release/lib/node_modules" release-assets
-docker cp "$container:/usr/local/lib/node_modules/@getpaseo" "$stage/release/lib/node_modules/"
-ln -s ../lib/node_modules/@getpaseo/cli/bin/paseo "$stage/release/bin/paseo"
-entry="$stage/release/lib/node_modules/@getpaseo/server/dist/scripts/supervisor-entrypoint.js"
+mkdir -p "$stage/release/bin" "$stage/release/lib" release-assets
+docker cp "$container:/opt/paseo/." "$stage/release/lib/"
+ln -s ../lib/packages/cli/bin/paseo "$stage/release/bin/paseo"
+entry="$stage/release/lib/packages/server/dist/scripts/supervisor-entrypoint.js"
 node --check "$entry"
-"$stage/release/bin/paseo" --version
+test "$("$stage/release/bin/paseo" --version)" = "$version"
 
 port=26767
+mkdir -p "$stage/smoke-home"
+printf '%s\n' '{"version":1,"pluginsEnabled":true}' > "$stage/smoke-home/config.json"
 PASEO_HOME="$stage/smoke-home" PASEO_LISTEN="127.0.0.1:$port" \
   PASEO_PERSONAL_RELEASE="$version" PASEO_WEB_UI_ENABLED=true node "$entry" >"$stage/daemon.log" 2>&1 &
 daemon_pid=$!
@@ -36,4 +38,6 @@ curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$port/" |
   sed -n '1,12p' | grep -qiE '<!doctype html|<html'
 curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$port/paseo-web-release.json" |
   node -e 'process.exit(JSON.parse(require("node:fs").readFileSync(0, "utf8")).version === process.argv[1] ? 0 : 1)' "$version"
+"$stage/release/bin/paseo" --home "$stage/smoke-home" plugin enable beautiful-chat --json |
+  node -e 'const p = JSON.parse(require("node:fs").readFileSync(0, "utf8")); if (p.status !== "running") throw new Error(JSON.stringify(p));'
 tar -czf release-assets/Paseo-daemon-linux-x64.tar.gz -C "$stage/release" .
