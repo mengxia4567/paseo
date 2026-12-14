@@ -1022,7 +1022,7 @@ export function BeautifulChatSettingsPage({ theme }: PluginSurfaceProps) {
           <Section title="Timeline" tokens={tokens}>
             <MultiChoiceRow<CollapsibleToolGroup>
               title="Collapse when finished"
-              description="Fold the selected tool groups after completion. Failed calls and agent questions stay open, and each header still opens or closes its card."
+              description="Fold the selected tool groups after completion. Failed calls show their headers by default. Agent questions stay open. Select a card header to show or hide its details."
               values={preferences.collapseTools}
               options={TOOL_GROUP_OPTIONS}
               onChange={(values) =>

@@ -81,9 +81,10 @@ export function LiveToolCallRenderer({
   // A relayed `custom` message without a readable envelope reads as prose.
   const displayData: ToolCalloutData =
     calloutData.tool === "system" ? { ...calloutData, tool: "note" } : calloutData;
-  // Advisor notes open: a collapsed one says only "Advisor · 1 note".
+  // Open advisor notes by default so their feedback is visible.
   const isExpanded =
-    displayData.tool === "advisor" || toolCardStartsExpanded(displayData, preferences);
+    (displayData.tool === "advisor" && displayData.status !== "failed") ||
+    toolCardStartsExpanded(displayData, preferences);
 
   // Telemetry is a status line, not a call: no header, no body, no disclosure.
   if (calloutData.tool === "status" && calloutData.telemetry) {

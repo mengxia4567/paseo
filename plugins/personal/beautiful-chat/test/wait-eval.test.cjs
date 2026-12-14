@@ -314,6 +314,16 @@ test("toolCardStartsExpanded counts wait and evalData lines accurately", () => {
   assert.equal(toolCardStartsExpanded(longEval, prefs), false);
 });
 
+test("failed calls fold even when their group is open, while questions stay open", () => {
+  const prefs = { expandWhileRunning: true, collapseTools: [], collapseLineLimit: 50 };
+  const shell = { tool: "shell", command: "npm test" };
+
+  assert.equal(toolCardStartsExpanded({ ...shell, status: "running" }, prefs), true);
+  assert.equal(toolCardStartsExpanded({ ...shell, status: "failed" }, prefs), false);
+  assert.equal(toolCardStartsExpanded({ ...shell, status: "completed" }, prefs), true);
+  assert.equal(toolCardStartsExpanded({ tool: "ask", status: "failed" }, prefs), true);
+});
+
 test("isStandaloneWait renders live and bare interrupted waits as one card, and settled waits collapsible", () => {
   const { isStandaloneWait } = loadTs("client/components/wait-callout.tsx", {
     react: {},
@@ -343,6 +353,14 @@ test("isStandaloneWait renders live and bare interrupted waits as one card, and 
       false,
     ),
     true,
+  );
+  assert.equal(
+    isStandaloneWait(
+      { outcome: "waiting", summary: "Waiting for background work", jobs: [] },
+      false,
+      true,
+    ),
+    false,
   );
   assert.equal(
     isStandaloneWait(

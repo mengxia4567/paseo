@@ -50,14 +50,9 @@ function jobStatusTone(
  * outer tool-callout shell.
  */
 export function isStandaloneWait(data: WaitData, running: boolean, failed = false): boolean {
+  if (failed) return false;
   if (running || data.outcome === "waiting") return true;
-  return (
-    !failed &&
-    data.outcome === "interrupted" &&
-    data.jobs.length === 0 &&
-    !data.output &&
-    !data.notice
-  );
+  return data.outcome === "interrupted" && data.jobs.length === 0 && !data.output && !data.notice;
 }
 
 /**

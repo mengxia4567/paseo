@@ -70,6 +70,29 @@ const activities: ProviderTimelineItem[] = [
 const finalReply =
   "### 返回列表时已恢复滚动位置\n\n列表离开时记录位置，返回时等数据渲染完成再恢复。相关测试全部通过，共 8 项。\n\n```sh\nnpm test -- list-view\n```";
 
+const failedChecks = Array.from({ length: 6 }, (_, index) => `check-${index + 1}`);
+const liveChecks = ["live-default", "live-open", "live-closed"];
+const longOutput = Array.from({ length: 256 }, (_, index) => `失败输出第 ${index + 1} 行`).join(
+  "\n",
+);
+
+function checkCall(name: string, status: "running" | "failed"): ProviderTimelineItem {
+  return {
+    type: "tool_call",
+    id: name,
+    callId: name,
+    name: "Bash",
+    ...(status === "failed"
+      ? { status, error: { message: "等待列表数据超时" } }
+      : { status, error: null }),
+    detail: {
+      type: "shell",
+      command: `npm test -- ${name} --reporter verbose --testNamePattern "verify route restoration after returning to the list"`,
+      ...(status === "failed" ? { output: longOutput, exitCode: 2 } : {}),
+    },
+  };
+}
+
 export default function contribute(server: PluginServerContext) {
   server.registerProvider({
     id: "beautiful-chat-fixture",
@@ -81,7 +104,36 @@ export default function contribute(server: PluginServerContext) {
       ]);
       const listeners = new Set<(event: ProviderEvent) => void>();
       const emit = (event: ProviderEvent) => listeners.forEach((listener) => listener(event));
-      const pending = new Map<string, string>();
+      const pending = new Map<string, { turnId: string; finishLiveChecks?: () => void }>();
+      function pauseForPermission(
+        sessionId: string,
+        turnId: string,
+        item: (entry: ProviderTimelineItem) => void,
+        testLiveFailure: boolean,
+      ) {
+        const finishLiveChecks = testLiveFailure
+          ? () => liveChecks.forEach((name) => item(checkCall(name, "failed")))
+          : undefined;
+        if (testLiveFailure) {
+          for (const name of liveChecks) item(checkCall(name, "running"));
+        }
+        pending.set(sessionId, { turnId, finishLiveChecks });
+        emit({
+          type: "session.permission",
+          sessionId,
+          request: {
+            id: turnId,
+            name: "Bash",
+            kind: "tool",
+            title: "等待命令执行授权",
+            detail: { type: "shell", command: "npm test -- list-view" },
+            actions: [
+              { id: "allow", label: "允许", behavior: "allow" },
+              { id: "deny", label: "拒绝", behavior: "deny" },
+            ],
+          },
+        });
+      }
       return {
         version: 1,
         capabilities,
@@ -152,40 +204,14 @@ export default function contribute(server: PluginServerContext) {
               const empty = text.startsWith("无过程");
               if (!empty) {
                 for (const activity of activities.slice(0, -1)) item(activity);
-                if (text.startsWith("等待授权")) {
-                  pending.set(sessionId, turnId);
-                  emit({
-                    type: "session.permission",
-                    sessionId,
-                    request: {
-                      id: turnId,
-                      name: "Bash",
-                      kind: "tool",
-                      title: "等待命令执行授权",
-                      detail: { type: "shell", command: "npm test -- list-view" },
-                      actions: [
-                        { id: "allow", label: "允许", behavior: "allow" },
-                        { id: "deny", label: "拒绝", behavior: "deny" },
-                      ],
-                    },
-                  });
+                const testLiveFailure = text.startsWith("运行中转失败");
+                if (text.startsWith("等待授权") || testLiveFailure) {
+                  pauseForPermission(sessionId, turnId, item, testLiveFailure);
                   return;
                 }
-                if (text.startsWith("失败"))
-                  item({
-                    type: "tool_call",
-                    id: "failed",
-                    callId: "failed",
-                    name: "Bash",
-                    status: "failed",
-                    error: { message: "等待列表数据超时" },
-                    detail: {
-                      type: "shell",
-                      command: "npm test -- first-attempt",
-                      output: "等待列表数据超时",
-                      exitCode: 1,
-                    },
-                  });
+                if (text.startsWith("失败")) {
+                  for (const name of failedChecks) item(checkCall(name, "failed"));
+                }
                 item(activities.at(-1)!);
               }
               item({
@@ -202,10 +228,12 @@ export default function contribute(server: PluginServerContext) {
               });
             } else if (input.type === "session.permission") {
               const { sessionId, permissionId, response } = input;
-              if (pending.get(sessionId) !== permissionId) return;
+              const plan = pending.get(sessionId);
+              if (plan?.turnId !== permissionId) return;
               pending.delete(sessionId);
               emit({ type: "session.permission_resolved", sessionId, permissionId });
               const allowed = response.behavior === "allow";
+              if (allowed) plan.finishLiveChecks?.();
               emit({
                 type: "timeline.item",
                 sessionId,

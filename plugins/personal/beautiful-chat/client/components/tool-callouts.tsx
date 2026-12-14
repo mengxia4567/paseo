@@ -262,6 +262,9 @@ export function ToolCallout({ data, tokens, defaultExpanded = true, startedAt }:
           paddingVertical: 6,
           backgroundColor: tokens.surface1,
         },
+        failedHeader: {
+          minHeight: 44,
+        },
         headerLeft: {
           flexDirection: "row",
           alignItems: "center",
@@ -288,6 +291,7 @@ export function ToolCallout({ data, tokens, defaultExpanded = true, startedAt }:
         headerRight: {
           flexDirection: "row",
           alignItems: "center",
+          flexShrink: 0,
           gap: 6,
         },
         durationBadge: {
@@ -606,7 +610,12 @@ export function ToolCallout({ data, tokens, defaultExpanded = true, startedAt }:
       {...surfaceProps(frosted, glowing(tokens.isDark), selectionSurface)}
       style={styles.container}
     >
-      <Pressable onPress={() => setChosen(!expanded)} style={styles.header}>
+      <Pressable
+        accessibilityRole="button"
+        aria-expanded={expanded}
+        onPress={() => setChosen(!expanded)}
+        style={[styles.header, isFailed && styles.failedHeader]}
+      >
         <View style={styles.headerLeft}>
           {data.tool === "wait" ? (
             <AnimatedHourglass active={isRunning} size={13} color={iconColor} />

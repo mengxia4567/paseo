@@ -235,7 +235,7 @@ test.describe("Turn collapse", () => {
       const { config } = await client.getDaemonConfig();
       const id = "beautiful-chat";
       const fixture = "beautiful-chat-fixture";
-      const prompt = "修一下返回列表后滚动位置丢失的问题，再跑相关测试。";
+      const prompt = "失败后修复返回列表的滚动位置，再跑相关测试。";
       try {
         await client.patchDaemonConfig({ pluginsEnabled: true });
         await client.enablePlugin(id);
@@ -253,7 +253,9 @@ test.describe("Turn collapse", () => {
         await openAgentRoute(page, { ...workspace, agentId: agent.id });
         await approveClientPluginsInUi(page, [id]);
 
-        const reply = page.getByText("返回列表时已恢复滚动位置", { exact: true });
+        const reply = page
+          .getByText("返回列表时已恢复滚动位置", { exact: true })
+          .filter({ visible: true });
         const summary = page.getByTestId("turn-summary").last();
         const command = page.getByText("npm test -- list-view", { exact: true });
         for (const width of [1280, 390]) {
@@ -267,6 +269,49 @@ test.describe("Turn collapse", () => {
           await summary.click();
           await expect(reply).toBeVisible();
         }
+
+        const failedCards = page.getByRole("button", {
+          name: /npm test -- check-\d.*exit 2.*failed/,
+        });
+        const lastOutputLine = page.getByText(/失败输出第 256 行/);
+        for (const width of [1280, 390]) {
+          await page.setViewportSize({ width, height: 950 });
+          await expect(page.getByTestId("turn-summary").last()).toBeVisible();
+          await expect(reply).toBeVisible();
+          await expect(failedCards).toHaveCount(6);
+          await expect(failedCards.and(page.getByRole("button", { expanded: false }))).toHaveCount(
+            6,
+          );
+          await expect(lastOutputLine).toHaveCount(0);
+          const first = failedCards.first();
+          await first.scrollIntoViewIfNeeded();
+          const header = (await first.boundingBox())!;
+          const status = (await first.getByText("failed", { exact: true }).boundingBox())!;
+          expect(status.x + status.width).toBeLessThanOrEqual(header.x + header.width);
+          if (width === 1280) await first.press("Enter");
+          else await first.click();
+          await expect(first).toHaveAttribute("aria-expanded", "true");
+          await expect(lastOutputLine).toHaveCount(1);
+          await first.click();
+          await expect(lastOutputLine).toHaveCount(0);
+        }
+
+        await workspace.client.sendAgentMessage(agent.id, "运行中转失败时遵守手动选择");
+        const liveDefault = page.getByRole("button", { name: /npm test -- live-default/ });
+        const liveOpen = page.getByRole("button", { name: /npm test -- live-open/ });
+        const liveClosed = page.getByRole("button", { name: /npm test -- live-closed/ });
+        await expect(liveDefault).toHaveAttribute("aria-expanded", "true");
+        await expect(liveOpen).toHaveAttribute("aria-expanded", "true");
+        await liveOpen.click();
+        await liveOpen.click();
+        await liveClosed.click();
+        await expect(liveClosed).toHaveAttribute("aria-expanded", "false");
+        await page.getByTestId("permission-request-action-allow").click();
+        await expect(liveDefault).toHaveAttribute("aria-expanded", "false");
+        await expect(liveOpen).toHaveAttribute("aria-expanded", "true");
+        await expect(liveClosed).toHaveAttribute("aria-expanded", "false");
+        await expect(lastOutputLine).toHaveCount(1);
+
         await client.disablePlugin(id);
         await expect(page.getByTestId("user-message").last()).toBeVisible();
         await expect(page.getByTestId("assistant-message").last()).toBeVisible();
