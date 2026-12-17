@@ -1,10 +1,3 @@
-import { connectNewWorkspaceDaemonClient } from "../support/helpers/new-workspace";
-import { seedWorkspace } from "../support/helpers/seed-client";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { _electron as electron } from "@playwright/test";
-import { buildSeededHost } from "../support/helpers/daemon-registry";
-import { getServerId } from "../support/helpers/server-id";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import path from "node:path";
 import {
@@ -38,51 +31,6 @@ test.use({
         },
       },
     },
-  },
-});
-
-// Opt-in: reuse the same fixture and assertions in the actual Electron application.
-const realElectron = process.env.E2E_BEAUTIFUL_CHAT_ELECTRON === "1";
-const beautifulChatTest = test.extend({
-  page: async ({ page }, provide) => {
-    if (!realElectron) return provide(page);
-    const root = await mkdtemp(path.join(tmpdir(), "paseo-beautiful-chat-electron-"));
-    try {
-      const origin = `http://localhost:${process.env.E2E_METRO_PORT}`;
-      const desktop = await electron.launch({
-        args: ["--no-sandbox", path.resolve("../desktop")],
-        env: {
-          ...process.env,
-          EXPO_DEV_URL: origin,
-          PASEO_HOME: process.env.E2E_PASEO_HOME!,
-          PASEO_ELECTRON_USER_DATA_DIR: root,
-          PASEO_DISABLE_SINGLE_INSTANCE_LOCK: "1",
-          PASEO_ELECTRON_FLAGS: "--disable-gpu",
-        },
-      });
-      try {
-        const window = await desktop.firstWindow();
-        await window.route(/:(6767|6768)\b/, (route) => route.abort());
-        await window.routeWebSocket(/:(6767|6768)\b/, (ws) => ws.close());
-        const goto = window.goto.bind(window);
-        // Browser specs navigate relative to the Playwright base URL, which Electron lacks.
-        window.goto = (url, options) => goto(new URL(url, origin).href, options);
-        const resize = async (viewport: { width: number; height: number }) => {
-          const nativeWindow = await desktop.browserWindow(window);
-          await nativeWindow.evaluate(
-            (win, { width, height }) => win.setContentSize(width, height),
-            viewport,
-          );
-          await expect.poll(() => window.evaluate(() => innerWidth)).toBe(viewport.width);
-        };
-        window.setViewportSize = resize;
-        await provide(window);
-      } finally {
-        await desktop.close();
-      }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
   },
 });
 
@@ -208,123 +156,6 @@ async function expandAndCollapseLongPrompt(page: Page) {
 }
 
 test.describe("Turn collapse", () => {
-  beautifulChatTest(
-    "folds work rendered by the bundled Beautiful Chat plugin",
-    async ({ page }) => {
-      test.setTimeout(120_000);
-      if (realElectron) {
-        const host = buildSeededHost({
-          serverId: getServerId(),
-          endpoint: `127.0.0.1:${getE2EDaemonPort()}`,
-          nowIso: new Date().toISOString(),
-        });
-        await page.addInitScript((testHost) => {
-          localStorage.setItem("@paseo:daemon-registry", JSON.stringify([testHost]));
-          localStorage.setItem(
-            "@paseo:onboarding",
-            JSON.stringify({ completedAt: new Date(0).toISOString() }),
-          );
-        }, host);
-      }
-      await useChatDisplay(page, "collapseTurns");
-      const workspace = await seedWorkspace({
-        repoPrefix: "beautiful-chat-",
-        title: "Styled chat",
-      });
-      const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
-      const { config } = await client.getDaemonConfig();
-      const id = "beautiful-chat";
-      const fixture = "beautiful-chat-fixture";
-      const prompt = "失败后修复返回列表的滚动位置，再跑相关测试。";
-      try {
-        await client.patchDaemonConfig({ pluginsEnabled: true });
-        await client.enablePlugin(id);
-        await client.installDirectoryPlugin(path.resolve("e2e/support/fixtures/beautiful-chat"));
-        const agent = await workspace.client.createAgent({
-          provider: fixture,
-          model: "fixture",
-          title: "Styled turn",
-          cwd: workspace.repoPath,
-          workspaceId: workspace.workspaceId,
-          initialPrompt: prompt,
-        });
-        await workspace.client.waitForFinish(agent.id, 30_000);
-        await page.setViewportSize({ width: 1280, height: 950 });
-        await openAgentRoute(page, { ...workspace, agentId: agent.id });
-        await approveClientPluginsInUi(page, [id]);
-
-        const reply = page
-          .getByText("返回列表时已恢复滚动位置", { exact: true })
-          .filter({ visible: true });
-        const summary = page.getByTestId("turn-summary").last();
-        const command = page.getByText("npm test -- list-view", { exact: true });
-        for (const width of [1280, 390]) {
-          await page.setViewportSize({ width, height: 950 });
-          await expect(page.getByText(prompt, { exact: true })).toBeVisible();
-          await expect(page.getByRole("button", { name: "Copy prompt" })).toBeAttached();
-          await expect(reply).toBeVisible();
-          await expect(summary).toBeVisible();
-          await summary.click();
-          await expect(command).toBeVisible();
-          await summary.click();
-          await expect(reply).toBeVisible();
-        }
-
-        const failedCards = page.getByRole("button", {
-          name: /npm test -- check-\d.*exit 2.*failed/,
-        });
-        const lastOutputLine = page.getByText(/失败输出第 256 行/);
-        for (const width of [1280, 390]) {
-          await page.setViewportSize({ width, height: 950 });
-          await expect(page.getByTestId("turn-summary").last()).toBeVisible();
-          await expect(reply).toBeVisible();
-          await expect(failedCards).toHaveCount(6);
-          await expect(failedCards.and(page.getByRole("button", { expanded: false }))).toHaveCount(
-            6,
-          );
-          await expect(lastOutputLine).toHaveCount(0);
-          const first = failedCards.first();
-          await first.scrollIntoViewIfNeeded();
-          const header = (await first.boundingBox())!;
-          const status = (await first.getByText("failed", { exact: true }).boundingBox())!;
-          expect(status.x + status.width).toBeLessThanOrEqual(header.x + header.width);
-          if (width === 1280) await first.press("Enter");
-          else await first.click();
-          await expect(first).toHaveAttribute("aria-expanded", "true");
-          await expect(lastOutputLine).toHaveCount(1);
-          await first.click();
-          await expect(lastOutputLine).toHaveCount(0);
-        }
-
-        await workspace.client.sendAgentMessage(agent.id, "运行中转失败时遵守手动选择");
-        const liveDefault = page.getByRole("button", { name: /npm test -- live-default/ });
-        const liveOpen = page.getByRole("button", { name: /npm test -- live-open/ });
-        const liveClosed = page.getByRole("button", { name: /npm test -- live-closed/ });
-        await expect(liveDefault).toHaveAttribute("aria-expanded", "true");
-        await expect(liveOpen).toHaveAttribute("aria-expanded", "true");
-        await liveOpen.click();
-        await liveOpen.click();
-        await liveClosed.click();
-        await expect(liveClosed).toHaveAttribute("aria-expanded", "false");
-        await page.getByTestId("permission-request-action-allow").click();
-        await expect(liveDefault).toHaveAttribute("aria-expanded", "false");
-        await expect(liveOpen).toHaveAttribute("aria-expanded", "true");
-        await expect(liveClosed).toHaveAttribute("aria-expanded", "false");
-        await expect(lastOutputLine).toHaveCount(1);
-
-        await client.disablePlugin(id);
-        await expect(page.getByTestId("user-message").last()).toBeVisible();
-        await expect(page.getByTestId("assistant-message").last()).toBeVisible();
-      } finally {
-        await client.disablePlugin(id);
-        await client.removePlugin(fixture);
-        await client.patchDaemonConfig({ pluginsEnabled: config.pluginsEnabled ?? false });
-        await client.close();
-        await workspace.cleanup();
-      }
-    },
-  );
-
   test("folds work before a plugin-rendered reply and reopens it", async ({ page }, info) => {
     test.setTimeout(120_000);
     await useChatDisplay(page, "collapseTurns");
@@ -475,7 +306,9 @@ async function callPaseoToolAs(
   const mcp = new Client({ name: "turn-collapse-e2e", version: "1" });
   await mcp.connect(
     new StreamableHTTPClientTransport(
-      new URL(`http://127.0.0.1:${getE2EDaemonPort()}/mcp/agents?callerAgentId=${callerAgentId}`),
+      new URL(
+        `http://127.0.0.1:${getE2EDaemonPort()}/_internal/mcp/agents?callerAgentId=${callerAgentId}`,
+      ),
       { requestInit: getE2EMcpRequestInit() },
     ),
   );
@@ -488,7 +321,7 @@ async function callPaseoToolAs(
   }
 }
 
-test("a delegated child reports each turn end as a compact tool call until its own delegate is done", async ({
+test("a delegated child holds its compact finish notice until its own delegate settles", async ({
   page,
 }, testInfo) => {
   const frames: string[] = [];
@@ -523,17 +356,18 @@ test("a delegated child reports each turn end as a compact tool call until its o
     const notices = page.getByRole("button", { name: /^Agent .*Child/ });
     const finished = page.getByRole("button", { name: /^Agent finished.*Child/ });
 
-    // The child ended its turn while waiting on its delegate: the parent hears it now.
-    await expect(finished).toHaveCount(1, { timeout: 30_000 });
+    // While the child is idle waiting on its running delegate, no premature finish notice fires.
+    await parent.client.waitForAgentUpsert(childId, (agent) => agent.status === "idle");
     const delegate = await parent.client.waitForAgentUpsert(String(grandchild.agentId), () => true);
     expect(delegate.status, "the delegate must still be running").toBe("running");
+    await expect(finished).toHaveCount(0);
+
+    // Once the delegate finishes and the child's settled turn ends, one compact notice reaches the parent.
+    await expect(finished).toHaveCount(1, { timeout: 60_000 });
+    await expect(notices).toHaveCount(1);
     expect(
       childNoticeFrames().some((frame) => frame.includes("It still has agents it is waiting on.")),
-    ).toBe(true);
-
-    // The delegate reports to the child, and the child's settled turn reaches the parent.
-    await expect(finished).toHaveCount(2, { timeout: 60_000 });
-    await expect(notices).toHaveCount(2);
+    ).toBe(false);
     await expect(page.getByText(/still working/i)).toHaveCount(0);
     await expect(page.getByText(/Sent by/)).toHaveCount(0);
     await expect(page.getByText(/<agent-response>/)).toHaveCount(0);

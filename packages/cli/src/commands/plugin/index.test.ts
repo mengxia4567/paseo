@@ -428,7 +428,7 @@ describe("plugin require and unrequire commands", () => {
   it("does not make an optional built-in required offline", async () => {
     const home = await mkdtemp(path.join(tmpdir(), "paseo-plugin-offline-"));
     try {
-      const id = "beautiful-chat";
+      const id = "personal-sample";
       const source = { source: "directory", path: `builtin:${id}`, enabled: true };
       await writeFile(
         path.join(home, "config.json"),

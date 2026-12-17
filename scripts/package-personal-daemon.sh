@@ -38,6 +38,4 @@ curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$port/" |
   sed -n '1,12p' | grep -qiE '<!doctype html|<html'
 curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$port/paseo-web-release.json" |
   node -e 'process.exit(JSON.parse(require("node:fs").readFileSync(0, "utf8")).version === process.argv[1] ? 0 : 1)' "$version"
-"$stage/release/bin/paseo" --home "$stage/smoke-home" plugin enable beautiful-chat --json |
-  node -e 'const p = JSON.parse(require("node:fs").readFileSync(0, "utf8")); if (p.status !== "running") throw new Error(JSON.stringify(p));'
 tar -czf release-assets/Paseo-daemon-linux-x64.tar.gz -C "$stage/release" .

@@ -18,7 +18,7 @@ export interface MentionProjectInput {
 
 export interface MentionWorkspaceInput {
   id: string;
-  projectId: string;
+  projectId: string | null;
   title: string;
   background?: boolean;
   archiving?: boolean;
@@ -101,7 +101,7 @@ export function selectSessionMentionProject(
 /** Choosing a workspace only replaces the candidate scope. */
 export function selectSessionMentionWorkspace(
   state: SessionMentionPicker,
-  projectId: string,
+  projectId: string | null,
   workspaceId: string,
 ): SessionMentionPicker {
   return {

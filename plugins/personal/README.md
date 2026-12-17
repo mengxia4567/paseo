@@ -6,4 +6,4 @@ Keep the upstream license, source URL and pinned revision in the package. Record
 
 Run tests and type checks from the plugin directory. Run `npm run build:server` followed by `node --test scripts/builtin-plugins-dist.test.mjs` from the repository root to exercise the shipped directories. Check the built-in's enable, client approval, settings, reload and disable flows with a disposable daemon before pushing `custom`.
 
-- [Beautiful Chat](beautiful-chat/README.md) — timeline renderers and chat presentation settings.
+No personal built-in plugins are currently bundled.

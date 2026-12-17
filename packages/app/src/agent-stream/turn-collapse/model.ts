@@ -116,16 +116,7 @@ function summaryRow(
 }
 
 function staysVisibleWhenCollapsed(item: StreamItem): boolean {
-  const source = item.kind === "plugin" ? (item.source ?? item) : item;
-  return (
-    isTurnTrigger(source) ||
-    source.kind === "compaction" ||
-    source.kind === "provider_switch" ||
-    (source.kind === "notification" && source.level !== "info") ||
-    (source.kind === "tool_call" &&
-      source.payload.source === "agent" &&
-      source.payload.data.status === "failed")
-  );
+  return isTurnTrigger(item) || item.kind === "compaction" || item.kind === "provider_switch";
 }
 
 function findLastReplyIndex(tail: StreamItem[], start: number, end: number): number {
@@ -150,18 +141,12 @@ function collectCallIds(
 ): string[] {
   const ids = new Set<string>();
   for (const item of items) {
-    const source = item.kind === "plugin" ? item.source : item;
-    if (source?.kind !== "tool_call" && source?.kind !== "thought") continue;
+    if (item.kind !== "tool_call" && item.kind !== "thought") continue;
     if (isTurnTrigger(item)) continue;
     ids.add(item.id);
     for (const call of getGroupedCalls(item.id) ?? []) ids.add(call.id);
   }
   return [...ids];
-}
-
-function canHostTurn(item: StreamItem | undefined): item is StreamItem {
-  const source = item?.kind === "plugin" ? item.source : item;
-  return source?.kind === "user_message" || source?.kind === "tool_call";
 }
 
 /**
@@ -185,7 +170,7 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
   const flushRun = (runEnd: number) => {
     const host = tail[runStart - 1];
     const isClosed = runEnd < tail.length || !input.isLatestTurnOpen;
-    const hasHost = canHostTurn(host);
+    const hasHost = host && (host.kind === "user_message" || host.kind === "tool_call");
     if (hasHost && !isClosed) {
       liveTurn = {
         hostId: host.id,

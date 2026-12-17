@@ -31,23 +31,15 @@ function sourceToolCallTimelineItem(data: AgentToolCallData): ToolCallTimelineIt
   }
 }
 
-function sourceUserMessage(
-  item: Extract<StreamItem, { kind: "user_message" }>,
-): AgentTimelineItem | null {
-  // Timeline plugins cannot render the attachments or sender metadata of these rows.
-  if (item.images?.length || item.attachments?.length || item.sender) return null;
-  return {
-    type: "user_message",
-    text: item.text,
-    ...(item.messageId ? { messageId: item.messageId } : {}),
-    ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
-  };
-}
-
 function sourceTimelineItem(item: StreamItem): AgentTimelineItem | null {
   switch (item.kind) {
     case "user_message":
-      return sourceUserMessage(item);
+      return {
+        type: "user_message",
+        text: item.text,
+        ...(item.messageId ? { messageId: item.messageId } : {}),
+        ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
+      };
     case "assistant_message":
       return {
         type: "assistant_message",

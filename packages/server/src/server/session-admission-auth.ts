@@ -2,6 +2,7 @@ import { compare } from "bcryptjs";
 import type { WSHelloMessage } from "@getpaseo/protocol/messages";
 import { OWNER_PERMISSIONS } from "./authorization/index.js";
 import { matchesLocalCredential } from "./local-credential.js";
+
 import type { SessionAdmission } from "./websocket-server.js";
 
 export type AdmissionFailure = "password_required" | "incorrect_password" | "throttled";
@@ -11,7 +12,7 @@ type AdmissionResolution = { admission: SessionAdmission } | { rejection: Admiss
 export async function resolveSessionAdmission(input: {
   credential: WSHelloMessage["auth"];
   passwordHash: string | undefined;
-  localCredential: string | null;
+  localCredential?: string | null;
   verifyPassword?: (candidate: string) => Promise<{ ok: boolean; throttled: boolean }>;
 }): Promise<AdmissionResolution> {
   const { credential, passwordHash, localCredential, verifyPassword } = input;

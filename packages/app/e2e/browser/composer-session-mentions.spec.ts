@@ -178,9 +178,9 @@ test("mentions sessions by project and workspace on the current host", async ({
       await menu.getByText("Other project", { exact: true })[press]();
       await menu.getByText("Other chat", { exact: true })[press]();
       await menu.getByText("Other session", { exact: true })[press]();
-      const reference = page.getByRole("button", { name: "@Other session", exact: true });
+      const reference = page.getByTestId("composer-session-reference");
       await expect(reference).toContainText("Other project / Other chat");
-      await reference[press]();
+      await reference.getByRole("button", { name: "@Other session", exact: true })[press]();
       await expect(page).toHaveURL(new RegExp(`/workspace/${other.workspaceId}`));
       await expect(
         page.getByTestId("user-message").getByText("Context from the other project"),

@@ -73,7 +73,7 @@ describe("plugin protocol compatibility", () => {
       type: "plugin.list.response",
       payload: {
         requestId: "bundled",
-        plugins: [installed, { ...installed, id: "beautiful-chat", builtin: true }],
+        plugins: [installed, { ...installed, id: "personal-sample", builtin: true }],
       },
     };
     expect(SessionOutboundMessageSchema.parse(message)).toEqual(message);

@@ -93,7 +93,7 @@ type AgentAutocompleteOption =
   | (AutocompleteOption & { type: "mention_project"; projectId: string })
   | (AutocompleteOption & {
       type: "mention_workspace";
-      projectId: string;
+      projectId: string | null;
       workspaceId: string;
     })
   | (AutocompleteOption & {
@@ -660,7 +660,7 @@ function useWorkspaceMentionOptions(
         icon: "directory" as const,
       }));
     }
-    if (picker.panel === "workspaces" && picker.pendingProjectId) {
+    if (picker.panel === "workspaces") {
       const projectId = picker.pendingProjectId;
       return lists.workspaces.map((workspace) => ({
         type: "mention_workspace" as const,
@@ -721,7 +721,7 @@ function useWorkspaceMentionOptions(
     [setSearchQuery],
   );
   const chooseWorkspace = useCallback(
-    (projectId: string, nextWorkspaceId: string) => {
+    (projectId: string | null, nextWorkspaceId: string) => {
       setPicker((current) => selectSessionMentionWorkspace(current, projectId, nextWorkspaceId));
       setSearchQuery("");
     },
@@ -787,7 +787,7 @@ function applyFileMentionSelection(args: {
   onAutocompleteApplied?: () => void;
   onSelectSession?: (id: string, title: string, workspaceId: string) => void;
   chooseProject: (projectId: string) => void;
-  chooseWorkspace: (projectId: string, workspaceId: string) => void;
+  chooseWorkspace: (projectId: string | null, workspaceId: string) => void;
 }): void {
   const { selected, mention } = args;
   if (selected.type === "mention_project") {

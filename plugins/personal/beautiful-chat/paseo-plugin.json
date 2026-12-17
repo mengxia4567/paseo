@@ -1,9 +1,0 @@
-{
-  "id": "beautiful-chat",
-  "requirements": {
-    "paseo": ">=0.21.3"
-  },
-  "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]],
-  "name": "Beautiful Chat",
-  "description": "Chat timeline cards and presentation settings."
-}

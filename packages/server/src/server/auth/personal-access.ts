@@ -10,6 +10,7 @@ import type { DaemonDatabase, SchemaModule } from "../database/index.js";
 import { extractHttpBearerToken } from "../auth.js";
 import { isLoopbackRemoteAddress } from "../loopback-agent-endpoint.js";
 import { matchesLocalCredential } from "../local-credential.js";
+import { isOwnerSocket } from "../owner-ipc.js";
 import type { DaemonPasswordStore } from "./daemon-password-store.js";
 import {
   personalLoginCss,
@@ -427,6 +428,10 @@ export function createPersonalAccess(input: {
       const session = secure ? webSession(req) : null;
       if (req.path.startsWith(`${PREFIX}/`)) {
         handleAuthRoute(req, res, session, secure);
+        return;
+      }
+      if (isOwnerSocket(req.socket)) {
+        next();
         return;
       }
       if (session && (req.method === "GET" || req.method === "HEAD" || origin === publicOrigin)) {

@@ -9,11 +9,7 @@ import {
   type PluginLogEntry,
 } from "@getpaseo/protocol/messages";
 import { readDaemonInstance } from "@getpaseo/server/daemon-control";
-import {
-  isPersonalBuiltinPlugin,
-  readPersistedConfig,
-  savePersistedConfig,
-} from "@getpaseo/server/configuration";
+import { readPersistedConfig, savePersistedConfig } from "@getpaseo/server/configuration";
 import {
   formatPluginSourceReference,
   parsePluginSourceReference,
@@ -242,13 +238,13 @@ export async function runPluginSetRequiredCommand(
       throw new Error("Daemon is running; omit --offline to update the running daemon.");
     }
     PluginIdSchema.parse(pluginId);
-    if (required && isPersonalBuiltinPlugin(pluginId)) {
-      throw new Error(`Built-in plugin "${pluginId}" cannot be marked as required`);
-    }
     const persisted = readPersistedConfig(home);
     const source = persisted.plugins?.[pluginId];
     if (!source) {
       throw new Error(`Plugin is not configured: ${pluginId}`);
+    }
+    if (required && source.path === `builtin:${pluginId}`) {
+      throw new Error(`Built-in plugin "${pluginId}" cannot be marked as required`);
     }
     const { required: _ignored, ...rest } = source;
     const nextSource = required ? { ...rest, required: true } : rest;

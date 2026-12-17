@@ -93,30 +93,6 @@ describe("collapseTurns", () => {
     expect([...expanded.nestedItemIds]).toEqual(["acknowledgment", "call"]);
   });
 
-  it("folds work after a plugin-rendered user prompt and leaves warning cards visible", () => {
-    const prompt = { ...pluginReply("prompt"), source: user("prompt") };
-    const command = { ...pluginReply("call"), source: shell("call") };
-    const notice: StreamItem = {
-      kind: "notification",
-      sourceType: "notification",
-      id: "warning",
-      level: "warning",
-      message: "warning",
-      timestamp: at,
-    };
-    const warning = { ...pluginReply("warning"), source: notice };
-    const final = pluginReply("final");
-    const result = collapse([prompt, command, warning, final]);
-    expect(result.tail.map((row) => row.kind)).toEqual([
-      "plugin",
-      "turn_summary",
-      "plugin",
-      "plugin",
-    ]);
-    expect(result.tail.slice(-2)).toEqual([warning, final]);
-    expect(result.hostIdByHiddenRowId.get(command.id)).toBe(prompt.id);
-  });
-
   it("folds intermediate plugin replies even without tool calls", () => {
     const result = collapse([user("prompt"), pluginReply("intermediate"), pluginReply("final")]);
     expect(ids(result.tail)).toEqual(["prompt", "turn-summary:prompt", "math/final/0"]);
