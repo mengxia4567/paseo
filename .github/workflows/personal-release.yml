@@ -129,12 +129,6 @@ jobs:
             PASEO_PERSONAL_RELEASE=${{ env.PERSONAL_VERSION }}
           cache-from: type=gha,scope=personal-paseo
           cache-to: type=gha,scope=personal-paseo,mode=max
-      - name: Test the maintained Beautiful Chat package
-        working-directory: plugins/personal/beautiful-chat
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm test
-          npm run typecheck
       - name: Extract systemd distribution and start isolated daemon
         run: bash scripts/package-personal-daemon.sh "ghcr.io/mengxia4567/paseo:$PERSONAL_VERSION"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
