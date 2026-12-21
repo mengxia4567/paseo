@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 
 import type { StoredAgentRecord } from "./agent/agent-storage.js";
+import { createTempDirSync } from "../test-utils/temp-dir.js";
 import {
   ArchivedWorkspaceDeleteConflictError,
   deleteArchivedWorkspace,
@@ -13,14 +13,6 @@ import {
   createPersistedWorkspaceRecord,
   type PersistedWorkspaceRecord,
 } from "./workspace-registry.js";
-
-const cleanupPaths: string[] = [];
-
-afterEach(() => {
-  for (const target of cleanupPaths.splice(0)) {
-    rmSync(target, { recursive: true, force: true });
-  }
-});
 
 const ARCHIVED_AT = "2026-12-09T08:00:00.000Z";
 
@@ -119,8 +111,7 @@ function createHarness(input: {
 }
 
 function createDisk(): { directory: string; marker: string } {
-  const directory = mkdtempSync(path.join(tmpdir(), "archived-workspace-delete-"));
-  cleanupPaths.push(directory);
+  const directory = createTempDirSync("archived-workspace-delete-");
   const marker = path.join(directory, "keep.txt");
   writeFileSync(marker, "untouched\n");
   return { directory, marker };

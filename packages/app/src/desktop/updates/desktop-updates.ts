@@ -31,6 +31,12 @@ export interface DesktopAppUpdateInstallResult {
   errorMessage?: string | null;
 }
 
+export interface DesktopAppUpdateCancelResult {
+  cancelled: boolean;
+}
+
+export const DESKTOP_UPDATE_DOWNLOAD_CANCELLED_MESSAGE = "Update download cancelled.";
+
 export interface DesktopRuntimeInfo {
   appVersion: string | null;
   runningUnderARM64Translation: boolean;
@@ -69,7 +75,8 @@ export interface LocalDaemonVersionResult {
   error: string | null;
 }
 
-const RELEASE_DOWNLOAD_BASE_URL = "https://github.com/getpaseo/paseo/releases/download";
+const RELEASES_BASE_URL = "https://github.com/getpaseo/paseo/releases";
+const RELEASE_DOWNLOAD_BASE_URL = `${RELEASES_BASE_URL}/download`;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -191,6 +198,24 @@ export async function subscribeDesktopAppUpdateDownloadProgress(
   });
 }
 
+export async function cancelDesktopAppUpdateDownload(): Promise<DesktopAppUpdateCancelResult> {
+  const result = await invokeDesktopCommand<unknown>("cancel_app_update_download");
+  if (!isRecord(result) || typeof result.cancelled !== "boolean") {
+    throw new Error("Unexpected response while cancelling desktop update download.");
+  }
+  return { cancelled: result.cancelled };
+}
+
+export function isDesktopAppUpdateDownloadCancelled(
+  result: Pick<DesktopAppUpdateInstallResult, "installed" | "message" | "errorMessage">,
+): boolean {
+  return (
+    result.installed !== true &&
+    !result.errorMessage &&
+    result.message === DESKTOP_UPDATE_DOWNLOAD_CANCELLED_MESSAGE
+  );
+}
+
 export async function installDesktopAppUpdate({
   releaseChannel,
 }: {
@@ -257,12 +282,20 @@ export function formatVersionWithPrefix(version: string | null | undefined): str
 
 export function buildMacAppleSiliconDownloadUrl(version: string | null | undefined): string | null {
   const normalizedVersion = normalizeVersionForComparison(version);
-  // Nightlies have no version tag; the download page links the newest one.
+  // Older Nightly releases are pruned, so leave Nightlies to the download page.
   if (!normalizedVersion || isNightlyVersion(normalizedVersion)) {
     return null;
   }
 
   return `${RELEASE_DOWNLOAD_BASE_URL}/v${normalizedVersion}/Paseo-${normalizedVersion}-arm64.dmg`;
+}
+
+export function buildNightlyChangesUrl(appVersion: string | null | undefined): string {
+  const normalizedVersion = normalizeVersionForComparison(appVersion);
+  if (normalizedVersion && isNightlyVersion(normalizedVersion)) {
+    return `${RELEASES_BASE_URL}/tag/v${normalizedVersion}`;
+  }
+  return RELEASES_BASE_URL;
 }
 
 export function buildDaemonUpdateDiagnostics(result: LocalDaemonUpdateResult): string {

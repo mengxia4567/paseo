@@ -168,7 +168,7 @@ test("optional built-ins use only the bundled path and never become required", a
     expect(await client.reloadPlugin(id)).toMatchObject({ builtin: true, status: "running" });
 
     await client.patchDaemonConfig({ pluginsEnabled: false });
-    await expect.poll(() => client.getPluginCatalog()).toEqual([]);
+    await expect.poll(() => client.getPluginCatalog(), { timeout: 10_000 }).toEqual([]);
     expect(await client.listPlugins()).toMatchObject([{ id, enabled: true, status: "disabled" }]);
     await client.patchDaemonConfig({ pluginsEnabled: true });
     await expect

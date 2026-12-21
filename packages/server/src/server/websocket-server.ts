@@ -186,7 +186,6 @@ import {
   WEB_LOGIN_REQUIRED_MESSAGE,
   type PersonalAccess,
 } from "./auth/personal-access.js";
-import { matchesLocalCredential } from "./local-credential.js";
 import { isOwnerSocket } from "./owner-ipc.js";
 import { resolveSessionAdmission } from "./session-admission-auth.js";
 import {
@@ -252,6 +251,12 @@ interface SocketDetachDetails {
   error?: Error;
 }
 
+interface ProtectedSocketAuth {
+  kind: "client";
+  verify: PersonalAccess["verifyClientPassword"];
+  request: IncomingMessage;
+}
+
 interface PendingConnection {
   connectionLogger: pino.Logger;
   helloTimeout: ReturnType<typeof setTimeout> | null;
@@ -260,10 +265,6 @@ interface PendingConnection {
   authenticating: boolean;
   protectedAuth?: ProtectedSocketAuth;
 }
-
-type ProtectedSocketAuth =
-  | { kind: "client"; verify: PersonalAccess["verifyClientPassword"]; request: IncomingMessage }
-  | { kind: "local" };
 
 interface WebSocketConnectionIdentity {
   connectionId: string;
@@ -382,7 +383,13 @@ function createFallbackWorkspaceGitService(): WorkspaceGitService {
     registerWorkspace: () => ({
       unsubscribe: () => {},
     }),
+    observeForge: () => ({
+      unsubscribe: () => {},
+    }),
     onSnapshotUpdated: () => ({
+      unsubscribe: () => {},
+    }),
+    onSnapshotInvalidated: () => ({
       unsubscribe: () => {},
     }),
     getCheckout: async (cwd: string) => ({
@@ -420,10 +427,12 @@ function createFallbackWorkspaceGitService(): WorkspaceGitService {
     }),
     scheduleRefreshForCwd: () => {},
     onWorkspaceStateMayHaveChanged: () => {},
+    markUnwatchedStateStale: () => {},
     invalidateForge: () => {},
     getMetrics: () => ({
       workspaceTargetCount: 0,
       workspaceListenerCount: 0,
+      forgeListenerCount: 0,
       repositoryTargetCount: 0,
       repositoryWorkspaceLinkCount: 0,
       workingTreeWatchTargetCount: 0,
@@ -826,7 +835,6 @@ export class VoiceAssistantWebSocketServer {
     return createToolHosts(this.connectedHosts, permissions);
   }
   private readonly passwordStore: DaemonPasswordStore;
-  private readonly credentialSource: DaemonAuthConfig | undefined;
   private readonly worktreesRoot: string | undefined;
   private readonly daemonConfigStore: DaemonConfigStore;
   private readonly pushNotifications: PushNotifications;
@@ -875,6 +883,7 @@ export class VoiceAssistantWebSocketServer {
   private unsubscribeDaemonConfigChange: (() => void) | null = null;
   private unsubscribePasswordChange: (() => void) | null = null;
   private unsubscribeTerminalActivity: (() => void) | null = null;
+  private unsubscribeWorkspaceMutations: (() => void) | null = null;
   private readonly browserToolsBroker: BrowserToolsBroker | null;
   private readonly hubRelationships: HubRelationshipManagement | null;
   private connectionLifecycle: "starting" | "accepting" | "stopping" = "accepting";
@@ -1051,7 +1060,6 @@ export class VoiceAssistantWebSocketServer {
           ...(batch.uploadedImagesByMessageId.size > 0
             ? { uploadedImagesByMessageId: batch.uploadedImagesByMessageId }
             : {}),
-          publishPromptBeforeTurnStart: true,
           activeTurnBehavior: batch.activeTurnBehavior,
           idleOnly: batch.idleOnly,
           admit: batch.admit,
@@ -1101,6 +1109,7 @@ export class VoiceAssistantWebSocketServer {
     );
     this.projectRegistry = projectRegistry ?? createNoopProjectRegistry();
     this.workspaceRegistry = workspaceRegistry ?? createNoopWorkspaceRegistry();
+    this.unsubscribeWorkspaceMutations = this.forgetSetupOfInactiveWorkspaces();
     this.archiveHeads = createArchiveHeads({
       workspaceRegistry: this.workspaceRegistry,
       projectRegistry: this.projectRegistry,
@@ -1132,13 +1141,12 @@ export class VoiceAssistantWebSocketServer {
     this.workspaceAutoName = workspaceAutoName;
     this.downloadTokenStore = downloadTokenStore;
     this.paseoHome = paseoHome;
-    this.connectedHosts = new ConnectedHosts(paseoHome, {
-      serverId,
-      label: getHostName(),
-      version: this.daemonVersion,
+    this.connectedHosts = new ConnectedHosts({
+      home: paseoHome,
+      self: { serverId, label: getHostName(), version: this.daemonVersion },
+      logger: logger.child({ module: "connected-hosts" }),
     });
     this.passwordStore = this.resolvePasswordStore(auth, daemonConfigStore);
-    this.credentialSource = auth;
     this.daemonConfigStore = daemonConfigStore;
     this.unsubscribePasswordChange = this.bindPasswordReloadListener();
     this.mcpBaseUrl = mcpBaseUrl;
@@ -1301,7 +1309,9 @@ export class VoiceAssistantWebSocketServer {
         if (admission.kind === "web-login-required") {
           // Send only a close frame, without attaching a session or any RPC handlers.
           ws.close(WEB_LOGIN_REQUIRED_CLOSE_CODE, WEB_LOGIN_REQUIRED_MESSAGE);
-        } else if (admission.kind === "web") {
+          return;
+        }
+        if (admission.kind === "web") {
           const unwatch = personalAccess.watch(admission.session, () => {
             const sessionId = this.sessions.get(socket)?.session.getSessionId();
             if (sessionId) this.networkTunnel.revokeSession(sessionId);
@@ -1312,15 +1322,20 @@ export class VoiceAssistantWebSocketServer {
             ...OWNER_SESSION_ADMISSION,
             authMethod: "header_bearer",
           }).catch(() => ws.terminate());
-        } else {
-          const protectedAuth: ProtectedSocketAuth =
-            admission.kind === "local"
-              ? { kind: "local" }
-              : { kind: "client", verify: personalAccess.verifyClientPassword, request };
-          void this.attachAuthenticatedSocket(socket, request, protectedAuth).catch(() =>
-            ws.terminate(),
-          );
+          return;
         }
+        if (admission.kind === "local") {
+          void this.attachAuthenticatedSocket(socket, request).catch(() => ws.terminate());
+          return;
+        }
+        const protectedAuth: ProtectedSocketAuth = {
+          kind: "client",
+          verify: personalAccess.verifyClientPassword,
+          request,
+        };
+        void this.attachAuthenticatedSocket(socket, request, protectedAuth).catch(() =>
+          ws.terminate(),
+        );
         return;
       }
       void this.attachAuthenticatedSocket(socket, request);
@@ -1420,12 +1435,11 @@ export class VoiceAssistantWebSocketServer {
       let preAdmitted: SessionAdmission | null = null;
       if (isOwnerSocket(request.socket)) {
         preAdmitted = { ...OWNER_SESSION_ADMISSION, authMethod: "local_credential" };
-      } else if (password && hasHeaderCredential && protectedAuth?.kind !== "local") {
+      } else if (password && hasHeaderCredential) {
         const requestMetadata = extractSocketRequestMetadata(request);
-        const verification =
-          protectedAuth?.kind === "client"
-            ? await protectedAuth.verify(request, token)
-            : await this.passwordStore.verify(token);
+        const verification = protectedAuth
+          ? await protectedAuth.verify(protectedAuth.request, token)
+          : await this.passwordStore.verify(token);
         if (!verification.ok) {
           if (verification.throttled) {
             this.logger.warn(
@@ -1611,6 +1625,17 @@ export class VoiceAssistantWebSocketServer {
     }
   }
 
+  /** An archived or removed workspace keeps no setup snapshot in daemon memory. */
+  private forgetSetupOfInactiveWorkspaces(): (() => void) | null {
+    return (
+      this.workspaceRegistry.subscribeToMutations?.((mutation) => {
+        if (mutation.kind === "archive" || mutation.kind === "remove") {
+          this.workspaceSetupObservation.remove(mutation.workspaceId);
+        }
+      }) ?? null
+    );
+  }
+
   public async close(): Promise<void> {
     this.prepareForShutdown();
     this.networkTunnel.close();
@@ -1627,6 +1652,8 @@ export class VoiceAssistantWebSocketServer {
     this.unsubscribePasswordChange = null;
     this.unsubscribeTerminalActivity?.();
     this.unsubscribeTerminalActivity = null;
+    this.unsubscribeWorkspaceMutations?.();
+    this.unsubscribeWorkspaceMutations = null;
     if (this.runtimeMetricsInterval) {
       clearInterval(this.runtimeMetricsInterval);
       this.runtimeMetricsInterval = null;
@@ -1997,7 +2024,7 @@ export class VoiceAssistantWebSocketServer {
       identity,
       admission,
       authenticating: false,
-      protectedAuth,
+      ...(protectedAuth ? { protectedAuth } : {}),
     };
     const timeout = setTimeout(() => {
       if (this.pendingConnections.get(ws) !== pending) {
@@ -2499,12 +2526,22 @@ export class VoiceAssistantWebSocketServer {
     if (pending.admission) return true;
     try {
       const versionBefore = this.passwordStore.getVersion();
-      const passwordHash = this.passwordStore.getPasswordHash();
-      const resolved = await this.resolveDirectHelloAdmission(
-        message.auth,
-        passwordHash,
-        pending.protectedAuth,
-      );
+      const protectedAuth = pending.protectedAuth;
+      if (protectedAuth && message.auth?.kind === "localCredential") {
+        this.clearPendingConnection(ws);
+        await this.rejectHello(ws, message, {
+          reason: "incorrect_password",
+          accepts: ["password"],
+        });
+        return false;
+      }
+      const resolved = await resolveSessionAdmission({
+        credential: message.auth,
+        passwordHash: this.passwordStore.getPasswordHash(),
+        verifyPassword: protectedAuth
+          ? (candidate) => protectedAuth.verify(protectedAuth.request, candidate)
+          : (candidate) => this.passwordStore.verify(candidate),
+      });
       if (this.pendingConnections.get(ws) !== pending) return false;
       if ("rejection" in resolved) {
         this.clearPendingConnection(ws);
@@ -2544,38 +2581,6 @@ export class VoiceAssistantWebSocketServer {
       }
       return false;
     }
-  }
-
-  private resolveDirectHelloAdmission(
-    credential: WSHelloMessage["auth"],
-    passwordHash: string | undefined,
-    protectedAuth?: ProtectedSocketAuth,
-  ): ReturnType<typeof resolveSessionAdmission> {
-    const localCredential = this.credentialSource?.localCredential?.() ?? null;
-    // Upstream admits a matching localCredential on every transport: it is a filesystem-protected
-    // secret. Personal Web pairing narrows that further. A Web client is never admitted by the
-    // local credential; a loopback socket serves only that credential, so the deployment's
-    // password cannot stand in for it.
-    if (protectedAuth?.kind === "client" && credential?.kind === "localCredential") {
-      return Promise.resolve({ rejection: "incorrect_password" });
-    }
-    if (
-      protectedAuth?.kind === "local" &&
-      (credential?.kind !== "localCredential" ||
-        !localCredential ||
-        !matchesLocalCredential(localCredential, credential.token))
-    ) {
-      return Promise.resolve({ rejection: "incorrect_password" });
-    }
-    return resolveSessionAdmission({
-      credential,
-      passwordHash,
-      localCredential,
-      verifyPassword:
-        protectedAuth?.kind === "client"
-          ? (candidate) => protectedAuth.verify(protectedAuth.request, candidate)
-          : (candidate) => this.passwordStore.verify(candidate),
-    });
   }
 
   private closeThrottledHello(ws: WebSocketLike): void {
@@ -2986,6 +2991,10 @@ export class VoiceAssistantWebSocketServer {
         projectlessWorkspaces: true,
         // COMPAT(workspaceArchiveWarnings): added in v0.22.0, remove gate after 2027-06-15.
         workspaceArchiveWarnings: true,
+        // COMPAT(unarchiveAgent): added in v0.23.0, remove gate after 2027-06-16.
+        unarchiveAgent: true,
+        // COMPAT(providerSubagentArchive): added in v0.23.0, remove gate after 2027-06-16.
+        providerSubagentArchive: true,
       },
     };
   }
@@ -3534,8 +3543,6 @@ export class VoiceAssistantWebSocketServer {
     this.socketIdentities.delete(ws);
     this.applicationSocketLease.release(ws);
 
-    // A secondary tunnel is authenticated by its own single-use ticket, issued
-    // only over an admitted session. It still passes the deployment gate above.
     const redeemed = this.networkTunnel.redeemTicket(message.ticket);
     if (!redeemed) {
       pending.connectionLogger.warn("Rejected tunnel_hello with invalid or expired ticket");

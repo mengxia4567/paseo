@@ -4,28 +4,25 @@ import { app, ipcMain, powerMonitor } from "electron";
 import log from "electron-log/main";
 import {
   resolvePaseoHome,
-  startDaemonInstance,
-  DaemonInstanceError,
-  stopDaemonInstance,
   readDaemonInstance,
   isSameDaemonInstance,
   type DaemonInstance,
-} from "@getpaseo/server/daemon-control";
+} from "@getpaseo/server/daemon-files";
 import {
   createDesktopAttachmentManager,
   type DesktopAttachmentManager,
 } from "../features/attachments.js";
+import type { stopDaemonInstance } from "@getpaseo/server/daemon-control";
+import type { AppUpdateCheckIntent, AppReleaseChannel } from "../features/app-update-types.js";
 import {
-  checkForAppUpdate,
-  downloadAndInstallUpdate,
-  type AppUpdateCheckIntent,
-  type AppReleaseChannel,
-} from "../features/auto-updater.js";
-import {
-  checkPersonalMacAppUpdate,
-  downloadAndInstallPersonalMacAppUpdate,
-  isPersonalMacVersion,
-} from "../features/personal-mac-updater.js";
+  cancelDesktopAppUpdateDownload,
+  checkDesktopAppUpdate,
+  installDesktopAppUpdate,
+} from "../features/app-update-router.js";
+
+function loadDaemonControl() {
+  return import("@getpaseo/server/daemon-control");
+}
 import {
   getBundledCliShimPath,
   getCliInstallStatus,
@@ -303,6 +300,7 @@ async function startDaemon(): Promise<DesktopDaemonStatus> {
     }
   }
 
+  const { startDaemonInstance, DaemonInstanceError } = await loadDaemonControl();
   const home = getPaseoHome();
   const invocation = createNodeEntrypointInvocation({
     entrypoint: resolveDaemonRunnerEntrypoint(),
@@ -394,7 +392,7 @@ export interface StopCapturedDaemonInput {
 
 /** Stops the supervisor desktop captured, keeping its terminals when asked and supported. */
 export async function stopCapturedDaemon(input: StopCapturedDaemonInput): Promise<void> {
-  const stopInstance = input.stopInstance ?? stopDaemonInstance;
+  const stopInstance = input.stopInstance ?? (await loadDaemonControl()).stopDaemonInstance;
   const runCliJson = input.runCliJson ?? runExternalCliJsonCommand;
   const logLifecycle = input.log ?? logDesktopDaemonLifecycle;
   const stop = (keep: boolean) =>
@@ -556,33 +554,24 @@ export function createDaemonCommandHandlers(options?: {
     },
     check_app_update: async (args) => {
       const currentVersion = resolveDesktopAppVersion();
-      if (isPersonalMacVersion(currentVersion)) {
-        return checkPersonalMacAppUpdate(currentVersion);
-      }
-      const releaseChannel = await resolveRequestedReleaseChannel(args);
-      const intent = parseAppUpdateCheckIntent(args);
-      return checkForAppUpdate({
+      return checkDesktopAppUpdate({
         currentVersion,
-        releaseChannel,
-        intent,
+        getReleaseChannel: () => resolveRequestedReleaseChannel(args),
+        intent: parseAppUpdateCheckIntent(args),
       });
     },
     install_app_update: async (args) => {
       const currentVersion = resolveDesktopAppVersion();
-      if (isPersonalMacVersion(currentVersion)) {
-        return downloadAndInstallPersonalMacAppUpdate({
-          currentVersion,
-          onBeforeQuit: async () => {
-            await stopDesktopDaemon("app_update");
-          },
-        });
-      }
-      return downloadAndInstallUpdate(
-        { currentVersion, releaseChannel: await resolveRequestedReleaseChannel(args) },
-        async () => {
+      return installDesktopAppUpdate({
+        currentVersion,
+        getReleaseChannel: () => resolveRequestedReleaseChannel(args),
+        onBeforeQuit: async () => {
           await stopDesktopDaemon("app_update");
         },
-      );
+      });
+    },
+    cancel_app_update_download: async () => {
+      return cancelDesktopAppUpdateDownload(resolveDesktopAppVersion());
     },
     get_local_daemon_version: () => getLocalDaemonVersion(),
     install_cli: () => installCli(),

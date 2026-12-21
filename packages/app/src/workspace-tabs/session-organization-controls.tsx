@@ -316,7 +316,7 @@ export function SessionGroupChip({
         </ContextMenuContent>
       </ContextMenu>
       <View
-        style={[styles.runningCount, { width: sessionGroupStatusWidth(group.members.length) }]}
+        style={[styles.runningCount, { width: sessionGroupStatusWidth(options.length) }]}
         aria-hidden
         testID={`session-group-running-${group.id}`}
       >

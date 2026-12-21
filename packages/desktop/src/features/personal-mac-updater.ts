@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { constants, createWriteStream, existsSync } from "node:fs";
+import { constants, createWriteStream, existsSync, type WriteStream } from "node:fs";
 import { access, chmod, mkdir, rm, writeFile } from "node:fs/promises";
+import type { ClientRequest, IncomingMessage } from "node:http";
 import https from "node:https";
 import path from "node:path";
 import { app } from "electron";
@@ -17,16 +18,18 @@ import {
   lipoArchForNodeArch,
   resolveMacBundlePath,
 } from "./personal-mac-install.js";
-import {
-  checkPersonalMacRelease,
-  parsePersonalReleaseVersion,
-  type PersonalMacUpdate,
-} from "./personal-mac-release.js";
+import { checkPersonalMacRelease, type PersonalMacUpdate } from "./personal-mac-release.js";
+
+export { isPersonalMacVersion } from "./personal-mac-release.js";
 
 const DOWNLOAD_TIMEOUT_MS = 120_000;
+let activeDownloadController: AbortController | null = null;
 
-export function isPersonalMacVersion(version: string): boolean {
-  return process.platform === "darwin" && parsePersonalReleaseVersion(version) !== null;
+export function cancelPersonalMacAppUpdateDownload(): boolean {
+  const controller = activeDownloadController;
+  if (!controller || controller.signal.aborted) return false;
+  controller.abort();
+  return true;
 }
 
 export async function checkPersonalMacAppUpdate(
@@ -52,38 +55,73 @@ function resolveDownloadTimeout(): number {
   return DOWNLOAD_TIMEOUT_MS;
 }
 
+function createAbortError(): Error {
+  const error = new Error("Update download cancelled");
+  error.name = "AbortError";
+  return error;
+}
+
 function downloadFile({
   url,
   destination,
   expectedSize,
   version,
+  signal,
 }: {
   url: string;
   destination: string;
   expectedSize: number;
   version: string;
+  signal?: AbortSignal;
 }): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = createHash("sha256");
     const startedAt = Date.now();
     let transferred = 0;
     let settled = false;
+    let activeRequest: ClientRequest | null = null;
+    let activeResponse: IncomingMessage | null = null;
+    let activeOutput: WriteStream | null = null;
+
+    const cleanup = () => {
+      signal?.removeEventListener("abort", onAbort);
+    };
 
     const fail = (error: unknown) => {
       if (settled) return;
       settled = true;
+      cleanup();
+      activeResponse?.destroy();
+      activeOutput?.destroy();
+      activeRequest?.destroy();
       reject(error);
     };
 
+    const onAbort = () => fail(createAbortError());
+
+    if (signal?.aborted) {
+      fail(createAbortError());
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+
     const request = (target: string, redirects = 0) => {
+      if (settled) return;
       const req = https.get(
         target,
         { headers: { "User-Agent": "Paseo-Personal-Mac-Updater" } },
         (response) => {
+          if (settled) {
+            response.destroy();
+            return;
+          }
+          activeRequest = null;
+          activeResponse = response;
           const status = response.statusCode ?? 0;
           const location = response.headers.location;
           if (status >= 300 && status < 400 && location) {
             response.resume();
+            activeResponse = null;
             if (redirects >= 5) {
               fail(new Error("Too many redirects while downloading the update"));
               return;
@@ -93,15 +131,18 @@ function downloadFile({
           }
           if (status !== 200) {
             response.resume();
+            activeResponse = null;
             fail(new Error(`Update download failed: ${status}`));
             return;
           }
 
           const total = Number(response.headers["content-length"]) || expectedSize;
           const output = createWriteStream(destination, { mode: 0o600 });
+          activeOutput = output;
           output.on("error", fail);
           response.on("error", fail);
           response.on("data", (chunk: Buffer) => {
+            if (settled) return;
             transferred += chunk.length;
             hash.update(chunk);
             const elapsedSeconds = Math.max((Date.now() - startedAt) / 1000, 0.001);
@@ -125,11 +166,15 @@ function downloadFile({
               return;
             }
             settled = true;
+            cleanup();
+            activeResponse = null;
+            activeOutput = null;
             resolve(hash.digest("hex"));
           });
           response.pipe(output);
         },
       );
+      activeRequest = req;
       req.setTimeout(resolveDownloadTimeout(), () => {
         req.destroy(new Error("Timed out while downloading the update"));
       });
@@ -207,7 +252,10 @@ async function verifyStagedApp({
   await runCommand("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath]);
 }
 
-async function stageDownloadedUpdate(update: PersonalMacUpdate): Promise<{
+async function stageDownloadedUpdate(
+  update: PersonalMacUpdate,
+  signal?: AbortSignal,
+): Promise<{
   stageRoot: string;
   stagedApp: string;
 }> {
@@ -225,6 +273,7 @@ async function stageDownloadedUpdate(update: PersonalMacUpdate): Promise<{
       destination: archivePath,
       expectedSize: update.size,
       version: update.version,
+      signal,
     });
     if (sha256 !== update.sha256) {
       throw new Error("Downloaded update failed SHA-256 verification");
@@ -246,9 +295,11 @@ async function stageDownloadedUpdate(update: PersonalMacUpdate): Promise<{
 export async function downloadAndInstallPersonalMacAppUpdate({
   currentVersion,
   onBeforeQuit,
+  signal,
 }: {
   currentVersion: string;
   onBeforeQuit?: () => Promise<void>;
+  signal?: AbortSignal;
 }): Promise<AppUpdateInstallResult> {
   if (!app.isPackaged) {
     return {
@@ -261,22 +312,39 @@ export async function downloadAndInstallPersonalMacAppUpdate({
     throw new Error(`Unsupported macOS architecture: ${process.arch}`);
   }
 
-  const update = await checkPersonalMacRelease({ currentVersion, arch: process.arch });
-  if (!update) {
-    return { installed: false, version: currentVersion, message: "No update available." };
+  const controller = new AbortController();
+  const abortFromCaller = () => controller.abort();
+  if (signal?.aborted) {
+    controller.abort();
+  } else {
+    signal?.addEventListener("abort", abortFromCaller, { once: true });
   }
+  activeDownloadController?.abort();
+  activeDownloadController = controller;
+  const isCancelled = () => controller.signal.aborted || (signal?.aborted ?? false);
 
-  broadcastDownloadProgress({
-    version: update.version,
-    percent: 0,
-    transferred: 0,
-    total: update.size,
-    bytesPerSecond: 0,
-  });
   let pendingStageRoot: string | null = null;
   try {
-    const { stageRoot, stagedApp } = await stageDownloadedUpdate(update);
+    if (isCancelled()) throw createAbortError();
+    const update = await checkPersonalMacRelease({ currentVersion, arch: process.arch });
+    if (isCancelled()) throw createAbortError();
+    if (!update) {
+      return { installed: false, version: currentVersion, message: "No update available." };
+    }
+
+    broadcastDownloadProgress({
+      version: update.version,
+      percent: 0,
+      transferred: 0,
+      total: update.size,
+      bytesPerSecond: 0,
+    });
+    const { stageRoot, stagedApp } = await stageDownloadedUpdate(update, controller.signal);
     pendingStageRoot = stageRoot;
+    // Cancellation only applies to downloading and verifying the archive.
+    if (activeDownloadController === controller) activeDownloadController = null;
+    if (isCancelled()) throw createAbortError();
+
     const targetApp = resolveMacBundlePath(process.execPath);
     await access(path.dirname(targetApp), constants.W_OK);
 
@@ -313,6 +381,13 @@ export async function downloadAndInstallPersonalMacAppUpdate({
       await rm(pendingStageRoot, { force: true, recursive: true }).catch(() => undefined);
     }
     broadcastDownloadProgress(null);
+    if (isCancelled()) {
+      return {
+        installed: false,
+        version: currentVersion,
+        message: "Update download cancelled.",
+      };
+    }
     const message = error instanceof Error ? error.message : String(error);
     log.error("[personal-mac-updater] update failed", { error: message });
     return {
@@ -321,5 +396,8 @@ export async function downloadAndInstallPersonalMacAppUpdate({
       message,
       errorMessage: message,
     };
+  } finally {
+    signal?.removeEventListener("abort", abortFromCaller);
+    if (activeDownloadController === controller) activeDownloadController = null;
   }
 }

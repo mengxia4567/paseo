@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import {
+  cancelDesktopAppUpdateDownload,
   checkDesktopAppUpdate,
   formatVersionWithPrefix,
   installDesktopAppUpdate,
@@ -35,6 +36,7 @@ function getSharedDesktopAppUpdater(): DesktopAppUpdater {
       port: {
         checkDesktopAppUpdate,
         installDesktopAppUpdate,
+        cancelDesktopAppUpdateDownload,
       },
       now: () => Date.now(),
       reportInstallError: (report) => {
@@ -98,6 +100,7 @@ export interface UseDesktopAppUpdaterReturn {
     silent?: boolean;
   }) => Promise<DesktopAppUpdateCheckResult | null>;
   installUpdate: () => Promise<DesktopAppUpdateInstallResult | null>;
+  cancelDownload: () => Promise<boolean>;
 }
 
 export function useDesktopAppUpdater(): UseDesktopAppUpdaterReturn {
@@ -138,6 +141,13 @@ export function useDesktopAppUpdater(): UseDesktopAppUpdaterReturn {
     }
     return updater.installUpdate({ releaseChannel });
   }, [isDesktopApp, releaseChannel, updater]);
+
+  const cancelDownload = useCallback(async () => {
+    if (!isDesktopApp) {
+      return false;
+    }
+    return updater.cancelDownload();
+  }, [isDesktopApp, updater]);
 
   useEffect(() => {
     if (!isDesktopApp) {
@@ -189,5 +199,6 @@ export function useDesktopAppUpdater(): UseDesktopAppUpdaterReturn {
     isInstalling: snapshot.isInstalling,
     checkForUpdates,
     installUpdate,
+    cancelDownload,
   };
 }

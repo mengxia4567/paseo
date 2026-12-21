@@ -229,32 +229,9 @@ describe("agent MCP caller resolver", () => {
       }),
     ).toEqual({ kind: "throttled" });
   });
-
-  test("authenticates a matching local credential as owner", async () => {
-    const localCredential = "local-cred-token-xyz789";
-    expect(
-      await resolveAgentMcpCaller({
-        authorizationHeader: `Bearer ${localCredential}`,
-        queryCallerAgentId: "agent-2",
-        resolveAgentToken,
-        localCredential,
-        passwordHash: CORRECT_PASSWORD_HASH,
-      }),
-    ).toEqual({ kind: "owner", callerAgentId: "agent-2" });
-  });
 });
 
 describe("hello admission", () => {
-  test("admits a matching localCredential as local_credential", async () => {
-    expect(
-      await resolveSessionAdmission({
-        credential: { kind: "localCredential", token: "current" },
-        passwordHash: CORRECT_PASSWORD_HASH,
-        localCredential: "current",
-      }),
-    ).toMatchObject({ admission: { principalId: "owner", authMethod: "local_credential" } });
-  });
-
   test("admits a stale local credential as unprotected when no password is configured", async () => {
     expect(
       await resolveSessionAdmission({

@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { isIP } from "node:net";
@@ -9,7 +9,6 @@ import { z } from "zod";
 import type { DaemonDatabase, SchemaModule } from "../database/index.js";
 import { extractHttpBearerToken } from "../auth.js";
 import { isLoopbackRemoteAddress } from "../loopback-agent-endpoint.js";
-import { matchesLocalCredential } from "../local-credential.js";
 import { isOwnerSocket } from "../owner-ipc.js";
 import type { DaemonPasswordStore } from "./daemon-password-store.js";
 import {
@@ -90,6 +89,12 @@ function digest(value: string): string {
   return createHash("sha256").update(value).digest("base64url");
 }
 
+function safeEqual(left: string, right: string): boolean {
+  const leftBytes = Buffer.from(left);
+  const rightBytes = Buffer.from(right);
+  return leftBytes.length === rightBytes.length && timingSafeEqual(leftBytes, rightBytes);
+}
+
 function sourceBucket(value: string | undefined): string {
   if (!value) return "unknown";
   const address = value.split("%")[0];
@@ -133,7 +138,6 @@ function isLocalRequest(req: IncomingMessage): boolean {
 export function createPersonalAccess(input: {
   settings: Settings;
   database: DaemonDatabase;
-  localCredential: () => string | null;
   passwordStore: DaemonPasswordStore;
   trustProxy: (address: string, index: number) => boolean;
 }) {
@@ -282,7 +286,7 @@ export function createPersonalAccess(input: {
     } finally {
       activeWebChecks--;
     }
-    if (!valid || !matchesLocalCredential(digest(web.username), digest(body.data.username))) {
+    if (!valid || !safeEqual(digest(web.username), digest(body.data.username))) {
       if (reservation.remaining === 0) rejectWithRetry(res, reservation.window);
       else res.status(401).json({ error: "Invalid credentials", remaining: reservation.remaining });
       return;
@@ -403,9 +407,17 @@ export function createPersonalAccess(input: {
     if (!/^\/api(?:\/|$)/i.test(req.path)) return null;
     const token = extractHttpBearerToken(req.headers.authorization);
     if (!token) return null;
-    const local = input.localCredential();
-    if (isLocalRequest(req) && local && matchesLocalCredential(local, token)) return true;
     const origin = req.headers.origin;
+    // Direct loopback TCP still requires the daemon password, as in official daemon auth.
+    if (isLocalRequest(req)) {
+      const verification = await verifyClientPassword(req, token);
+      if (verification.ok) return true;
+      if (verification.throttled) {
+        rejectWithRetry(res, ("retry" in verification ? verification.retry : undefined) ?? 1000);
+        return false;
+      }
+      return null;
+    }
     if (!secure || (origin && origin !== "paseo://app")) return null;
     if (!isActivated()) {
       res.status(403).json({ error: WEB_LOGIN_REQUIRED_MESSAGE });
@@ -423,15 +435,15 @@ export function createPersonalAccess(input: {
   const middleware: express.RequestHandler = async (req, res, next) => {
     res.set("Cache-Control", "no-store");
     try {
+      if (isOwnerSocket(req.socket)) {
+        next();
+        return;
+      }
       const secure = isSecure(req);
       const origin = req.headers.origin;
       const session = secure ? webSession(req) : null;
       if (req.path.startsWith(`${PREFIX}/`)) {
         handleAuthRoute(req, res, session, secure);
-        return;
-      }
-      if (isOwnerSocket(req.socket)) {
-        next();
         return;
       }
       if (session && (req.method === "GET" || req.method === "HEAD" || origin === publicOrigin)) {
@@ -472,7 +484,9 @@ export function createPersonalAccess(input: {
     middleware,
     clientOrigins,
     upgrade(req: IncomingMessage): UpgradeAccess | null {
-      if (isLocalRequest(req)) return { kind: "local" };
+      if (isOwnerSocket(req.socket)) return { kind: "local" };
+      // Direct loopback TCP follows the daemon password requirement, not Web activation.
+      if (isLocalRequest(req)) return { kind: "client" };
       if (!isSecure(req)) return null;
       const session = webSession(req);
       if (session) return { kind: "web", session };

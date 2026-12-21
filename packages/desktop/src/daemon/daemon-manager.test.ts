@@ -15,6 +15,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   paseoHome: "",
+  appVersion: "1.2.3",
   settingsError: null as Error | null,
   settings: {
     releaseChannel: "stable" as "stable" | "nightly",
@@ -31,6 +32,9 @@ const mocks = vi.hoisted(() => ({
   },
   checkForAppUpdate: vi.fn(),
   downloadAndInstallUpdate: vi.fn(),
+  checkPersonalMacAppUpdate: vi.fn(),
+  downloadAndInstallPersonalMacAppUpdate: vi.fn(),
+  cancelPersonalMacAppUpdateDownload: vi.fn(),
   runExternalCliJsonCommand: vi.fn(),
   runExternalCliTextCommand: vi.fn(),
   createNodeEntrypointInvocation: vi.fn(() => ({
@@ -48,7 +52,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("electron", () => ({
   app: {
     getPath: vi.fn(() => mocks.paseoHome),
-    getVersion: vi.fn(() => "1.2.3"),
+    getVersion: vi.fn(() => mocks.appVersion),
     isPackaged: true,
   },
   autoUpdater: undefined,
@@ -71,7 +75,6 @@ vi.mock("electron-log/main", () => ({
 
 vi.mock("@getpaseo/server/daemon-control", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  resolvePaseoHome: () => mocks.paseoHome,
   spawnProcess: mocks.spawnProcess,
 }));
 
@@ -102,6 +105,13 @@ vi.mock("../features/auto-updater.js", async (importOriginal) => ({
   downloadAndInstallUpdate: mocks.downloadAndInstallUpdate,
 }));
 
+vi.mock("../features/personal-mac-updater.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  checkPersonalMacAppUpdate: mocks.checkPersonalMacAppUpdate,
+  downloadAndInstallPersonalMacAppUpdate: mocks.downloadAndInstallPersonalMacAppUpdate,
+  cancelPersonalMacAppUpdateDownload: mocks.cancelPersonalMacAppUpdateDownload,
+}));
+
 vi.mock("./cli/external.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   runExternalCliJsonCommand: mocks.runExternalCliJsonCommand,
@@ -110,14 +120,22 @@ vi.mock("./cli/external.js", async (importOriginal) => ({
 
 describe("daemon-manager commands", () => {
   let fixtureRoot: string;
+  let originalPaseoHome: string | undefined;
 
   beforeEach(() => {
     fixtureRoot = mkdtempSync(path.join(tmpdir(), "paseo daemon manager "));
+    originalPaseoHome = process.env.PASEO_HOME;
     mocks.paseoHome = path.join(fixtureRoot, "home");
+    process.env.PASEO_HOME = mocks.paseoHome;
     mocks.appLogPath = path.join(fixtureRoot, "main.log");
+    mocks.appVersion = "1.2.3";
+    mocks.settingsError = null;
     mocks.settings = DEFAULT_DESKTOP_SETTINGS;
     mocks.checkForAppUpdate.mockReset();
     mocks.downloadAndInstallUpdate.mockReset();
+    mocks.checkPersonalMacAppUpdate.mockReset();
+    mocks.downloadAndInstallPersonalMacAppUpdate.mockReset();
+    mocks.cancelPersonalMacAppUpdateDownload.mockReset();
     mocks.runExternalCliJsonCommand.mockReset();
     mocks.runExternalCliTextCommand.mockReset();
     mocks.createNodeEntrypointInvocation.mockReset();
@@ -130,6 +148,11 @@ describe("daemon-manager commands", () => {
   });
 
   afterEach(() => {
+    if (originalPaseoHome === undefined) {
+      delete process.env.PASEO_HOME;
+    } else {
+      process.env.PASEO_HOME = originalPaseoHome;
+    }
     rmSync(fixtureRoot, { recursive: true, force: true });
   });
 
@@ -253,9 +276,52 @@ describe("daemon-manager commands", () => {
         { currentVersion: "1.2.3", releaseChannel: "stable" },
         expect.any(Function),
       );
+
+      await expect(createDaemonCommandHandlers().cancel_app_update_download({})).resolves.toEqual({
+        cancelled: false,
+      });
     } finally {
       mocks.settingsError = null;
       consoleWarn.mockRestore();
+    }
+  }, 15_000);
+
+  it("routes personal Mac versions to the personal updater and cancels its download", async () => {
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+    mocks.appVersion = "0.22.1-mx.7";
+    mocks.checkPersonalMacAppUpdate.mockResolvedValue({
+      hasUpdate: true,
+      readyToInstall: false,
+      downloading: false,
+      currentVersion: "0.22.1-mx.7",
+      latestVersion: "0.22.1-mx.8",
+      body: null,
+      date: null,
+      errorMessage: null,
+    });
+    mocks.downloadAndInstallPersonalMacAppUpdate.mockResolvedValue({
+      installed: false,
+      version: "0.22.1-mx.7",
+      message: "Update download cancelled.",
+    });
+    mocks.cancelPersonalMacAppUpdateDownload.mockReturnValue(true);
+    try {
+      const handlers = createDaemonCommandHandlers();
+      await handlers.check_app_update({ intent: "manual", releaseChannel: "nightly" });
+      expect(mocks.checkPersonalMacAppUpdate).toHaveBeenCalledWith("0.22.1-mx.7");
+      expect(mocks.checkForAppUpdate).not.toHaveBeenCalled();
+
+      await handlers.install_app_update({});
+      expect(mocks.downloadAndInstallPersonalMacAppUpdate).toHaveBeenCalledWith({
+        currentVersion: "0.22.1-mx.7",
+        onBeforeQuit: expect.any(Function),
+      });
+      expect(mocks.downloadAndInstallUpdate).not.toHaveBeenCalled();
+
+      await expect(handlers.cancel_app_update_download({})).resolves.toEqual({ cancelled: true });
+      expect(mocks.cancelPersonalMacAppUpdateDownload).toHaveBeenCalledTimes(1);
+    } finally {
+      platform.mockRestore();
     }
   });
 });

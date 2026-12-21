@@ -7,6 +7,7 @@ import { Session as InspectorSession } from "node:inspector/promises";
 import type { HeapProfiler } from "node:inspector";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
+import { removeTempDir } from "../../test-utils/temp-dir.js";
 import { AgentStorage, type StoredAgentRecord } from "./agent-storage.js";
 import { buildConfigOverrides, buildSessionConfig } from "../persistence-hooks.js";
 import type { ManagedAgent } from "./agent-manager.js";
@@ -271,7 +272,7 @@ describe("AgentStorage", () => {
     await expect(storage.remove(record.id, { requireDiskRemoval: true })).rejects.toThrow();
     expect(await storage.get(record.id)).toMatchObject(record);
 
-    await fs.rmdir(recordPath);
+    await removeTempDir(recordPath);
     await fs.rename(`${recordPath}.saved`, recordPath);
     await storage.remove(record.id, { requireDiskRemoval: true });
     const reloaded = new AgentStorage(storagePath, createTestLogger());

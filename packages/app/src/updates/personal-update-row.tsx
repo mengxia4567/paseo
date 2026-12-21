@@ -1,5 +1,7 @@
 import { useCallback, useRef, useState } from "react";
+import { View } from "react-native";
 import { useTranslation } from "react-i18next";
+import { StyleSheet } from "react-native-unistyles";
 import { SettingsRow } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,7 +16,7 @@ type Update = (PersonalUpdate & { platform: "web" }) | (AndroidUpdate & { platfo
 type UpdateState =
   | { status: "idle" | "checking" | "current" | "checkError" }
   | { status: "available"; update: Update }
-  | { status: "downloading"; percent: number }
+  | { status: "downloading"; percent: number; update: AndroidUpdate }
   | {
       status: "downloadError" | "ready" | "permission" | "installing" | "installError";
       update: AndroidUpdate;
@@ -30,6 +32,7 @@ export function PersonalUpdateRow({
   const { t } = useTranslation();
   const [state, setState] = useState<UpdateState>({ status: "idle" });
   const busy = useRef(false);
+  const downloadGeneration = useRef(0);
 
   const check = useCallback(async () => {
     setState({ status: "checking" });
@@ -45,16 +48,35 @@ export function PersonalUpdateRow({
   }, [build, platform]);
 
   const download = useCallback(async (update: AndroidUpdate) => {
-    setState({ status: "downloading", percent: 0 });
+    const generation = ++downloadGeneration.current;
+    setState({ status: "downloading", percent: 0, update });
     try {
       const { downloadAndroidUpdate } = await import("./android-install");
-      await downloadAndroidUpdate(update, (percent) =>
-        setState({ status: "downloading", percent }),
-      );
+      await downloadAndroidUpdate(update, (percent) => {
+        if (downloadGeneration.current !== generation) return;
+        setState({ status: "downloading", percent, update });
+      });
+      if (downloadGeneration.current !== generation) return;
       setState({ status: "ready", update });
-    } catch {
+    } catch (error) {
+      if (downloadGeneration.current !== generation) return;
+      if (error instanceof Error && error.name === "AndroidUpdateCancelledError") {
+        setState({ status: "available", update: { ...update, platform: "android" } });
+        return;
+      }
       setState({ status: "downloadError", update });
     }
+  }, []);
+
+  const cancelDownload = useCallback(async () => {
+    downloadGeneration.current += 1;
+    const { cancelAndroidUpdate } = await import("./android-install");
+    await cancelAndroidUpdate();
+    setState((current) =>
+      current.status === "downloading"
+        ? { status: "available", update: { ...current.update, platform: "android" } }
+        : current,
+    );
   }, []);
 
   const install = useCallback(async (update: AndroidUpdate) => {
@@ -69,6 +91,10 @@ export function PersonalUpdateRow({
   }, []);
 
   const pressAction = useCallback(async () => {
+    if (state.status === "downloading") {
+      await cancelDownload();
+      return;
+    }
     if (busy.current) return;
     busy.current = true;
     try {
@@ -94,7 +120,7 @@ export function PersonalUpdateRow({
     } finally {
       busy.current = false;
     }
-  }, [check, download, install, state]);
+  }, [cancelDownload, check, download, install, state]);
 
   let hint: string | undefined;
   let label = t("settings.about.personalUpdates.check");
@@ -120,7 +146,8 @@ export function PersonalUpdateRow({
           : t("settings.about.updates.download");
       break;
     case "downloading":
-      label = t("settings.about.personalUpdates.progress", { percent: state.percent });
+      hint = t("settings.about.personalUpdates.progress", { percent: state.percent });
+      label = t("settings.about.updates.downloading");
       disabled = true;
       break;
     case "downloadError":
@@ -150,9 +177,28 @@ export function PersonalUpdateRow({
       error={failed ? hint : undefined}
       testID="personal-update-row"
     >
-      <Button variant="secondary" disabled={disabled} onPress={pressAction}>
-        {label}
-      </Button>
+      <View style={styles.actions}>
+        {state.status === "downloading" ? (
+          <Button variant="secondary" onPress={cancelDownload} testID="personal-update-cancel">
+            {t("settings.about.personalUpdates.cancel")}
+          </Button>
+        ) : null}
+        <Button
+          variant="secondary"
+          disabled={disabled}
+          onPress={pressAction}
+          testID="personal-update-action"
+        >
+          {label}
+        </Button>
+      </View>
     </SettingsRow>
   );
 }
+
+const styles = StyleSheet.create({
+  actions: {
+    flexDirection: "row",
+    gap: 8,
+  },
+});

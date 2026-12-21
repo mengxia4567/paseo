@@ -426,6 +426,87 @@ describe("desktop app updater — install", () => {
     expect(updater.getSnapshot().status).toBe("installed");
   });
 
+  it("restores the available update when a personal download is cancelled", async () => {
+    const { updater, port } = createUpdater();
+    port.nextCheckResult(
+      buildFakeCheckResult({
+        hasUpdate: true,
+        readyToInstall: false,
+        downloading: false,
+        latestVersion: "0.22.1-mx.8",
+      }),
+    );
+    await updater.checkForUpdates({ releaseChannel: "stable" });
+    updater.setDownloadProgress({
+      version: "0.22.1-mx.8",
+      percent: 42,
+      transferred: 42,
+      total: 100,
+      bytesPerSecond: 10,
+    });
+
+    let resolveInstall!: (result: ReturnType<typeof buildFakeInstallResult>) => void;
+    port.installDesktopAppUpdate = async (input) => {
+      port.recordedInstalls.push(input);
+      return new Promise((resolve) => {
+        resolveInstall = resolve;
+      });
+    };
+    port.nextCancelResult(true);
+
+    const pending = updater.installUpdate({ releaseChannel: "stable" });
+    expect(updater.getSnapshot().status).toBe("installing");
+    await expect(updater.cancelDownload()).resolves.toBe(true);
+    expect(port.recordedCancels).toBe(1);
+
+    updater.setDownloadProgress(null);
+    resolveInstall(
+      buildFakeInstallResult({
+        installed: false,
+        version: "0.22.1-mx.7",
+        message: "Update download cancelled.",
+      }),
+    );
+    await pending;
+
+    expect(updater.getSnapshot()).toMatchObject({
+      status: "available",
+      availableUpdate: { latestVersion: "0.22.1-mx.8", hasUpdate: true },
+      downloadProgress: null,
+      errorMessage: null,
+      installMessage: null,
+      isInstalling: false,
+    });
+  });
+
+  it("does not call cancel when no install is in progress", async () => {
+    const { updater, port } = createUpdater();
+    port.nextCancelResult(true);
+
+    await expect(updater.cancelDownload()).resolves.toBe(false);
+    expect(port.recordedCancels).toBe(0);
+  });
+
+  it("keeps installing when cancel reports that nothing was cancelled", async () => {
+    const { updater, port } = createUpdater();
+    let resolveInstall!: (result: ReturnType<typeof buildFakeInstallResult>) => void;
+    port.installDesktopAppUpdate = async (input) => {
+      port.recordedInstalls.push(input);
+      return new Promise((resolve) => {
+        resolveInstall = resolve;
+      });
+    };
+    port.nextCancelResult(false);
+
+    const pending = updater.installUpdate({ releaseChannel: "stable" });
+    await expect(updater.cancelDownload()).resolves.toBe(false);
+    expect(updater.getSnapshot().status).toBe("installing");
+
+    resolveInstall(buildFakeInstallResult({ installed: true }));
+    await pending;
+    expect(updater.getSnapshot().status).toBe("installed");
+  });
+
   it("reports the install error and moves to 'error' when the install throws", async () => {
     const { updater, port, reportedInstallErrors } = createUpdater();
     const error = new Error("install failed");

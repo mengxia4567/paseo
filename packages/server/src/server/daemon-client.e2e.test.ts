@@ -320,16 +320,18 @@ test("DaemonClient uploads a >24 MiB multi-photo batch sequentially with support
     expect(createBlocks.filter((block) => block.type === "image")).toHaveLength(1);
 
     // Security invariant: reject paths outside paseoHome/uploads.
+    const outsideImage = path.join(daemon.paseoHome, "outside-upload.png");
+    writeFileSync(outsideImage, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     await expect(
       client.sendAgentMessage(agent.id, "Leak secret", {
         attachments: [
           {
             type: "uploaded_file",
             id: "evil",
-            fileName: "local-credential",
+            fileName: "outside-upload.png",
             mimeType: "image/png",
             size: 32,
-            path: path.join(daemon.paseoHome, "local-credential"),
+            path: outsideImage,
             role: "image",
           },
         ],

@@ -1,9 +1,10 @@
-import type {
-  DesktopAppUpdateCheckResult,
-  DesktopAppUpdateCheckIntent,
-  DesktopAppUpdateDownloadProgress,
-  DesktopAppUpdateInstallResult,
-  DesktopReleaseChannel,
+import {
+  isDesktopAppUpdateDownloadCancelled,
+  type DesktopAppUpdateCheckResult,
+  type DesktopAppUpdateCheckIntent,
+  type DesktopAppUpdateDownloadProgress,
+  type DesktopAppUpdateInstallResult,
+  type DesktopReleaseChannel,
 } from "@/desktop/updates/desktop-updates";
 import { i18n } from "@/i18n/i18next";
 
@@ -38,6 +39,7 @@ export interface DesktopAppUpdaterPort {
   installDesktopAppUpdate(input: {
     releaseChannel: DesktopReleaseChannel;
   }): Promise<DesktopAppUpdateInstallResult>;
+  cancelDesktopAppUpdateDownload?(): Promise<{ cancelled: boolean }>;
 }
 
 export interface DesktopAppUpdaterErrorReport {
@@ -64,6 +66,7 @@ export interface DesktopAppUpdater {
   installUpdate(options: {
     releaseChannel: DesktopReleaseChannel;
   }): Promise<DesktopAppUpdateInstallResult | null>;
+  cancelDownload(): Promise<boolean>;
 }
 
 interface InternalState {
@@ -400,6 +403,18 @@ export function createDesktopAppUpdater(deps: DesktopAppUpdaterDeps): DesktopApp
         });
         return result;
       }
+      if (isDesktopAppUpdateDownloadCancelled(result)) {
+        commit({
+          ...state,
+          status: state.availableUpdate?.hasUpdate ? "available" : "idle",
+          downloadProgress: null,
+          errorMessage: null,
+          installMessage: null,
+          lastCheckedAt: nextLastCheckedAt,
+          isInstalling: false,
+        });
+        return result;
+      }
       commit({
         ...state,
         status: result.installed ? "installed" : "up-to-date",
@@ -439,5 +454,16 @@ export function createDesktopAppUpdater(deps: DesktopAppUpdaterDeps): DesktopApp
     setDownloadProgress,
     checkForUpdates,
     installUpdate,
+    async cancelDownload() {
+      if (!state.isInstalling || !deps.port.cancelDesktopAppUpdateDownload) {
+        return false;
+      }
+      try {
+        const result = await deps.port.cancelDesktopAppUpdateDownload();
+        return result.cancelled === true;
+      } catch {
+        return false;
+      }
+    },
   };
 }

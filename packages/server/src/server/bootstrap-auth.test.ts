@@ -1,14 +1,14 @@
 import http from "node:http";
-import os from "node:os";
 import { connect } from "node:net";
 import { WebSocket } from "ws";
 import { hash } from "bcryptjs";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import { createTestPaseoDaemon } from "./test-utils/paseo-daemon.js";
+import { createTempDir, removeTempDir } from "../test-utils/temp-dir.js";
 import { DaemonAuthenticationError, DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { formatHelloRejectedFrame } from "./websocket-server.js";
 
@@ -32,7 +32,7 @@ describe("personal access on a protected daemon", () => {
   const loginRoute = "/api/personal-access";
 
   test("gates direct clients on Web activation, keeps daemon passwords mandatory and revokes Web sessions", async () => {
-    const root = await mkdtemp(join(os.tmpdir(), "paseo-personal-test-"));
+    const root = await createTempDir("paseo-personal-test-", { cleanup: "manual" });
     const home = join(root, ".paseo");
     const distDir = join(root, "dist");
     const auth = { username: "tester", passwordHash: await hash("test-only-password", 10) };
@@ -70,6 +70,22 @@ describe("personal access on a protected daemon", () => {
           {
             method: init?.method,
             headers: { ...proxy, ...init?.headers },
+          },
+          (res) => {
+            void readTestResponse(res).then(resolve, reject);
+          },
+        );
+        req.on("error", reject);
+        req.end(init?.body);
+      });
+    const ownerRequest = (path: string, init?: RequestInit) =>
+      new Promise<Response>((resolve, reject) => {
+        const req = http.request(
+          {
+            socketPath: daemon.ownerEndpoint!,
+            path,
+            method: init?.method,
+            headers: { Host: "localhost", ...init?.headers },
           },
           (res) => {
             void readTestResponse(res).then(resolve, reject);
@@ -146,17 +162,20 @@ describe("personal access on a protected daemon", () => {
       await expect(connectClient(clientPassword)).rejects.toThrow(
         "系统未登录，请先使用 Web 页面登录",
       );
-      const local = (await readFile(join(home, "local-credential"), "utf8")).trim();
+      await expect(stat(join(home, "local-credential"))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(daemon.ownerEndpoint).toBeTruthy();
+      expect(await ownerRequest("/api/status")).toHaveProperty("status", 200);
       expect(await fetch(`${target()}/api/health`)).toHaveProperty("status", 401);
       expect(
-        await fetch(`${target()}/api/health`, { headers: { Authorization: `Bearer ${local}` } }),
+        await fetch(`${target()}/api/status`, {
+          headers: { Authorization: `Bearer ${clientPassword}` },
+        }),
       ).toHaveProperty("status", 200);
       expect(
-        await fetch(`${target()}/api/status`, { headers: { Authorization: `Bearer ${local}` } }),
-      ).toHaveProperty("status", 200);
-      expect(
-        await request("/api/status", { headers: { Authorization: `Bearer ${local}` } }),
-      ).toHaveProperty("status", 403);
+        await fetch(`${target()}/api/status`, {
+          headers: { Authorization: "Bearer wrong-local-password" },
+        }),
+      ).toHaveProperty("status", 401);
 
       const blocked = "198.51.100.10";
       for (const status of [401, 401, 429])
@@ -192,7 +211,7 @@ describe("personal access on a protected daemon", () => {
       expect(
         await request("/api/status", {
           headers: {
-            Authorization: `Bearer ${local}`,
+            Authorization: "Bearer stale-local-credential",
             "X-Forwarded-For": "198.51.100.31",
           },
         }),
@@ -289,7 +308,7 @@ describe("personal access on a protected daemon", () => {
       );
     } finally {
       await daemon.close();
-      await rm(root, { recursive: true, force: true });
+      await removeTempDir(root);
     }
   });
 });
@@ -368,8 +387,9 @@ describe("daemon bearer auth", () => {
       });
       expect(correct.status).toBe(200);
 
-      const localCredential = await stat(join(daemonHandle.paseoHome, "local-credential"));
-      expect(localCredential.mode & 0o777).toBe(0o600);
+      await expect(stat(join(daemonHandle.paseoHome, "local-credential"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
       expect(daemonHandle.ownerEndpoint).toBeTruthy();
       if (process.platform !== "win32") {
         expect((await stat(daemonHandle.ownerEndpoint!)).mode & 0o777).toBe(0o600);

@@ -14,7 +14,7 @@ import React, {
 } from "react";
 import { Pressable, Text, View, type LayoutChangeEvent } from "react-native";
 import { useFilePanelOpenWithMenu } from "@/file-panels";
-import { useFileTabMenu } from "@/screens/workspace/use-file-tab-menu";
+import { FileTabMenu } from "@/screens/workspace/use-file-tab-menu";
 import CopyX from "lucide-react-native/icons/copy-x";
 import ArrowLeftToLine from "lucide-react-native/icons/arrow-left-to-line";
 import ArrowRightToLine from "lucide-react-native/icons/arrow-right-to-line";
@@ -161,20 +161,17 @@ const ThemedArrowLeftToLine = withUnistyles(ArrowLeftToLine);
 const ThemedArrowRightToLine = withUnistyles(ArrowRightToLine);
 const ThemedCopyX = withUnistyles(CopyX);
 const ThemedPencil = withUnistyles(Pencil);
-const ThemedPin = withUnistyles(Pin);
-const ThemedPinOff = withUnistyles(PinOff);
-const ThemedLayers = withUnistyles(Layers);
 const ThemedPlus = withUnistyles(Plus);
 const ThemedColumns2 = withUnistyles(Columns2);
 const ThemedRows2 = withUnistyles(Rows2);
 const ThemedEllipsis = withUnistyles(Ellipsis);
 const ThemedMaximize = withUnistyles(Maximize);
 const ThemedMinimize = withUnistyles(Minimize);
+const ThemedPin = withUnistyles(Pin);
+const ThemedPinOff = withUnistyles(PinOff);
+const ThemedLayers = withUnistyles(Layers);
 const foregroundColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
-const PIN_LEADING = <ThemedPin size={16} uniProps={mutedColorMapping} />;
-const PIN_OFF_LEADING = <ThemedPinOff size={16} uniProps={mutedColorMapping} />;
-const LAYERS_LEADING = <ThemedLayers size={16} uniProps={mutedColorMapping} />;
 const extraMutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundExtraMuted });
 
 function normalizeAgentTooltipTitle(title: string): string {
@@ -496,6 +493,17 @@ function tabKeyExtractor(tab: ResolvedWorkspaceDesktopTabRowItem) {
   return `${getSessionTabDisplayKey(tab)}:${tab.tab.kind}`;
 }
 
+function canOrganizeTabs(host: PaneHost, supported: boolean) {
+  return supported && host !== "explorer";
+}
+
+function visibleGroupMemberCount(
+  group: SessionGroup,
+  agentsById: SessionOrganizationController["agentsById"],
+) {
+  return group.members.filter((id) => agentsById.has(id)).length;
+}
+
 export interface WorkspaceDesktopTabRowItem {
   tab: WorkspaceTabDescriptor;
   isActive: boolean;
@@ -780,37 +788,6 @@ function TabHandleContent({
   );
 }
 
-function TabSessionMenuItems({
-  fixed,
-  onTogglePin,
-  onJoinGroup,
-}: {
-  fixed?: boolean;
-  onTogglePin?: () => void;
-  onJoinGroup?: () => void;
-}) {
-  const { t } = useTranslation();
-  if (!onTogglePin && !onJoinGroup) return null;
-  const pinLeading = fixed ? PIN_OFF_LEADING : PIN_LEADING;
-  const pinLabel = t(
-    fixed ? "workspace.sessionOrganization.unpinTab" : "workspace.sessionOrganization.pinTab",
-  );
-  return (
-    <>
-      {onTogglePin ? (
-        <ContextMenuItem leading={pinLeading} onSelect={onTogglePin}>
-          {pinLabel}
-        </ContextMenuItem>
-      ) : null}
-      {onJoinGroup ? (
-        <ContextMenuItem leading={LAYERS_LEADING} onSelect={onJoinGroup}>
-          {t("workspace.sessionOrganization.joinGroup")}
-        </ContextMenuItem>
-      ) : null}
-    </>
-  );
-}
-
 function TabChip({
   workspace,
   tab,
@@ -832,8 +809,6 @@ function TabChip({
   onCloseTab,
   dragHandleProps,
   fixed,
-  onTogglePin,
-  onJoinGroup,
 }: {
   workspace: WorkspaceRef;
   tab: WorkspaceTabDescriptor;
@@ -856,17 +831,9 @@ function TabChip({
   onCloseTab: (tabId: string) => Promise<void> | void;
   dragHandleProps: DraggableListDragHandleProps | undefined;
   fixed?: boolean;
-  onTogglePin?: () => void;
-  onJoinGroup?: () => void;
 }) {
   const { closeButtonTestId, contextMenuTestId, menuEntries } = resolvedTab;
   const { t } = useTranslation();
-  const openWith = useFilePanelOpenWithMenu({ workspace, tabId: tab.tabId }, contextMenuTestId);
-  const fileMenu = useFileTabMenu({
-    workspace,
-    tab,
-    testIDBase: contextMenuTestId,
-  });
   const middleClickRef = useMiddleClickClose(
     useCallback(() => void onCloseTab(tab.tabId), [onCloseTab, tab.tabId]),
   );
@@ -1068,26 +1035,66 @@ function TabChip({
           </View>
         ) : null}
 
-        <ContextMenuContent
-          align="start"
-          minWidth={DROPDOWN_WIDTH}
-          pages={openWith.pages}
-          testID={contextMenuTestId}
-        >
-          <TabSessionMenuItems fixed={fixed} onTogglePin={onTogglePin} onJoinGroup={onJoinGroup} />
-          {tabMenuEntries.map((entry) => {
-            if (entry.kind === "separator") return <ContextMenuSeparator key={entry.key} />;
-            if (entry.kind === "file-actions") {
-              return <Fragment key={entry.key}>{fileMenu}</Fragment>;
-            }
-            if (entry.kind === "file-panel-open-with") {
-              return <Fragment key={entry.key}>{openWith.trigger}</Fragment>;
-            }
-            return <TabContextMenuItem key={entry.key} entry={entry} />;
-          })}
-        </ContextMenuContent>
+        {tabMenuEntries.some((entry) => entry.kind === "file-panel-open-with") ? (
+          <DesktopFileTabMenu
+            workspace={workspace}
+            tab={tab}
+            testId={contextMenuTestId}
+            entries={tabMenuEntries}
+          />
+        ) : (
+          renderDesktopTabMenu({
+            workspace,
+            tab,
+            testId: contextMenuTestId,
+            entries: tabMenuEntries,
+          })
+        )}
       </ContextMenu>
     </View>
+  );
+}
+
+interface DesktopTabMenuProps {
+  workspace: WorkspaceRef;
+  tab: WorkspaceTabDescriptor;
+  testId: string;
+  entries: readonly WorkspaceTabMenuEntry[];
+}
+
+function DesktopFileTabMenu(props: DesktopTabMenuProps) {
+  const { workspace, tab, testId } = props;
+  const openWith = useFilePanelOpenWithMenu({ workspace, tabId: tab.tabId }, testId);
+  return renderDesktopTabMenu({ ...props, openWith });
+}
+
+function renderDesktopTabMenu({
+  workspace,
+  tab,
+  testId,
+  entries,
+  openWith,
+}: DesktopTabMenuProps & { openWith?: ReturnType<typeof useFilePanelOpenWithMenu> }) {
+  return (
+    <ContextMenuContent
+      align="start"
+      minWidth={DROPDOWN_WIDTH}
+      pages={openWith?.pages}
+      testID={testId}
+    >
+      {entries.map((entry) => {
+        if (entry.kind === "separator") return <ContextMenuSeparator key={entry.key} />;
+        if (entry.kind === "file-actions") {
+          return (
+            <FileTabMenu key={entry.key} workspace={workspace} tab={tab} testIDBase={testId} />
+          );
+        }
+        if (entry.kind === "file-panel-open-with") {
+          return <Fragment key={entry.key}>{openWith?.trigger}</Fragment>;
+        }
+        return <TabContextMenuItem key={entry.key} entry={entry} />;
+      })}
+    </ContextMenuContent>
   );
 }
 
@@ -1391,6 +1398,13 @@ function ResolvedWorkspaceDesktopTabsRow({
   const tabsContainerWidth = useTabRailWidth(availableWidth);
   const newTabKeys = useShortcutKeys("paseo/workspace.tab.menu.open");
   const tabScrollBoundary = useHorizontalScrollBoundary();
+  const measurementKeys = useMemo(() => {
+    const keys = new Set(expectedTabKeys);
+    for (const tab of presentedTabs) keys.add(getSessionTabDisplayKey(tab));
+    return keys;
+  }, [expectedTabKeys, presentedTabs]);
+  const { labelMeasurements, handleTabLabelLayout } = useTabLabelMeasurements(measurementKeys);
+
   const layoutMetrics = useMemo(
     () =>
       buildWorkspaceTabLayoutMetrics({
@@ -1438,24 +1452,22 @@ function ResolvedWorkspaceDesktopTabsRow({
     () =>
       presentedTabs.map((tab) => {
         let label = tab.presentation.label;
-        if (tab.group) label = `${tab.group.name} ${tab.group.members.length}`;
+        const groupSize = tab.group
+          ? visibleGroupMemberCount(tab.group, organization.agentsById)
+          : 0;
+        if (tab.group) label = `${tab.group.name} ${groupSize}`;
         else if (tab.presentation.titleState === "loading")
           label = getFallbackTabLabel(tab.tab, fallbackTabLabels);
         return {
           key: getSessionTabDisplayKey(tab),
           label,
           modified: !tab.group && tab.presentation.modified,
-          groupSize: tab.group?.members.length ?? 0,
+          groupSize,
         };
       }),
-    [fallbackTabLabels, presentedTabs],
+    [fallbackTabLabels, organization.agentsById, presentedTabs],
   );
   const tabLabelSignature = useMemo(() => workspaceTabLabelSignature(tabLabels), [tabLabels]);
-  const measurementKeys = useMemo(
-    () => new Set([...expectedTabKeys, ...tabLabels.map(({ key }) => key)]),
-    [expectedTabKeys, tabLabels],
-  );
-  const { labelMeasurements, handleTabLabelLayout } = useTabLabelMeasurements(measurementKeys);
   const trackSnapshot = useWorkspaceTabTrackSnapshot({
     tabs: presentedTabs,
     tabLabels,
@@ -1463,7 +1475,9 @@ function ResolvedWorkspaceDesktopTabsRow({
     tabsContainerWidth,
     labelMeasurements,
   });
-  usePostUnarchiveRevealHold(tabs.length > 0 && trackSnapshot?.signature !== tabLabelSignature);
+  usePostUnarchiveRevealHold(
+    presentedTabs.length > 0 && trackSnapshot?.signature !== tabLabelSignature,
+  );
 
   const displayedTabs = useMemo(() => {
     if (!trackSnapshot) {
@@ -1747,10 +1761,6 @@ function ResolvedWorkspaceDesktopTabsRow({
 
   return <RenderProfile id="WorkspaceDesktopTabsRow">{row}</RenderProfile>;
 }
-function canOrganizeTabs(host: PaneHost, supported: boolean) {
-  return supported && host !== "explorer";
-}
-
 function ResolvedDesktopTabChip({
   workspace,
   item,
@@ -1815,7 +1825,9 @@ function ResolvedDesktopTabChip({
     if (agentId && organization)
       void organization.save(toggleSessionPin(organization.state, sessionKey(agentId)));
   }, [agentId, organization]);
-  const canTogglePin = agentId && organization?.supported && organization.agentsById.has(agentId);
+  const canTogglePin = Boolean(
+    agentId && organization?.supported && organization.agentsById.has(agentId),
+  );
   const canJoin = Boolean(
     agentId &&
     onJoinGroup &&
@@ -1825,39 +1837,70 @@ function ResolvedDesktopTabChip({
   const joinGroup = useCallback(() => {
     if (agentId && onJoinGroup) onJoinGroup(agentId);
   }, [agentId, onJoinGroup]);
-  const resolvedTab = useMemo(
-    () =>
-      buildWorkspaceDesktopTabActions({
-        tab: item.tab,
-        index,
-        tabCount,
-        onCopyResumeCommand,
-        onCopyAgentId,
-        onCopyTerminalId,
-        onReloadAgent,
-        onRenameTab,
-        onCloseTab,
-        onCloseTabsToLeft,
-        onCloseTabsToRight,
-        onCloseOtherTabs,
-        labels,
-      }),
-    [
+  const resolvedTab = useMemo(() => {
+    const built = buildWorkspaceDesktopTabActions({
+      tab: item.tab,
       index,
-      item.tab,
-      onCloseOtherTabs,
+      tabCount,
+      onCopyResumeCommand,
+      onCopyAgentId,
+      onCopyTerminalId,
+      onReloadAgent,
+      onRenameTab,
       onCloseTab,
       onCloseTabsToLeft,
       onCloseTabsToRight,
-      onCopyAgentId,
-      onCopyTerminalId,
-      onCopyResumeCommand,
+      onCloseOtherTabs,
       labels,
-      onReloadAgent,
-      onRenameTab,
-      tabCount,
-    ],
-  );
+    });
+    if (!canTogglePin && !canJoin) return built;
+    const personal: WorkspaceTabMenuEntry[] = [];
+    if (canTogglePin) {
+      personal.push({
+        kind: "item",
+        key: "pin",
+        label: t(
+          item.fixed
+            ? "workspace.sessionOrganization.unpinTab"
+            : "workspace.sessionOrganization.pinTab",
+        ),
+        icon: item.fixed ? "pin-off" : "pin",
+        testID: `${item.tab.tabId}-pin`,
+        onSelect: togglePin,
+      });
+    }
+    if (canJoin) {
+      personal.push({
+        kind: "item",
+        key: "join",
+        label: t("workspace.sessionOrganization.joinGroup"),
+        icon: "layers",
+        testID: `${item.tab.tabId}-join`,
+        onSelect: joinGroup,
+      });
+    }
+    return { ...built, menuEntries: [...personal, ...built.menuEntries] };
+  }, [
+    canJoin,
+    canTogglePin,
+    index,
+    item.fixed,
+    item.tab,
+    joinGroup,
+    labels,
+    onCloseOtherTabs,
+    onCloseTab,
+    onCloseTabsToLeft,
+    onCloseTabsToRight,
+    onCopyAgentId,
+    onCopyTerminalId,
+    onCopyResumeCommand,
+    onReloadAgent,
+    onRenameTab,
+    t,
+    tabCount,
+    togglePin,
+  ]);
 
   const rawTooltipLabel =
     presentation.titleState === "loading" ? t("common.states.loading") : presentation.tooltip;
@@ -1896,8 +1939,6 @@ function ResolvedDesktopTabChip({
         onCloseTab={onCloseTab}
         dragHandleProps={dragHandleProps}
         fixed={item.fixed}
-        onTogglePin={canTogglePin ? togglePin : undefined}
-        onJoinGroup={canJoin ? joinGroup : undefined}
       />
       {showDropIndicatorAfter ? (
         <View style={[styles.tabDropIndicator, styles.tabDropIndicatorAfter]} />

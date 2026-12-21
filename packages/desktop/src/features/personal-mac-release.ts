@@ -44,6 +44,13 @@ export function parsePersonalReleaseVersion(value: string): PersonalMacReleaseVe
   return { version: value, coreVersion: match[1], build };
 }
 
+export function isPersonalMacVersion(
+  version: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return platform === "darwin" && parsePersonalReleaseVersion(version) !== null;
+}
+
 export function personalMacAssetName(arch: SupportedMacArch): string {
   return `Paseo-mac-${arch}.zip`;
 }

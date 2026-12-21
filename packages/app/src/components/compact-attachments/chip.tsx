@@ -30,7 +30,10 @@ export function AttachmentChip({
   const { onRemove } = entry;
   const handleOpen = useCallback(() => onOpen(entry), [onOpen, entry]);
   return (
-    <View style={styles.chip} testID={hidden ? undefined : entry.testID}>
+    <View
+      style={[styles.chip, entry.dashed ? styles.chipDashed : null]}
+      testID={hidden ? undefined : entry.testID}
+    >
       <PressHighlight
         style={onRemove ? styles.body : styles.bodyReadOnly}
         highlightStyle={styles.pressed}
@@ -77,6 +80,9 @@ const styles = StyleSheet.create((theme) => ({
     borderWidth: theme.borderWidth[1],
     borderColor: theme.colors.borderAccent,
     backgroundColor: theme.colors.surface1,
+  },
+  chipDashed: {
+    borderStyle: "dashed",
   },
   body: {
     flexShrink: 1,

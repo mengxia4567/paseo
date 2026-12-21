@@ -307,19 +307,22 @@ function describeComposerAttachment(input: DescribeComposerAttachmentInput): Att
     });
   }
   if (attachment.kind === "workspace_session") {
-    return contentEntry({
-      key: `session:${attachment.agentId}`,
-      content: {
-        icon: sessionReferenceIcon,
-        title: `@${attachment.title}`,
-        subtitle: sessionSubtitle,
-      },
-      open: call,
-      openLabel: `@${attachment.title}`,
-      onRemove: remove,
-      removeLabel: labels.removeFile,
-      testID: "composer-session-reference",
-    });
+    return {
+      ...contentEntry({
+        key: `session:${attachment.agentId}`,
+        content: {
+          icon: sessionReferenceIcon,
+          title: `@${attachment.title}`,
+          subtitle: sessionSubtitle,
+        },
+        open: call,
+        openLabel: `@${attachment.title}`,
+        onRemove: remove,
+        removeLabel: labels.removeFile,
+        testID: "composer-session-reference",
+      }),
+      dashed: true,
+    };
   }
   if (attachment.kind === "agent_attachment") {
     const wire = attachment.attachment;

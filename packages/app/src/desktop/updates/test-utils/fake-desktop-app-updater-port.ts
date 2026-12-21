@@ -20,6 +20,9 @@ export interface FakeDesktopAppUpdaterPort extends DesktopAppUpdaterPort {
   failNextCheck(error: unknown): void;
   nextInstallResult(result: DesktopAppUpdateInstallResult): void;
   failNextInstall(error: unknown): void;
+  readonly recordedCancels: number;
+  nextCancelResult(cancelled: boolean): void;
+  failNextCancel(error: unknown): void;
 }
 
 type CheckOutcome =
@@ -68,10 +71,17 @@ export function createFakeDesktopAppUpdaterPort(): FakeDesktopAppUpdaterPort {
   const recordedInstalls: Array<{ releaseChannel: DesktopReleaseChannel }> = [];
   const checkOutcomes: CheckOutcome[] = [];
   const installOutcomes: InstallOutcome[] = [];
+  const cancelOutcomes: Array<
+    { kind: "result"; cancelled: boolean } | { kind: "error"; error: unknown }
+  > = [];
+  let recordedCancels = 0;
 
   return {
     recordedChecks,
     recordedInstalls,
+    get recordedCancels() {
+      return recordedCancels;
+    },
     nextCheckResult(result) {
       checkOutcomes.push({ kind: "result", result });
     },
@@ -93,6 +103,12 @@ export function createFakeDesktopAppUpdaterPort(): FakeDesktopAppUpdaterPort {
     },
     failNextInstall(error) {
       installOutcomes.push({ kind: "error", error });
+    },
+    nextCancelResult(cancelled) {
+      cancelOutcomes.push({ kind: "result", cancelled });
+    },
+    failNextCancel(error) {
+      cancelOutcomes.push({ kind: "error", error });
     },
     async checkDesktopAppUpdate(input) {
       recordedChecks.push(input);
@@ -116,6 +132,17 @@ export function createFakeDesktopAppUpdaterPort(): FakeDesktopAppUpdaterPort {
       }
       if (outcome.kind === "result") {
         return outcome.result;
+      }
+      throw outcome.error;
+    },
+    async cancelDesktopAppUpdateDownload() {
+      recordedCancels += 1;
+      const outcome = cancelOutcomes.shift();
+      if (!outcome) {
+        return { cancelled: false };
+      }
+      if (outcome.kind === "result") {
+        return { cancelled: outcome.cancelled };
       }
       throw outcome.error;
     },

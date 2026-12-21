@@ -141,7 +141,13 @@ jobs:
             export DEVELOPER_DIR="$MAC_DEVELOPER_DIR"
           fi
           xcodebuild -version
-          npm pkg set "version=$PERSONAL_VERSION" --workspace=@getpaseo/desktop
+          # Keep Desktop, CLI, server and daemon versions aligned on the personal build
+          # so the daemon version check matches the app. Expo derives native versions
+          # from the app package version, so restore that workspace to the core version.
+          app_version="$(node -p "require('./packages/app/package.json').version")"
+          npm pkg set "version=$PERSONAL_VERSION"
+          npm run version:sync-internal
+          npm pkg set "version=$app_version" --workspace=@getpaseo/app
           npm run build:desktop -- --publish never --mac "--$MAC_ARCH" \
             -c.mac.icon=assets/icon.icns \
             -c.mac.identity=- -c.mac.notarize=false -c.mac.hardenedRuntime=false

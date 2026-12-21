@@ -36,4 +36,6 @@ export interface AttachmentEntry {
   onRemove: (() => void) | null;
   removeLabel: string;
   testID?: string;
+  /** Session references use a dashed capsule so they stay distinct from file pills. */
+  dashed?: boolean;
 }

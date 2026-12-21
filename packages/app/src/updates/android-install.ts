@@ -7,7 +7,21 @@ interface PersonalUpdateInstaller {
   install(): Promise<boolean>;
 }
 
-let downloadingBuild: number | null = null;
+interface ActiveAndroidDownload {
+  build: number;
+  cancelled: boolean;
+  download: FileSystem.DownloadResumable;
+  uri: string;
+}
+
+export class AndroidUpdateCancelledError extends Error {
+  constructor() {
+    super("Update download cancelled");
+    this.name = "AndroidUpdateCancelledError";
+  }
+}
+
+let activeDownload: ActiveAndroidDownload | null = null;
 
 function getInstaller(): PersonalUpdateInstaller {
   const installer = requireOptionalNativeModule<PersonalUpdateInstaller>("PaseoPersonalUpdate");
@@ -15,28 +29,62 @@ function getInstaller(): PersonalUpdateInstaller {
   return installer;
 }
 
+function apkUri(): string {
+  if (!FileSystem.cacheDirectory) throw new Error("APK cache is unavailable");
+  return `${FileSystem.cacheDirectory}paseo-personal-update.apk`;
+}
+
+async function deletePartialApk(uri: string): Promise<void> {
+  await FileSystem.deleteAsync(uri, { idempotent: true });
+}
+
+export async function cancelAndroidUpdate(): Promise<void> {
+  const current = activeDownload;
+  if (!current) return;
+  current.cancelled = true;
+  try {
+    await current.download.pauseAsync();
+  } catch {
+    // Pause is best-effort; cancel and delete still run.
+  }
+  try {
+    await current.download.cancelAsync();
+  } catch {
+    // The download may already have finished; late completion is ignored below.
+  }
+  await deletePartialApk(current.uri);
+}
+
 export async function downloadAndroidUpdate(
   update: AndroidUpdate,
   onProgress: (percent: number) => void,
 ): Promise<void> {
   const installer = getInstaller();
-  if (!FileSystem.cacheDirectory) throw new Error("APK cache is unavailable");
-  if (downloadingBuild !== null) throw new Error("An update is already downloading");
-  const uri = `${FileSystem.cacheDirectory}paseo-personal-update.apk`;
+  const uri = apkUri();
+  if (activeDownload) throw new Error("An update is already downloading");
   const download = FileSystem.createDownloadResumable(update.url, uri, {}, (progress) => {
     onProgress(Math.min(100, Math.floor((progress.totalBytesWritten / update.size) * 100)));
   });
-  downloadingBuild = update.build;
+  const current: ActiveAndroidDownload = {
+    build: update.build,
+    cancelled: false,
+    download,
+    uri,
+  };
+  activeDownload = current;
   try {
-    await FileSystem.deleteAsync(uri, { idempotent: true });
+    await deletePartialApk(uri);
     const result = await download.downloadAsync();
+    if (current.cancelled) throw new AndroidUpdateCancelledError();
     if (result?.status !== 200) throw new Error("APK download failed");
     await installer.verify(update.sha256, 100_000_000 + update.build);
+    if (current.cancelled) throw new AndroidUpdateCancelledError();
   } catch (error) {
-    await FileSystem.deleteAsync(uri, { idempotent: true });
+    await deletePartialApk(uri);
+    if (current.cancelled) throw new AndroidUpdateCancelledError();
     throw error;
   } finally {
-    downloadingBuild = null;
+    if (activeDownload === current) activeDownload = null;
   }
 }
 

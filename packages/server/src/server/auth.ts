@@ -1,7 +1,6 @@
 import { compare, hash, hashSync } from "bcryptjs";
 import type { RequestHandler } from "express";
 import type { DaemonPasswordStore } from "./auth/daemon-password-store.js";
-import { matchesLocalCredential } from "./local-credential.js";
 import { isOwnerSocket } from "./owner-ipc.js";
 
 export const DAEMON_PASSWORD_BCRYPT_COST = 12;
@@ -18,7 +17,6 @@ export interface DaemonAuthConfig {
   passwordStore?: DaemonPasswordStore;
   getPasswordHash?: () => string | undefined;
   verifyPassword?: (token: string) => Promise<DaemonPasswordVerification>;
-  localCredential?: () => string | null;
 }
 
 export interface BearerAuthRejectContext {
@@ -124,27 +122,19 @@ export function createRequireBearerMiddleware(
     void (async () => {
       try {
         const token = extractHttpBearerToken(req.header("authorization"));
-        const localCredential = req.path === "/api/status" ? auth?.localCredential?.() : null;
-        const isLocal =
-          localCredential !== null &&
-          localCredential !== undefined &&
-          token !== null &&
-          matchesLocalCredential(localCredential, token);
-        if (!isLocal) {
-          const verification = await verifyDaemonPasswordToken(auth, token);
-          if (!verification.ok) {
-            onReject?.({
-              path: req.path,
-              method: req.method,
-              hasToken: token !== null,
-            });
-            if (verification.throttled) {
-              res.status(429).json({ error: "Too many authentication attempts" });
-            } else {
-              res.status(401).json({ error: "Unauthorized" });
-            }
-            return;
+        const verification = await verifyDaemonPasswordToken(auth, token);
+        if (!verification.ok) {
+          onReject?.({
+            path: req.path,
+            method: req.method,
+            hasToken: token !== null,
+          });
+          if (verification.throttled) {
+            res.status(429).json({ error: "Too many authentication attempts" });
+          } else {
+            res.status(401).json({ error: "Unauthorized" });
           }
+          return;
         }
 
         next();
@@ -180,7 +170,6 @@ export interface ResolveAgentMcpCallerInput {
   queryCallerAgentId: string | undefined;
   resolveAgentToken: (token: string) => string | null;
   localIpc?: boolean;
-  localCredential?: string | null;
   passwordHash: string | undefined;
   verifyPassword?: (token: string) => Promise<DaemonPasswordVerification>;
 }
@@ -194,7 +183,7 @@ export interface ResolveAgentMcpCallerInput {
  * Resolution order:
  * 1. Per-agent capability token -> agent caller strictly bound to its agentId
  *    (rejects mismatched `?callerAgentId=` with `forbidden`).
- * 2. Local IPC without an agent token or the device's local credential -> owner caller.
+ * 2. Local IPC without an agent token -> owner caller.
  * 3. Configured daemon password -> owner caller (or `throttled` under rate limit).
  * 4. Anything else -> `unauthorized`.
  */
@@ -217,10 +206,6 @@ export async function resolveAgentMcpCaller(
       };
     }
     return { kind: "agent", agentId: boundAgentId };
-  }
-
-  if (input.localCredential && matchesLocalCredential(input.localCredential, token)) {
-    return { kind: "owner", callerAgentId: input.queryCallerAgentId || undefined };
   }
 
   if (input.passwordHash) {

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { checkPersonalMacRelease, parsePersonalReleaseVersion } from "./personal-mac-release";
+import {
+  checkPersonalMacRelease,
+  isPersonalMacVersion,
+  parsePersonalReleaseVersion,
+} from "./personal-mac-release";
 
 function manifestResponse(overrides: Record<string, unknown> = {}) {
   return new Response(
@@ -30,6 +34,9 @@ describe("personal Mac release", () => {
       build: 5,
     });
     expect(parsePersonalReleaseVersion("0.20.0")).toBeNull();
+    expect(isPersonalMacVersion("0.20.0-mx.5", "darwin")).toBe(true);
+    expect(isPersonalMacVersion("0.20.0-mx.5", "linux")).toBe(false);
+    expect(isPersonalMacVersion("0.20.0", "darwin")).toBe(false);
   });
 
   it("selects the matching architecture and returns update metadata", async () => {

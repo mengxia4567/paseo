@@ -3,6 +3,73 @@ import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
 export const ru: TranslationResources = {
+  schedules: {
+    title: "Расписания",
+    active: "Активные",
+    ended: "Завершённые",
+    empty: "Нет активных расписаний",
+    emptyHint: "Запускайте агентов с заданной периодичностью.",
+    noEnded: "Нет завершённых расписаний",
+    loadFailed: "Не удалось загрузить расписания",
+    connecting: "Подключение",
+    docs: "Открыть документацию",
+    new: "Новое расписание",
+    edit: "Изменить расписание",
+    editHeartbeat: "Изменить пульс",
+    create: "Создать расписание",
+    save: "Сохранить изменения",
+    name: "Название",
+    nameLabel: "Название расписания",
+    optional: "Необязательно",
+    prompt: "Промпт",
+    promptHint: "Что агент должен делать при каждом запуске?",
+    maxRuns: "Максимум запусков",
+    unlimited: "Без ограничений",
+    archive: "Архивировать после завершения",
+    cadence: "Периодичность",
+    selectCadence: "Выберите периодичность",
+    cron: "Выражение cron",
+    custom: "Свой cron",
+    minute: "Каждую минуту",
+    hour: "Каждый час",
+    hourAt: "Каждый час в {{minute}} мин.",
+    dailyAtNine: "Ежедневно в 9:00",
+    weekdaysAtNine: "По будням в 9:00",
+    mondaysAtNine: "По понедельникам в 9:00",
+    at: "{{day}} в {{time}} ({{timezone}})",
+    daily: "Ежедневно",
+    weekdays: "По будням",
+    weekends: "По выходным",
+    sunday: "По воскресеньям",
+    monday: "По понедельникам",
+    tuesday: "По вторникам",
+    wednesday: "По средам",
+    thursday: "По четвергам",
+    friday: "По пятницам",
+    saturday: "По субботам",
+    selectHost: "Выберите хост",
+    selectProject: "Выберите проект",
+    hostFirst: "Сначала выберите хост.",
+    searchProjects: "Поиск проектов...",
+    thinking: "Уровень рассуждений",
+    selectThinking: "Выберите уровень рассуждений",
+    mode: "Режим",
+    selectMode: "Выберите режим",
+    defaultMode: "Режим по умолчанию",
+    noModes: "Для этой модели нет доступных режимов.",
+    selectIsolation: "Выберите изоляцию",
+    target: "Цель",
+    agentUnavailable: "Агент недоступен",
+    untitledAgent: "Агент без названия",
+    noHosts: "Хосты не найдены",
+    noProjects: "Проекты не найдены",
+    noThinking: "Нет вариантов рассуждения",
+    noModeOptions: "Режимы не найдены",
+    noIsolation: "Нет вариантов изоляции",
+    noCadences: "Варианты не найдены",
+    retry: "Повторить",
+    hostLoadFailed: "Не удалось загрузить расписания",
+  },
   pluginCombobox: {
     searching: "Поиск…",
     empty: "Нет результатов",
@@ -244,6 +311,7 @@ export const ru: TranslationResources = {
     errors: {
       removePluginCommandAttachments: "Чтобы выполнить /{{command}}, удалите вложения.",
       failedToSend: "Не удалось отправить сообщение",
+      sendConnectionLost: "Соединение прервано. Paseo не удалось подтвердить отправку сообщения.",
       failedToCreateAgent: "Не удалось создать агента.",
       noHostSelected: "Хост не выбран",
       initialPromptRequired: "Необходим инициализирующий промпт",
@@ -365,9 +433,9 @@ export const ru: TranslationResources = {
     loadFailed: "Не удалось загрузить архивных агентов: {{message}}",
     deleteTitle: "Удалить навсегда",
     deleteOne:
-      "Удалить «{{name}}». Переписка будет удалена с этого daemon и её нельзя восстановить.",
+      "Удалить «{{name}}» с этого daemon. Будут удалены архивная запись и история переписки, включая скрытые сессии и записи субагентов. Отсоединённые субагенты в этот каскад не входят. Записи проекта, репозиторий Git и удалённые ветки не затрагиваются. Восстановить нельзя.",
     deleteMany:
-      "Удалить эти архивные сессии: {{count}}. Переписка будет удалена с этого daemon и её нельзя восстановить.",
+      "Удалить эти архивные сессии ({{count}}) с этого daemon. Будут удалены архивные записи и история переписки, включая скрытые сессии и записи субагентов. Отсоединённые субагенты в этот каскад не входят. Записи проекта, репозиторий Git и удалённые ветки не затрагиваются. Восстановить нельзя.",
     deleteConfirm: "Удалить навсегда",
     deleteAction: "Удалить",
     select: "Выбрать",
@@ -379,11 +447,11 @@ export const ru: TranslationResources = {
     deleteMenu: "Delete permanently…",
     deleteTitle: "Delete “{{name}}” permanently?",
     deleteMessage_one:
-      "This deletes the archive record for “{{name}}” and its archived session, including the conversation history. The source directory, Git repository, and remote branches are kept. This cannot be undone.",
+      "Это удаляет с этого daemon только архивную запись «{{name}}» и {{count}} запись сессии вместе с историей, включая скрытые сессии и записи субагентов. Записи проекта, репозиторий Git и удалённые ветки не затрагиваются. Каталоги checkout у worktree под управлением Paseo могли быть удалены уже при архивации. Отсоединённые субагенты в этот каскад не входят. Отменить нельзя.",
     deleteMessage_other:
-      "This deletes the archive record for “{{name}}” and {{count}} archived sessions, including their conversation history. The source directory, Git repository, and remote branches are kept. This cannot be undone.",
+      "Это удаляет с этого daemon только архивную запись «{{name}}» и {{count}} записей сессий вместе с историей, включая скрытые сессии и записи субагентов. Записи проекта, репозиторий Git и удалённые ветки не затрагиваются. Каталоги checkout у worktree под управлением Paseo могли быть удалены уже при архивации. Отсоединённые субагенты в этот каскад не входят. Отменить нельзя.",
     deleteMessageWithoutCount:
-      "This deletes the archive record for “{{name}}” and all its archived sessions, including their conversation history. The source directory, Git repository, and remote branches are kept. This cannot be undone.",
+      "Это удаляет с этого daemon только архивную запись «{{name}}» и архивные сессии, которые вернул сервер, вместе с историей. Сервер не вернул полный счётчик; ограниченный список архива не является точным итогом. Скрытые сессии и записи субагентов включены. Записи проекта, репозиторий Git и удалённые ветки не затрагиваются. Каталоги checkout у worktree под управлением Paseo могли быть удалены уже при архивации. Отсоединённые субагенты в этот каскад не входят. Отменить нельзя.",
     deleteConfirm: "Delete permanently",
     deleteAction: "Delete",
     deleteFailed: "Could not delete: {{reason}}",
@@ -1466,6 +1534,9 @@ export const ru: TranslationResources = {
     },
     plugins: {
       title: "Плагины",
+    },
+    workspaces: {
+      title: "Рабочие пространства",
     },
     host: {
       noHost: "Нет хоста",
@@ -2806,6 +2877,7 @@ export const ru: TranslationResources = {
   settings: {
     title: "Настройки",
     loading: "Загрузка настроек...",
+    loadFailed: "Не удалось загрузить настройки",
     groups: {
       app: "Это устройство",
       host: "Хост",
@@ -2852,7 +2924,45 @@ export const ru: TranslationResources = {
       addRoute: "Добавить маршрут",
       activeRoute: "Активный",
     },
-    layout: en.settings.layout,
+    layout: {
+      openInSidePane: {
+        title: "Место открытия",
+        destinations: {
+          main: "В основной панели",
+          side: "В боковой панели",
+          explorer: "В панели проводника",
+        },
+        sources: {
+          explorerFiles: {
+            label: "Нажатие на файл в панели проводника",
+            description: "Открывать выбранные в проводнике файлы рядом с текущей панелью",
+          },
+          diffs: {
+            label: "Нажатие на изменение в проводнике или чате",
+            description: "Открывать изменения из проводника и чатов рядом с текущей панелью",
+          },
+          chatFiles: {
+            label: "Нажатие на файл в чате с агентом",
+            description: "Открывать ссылки на файлы и файлы из вызовов инструментов рядом с чатом",
+          },
+          diffFiles: {
+            label: "Открытие исходного файла из просмотра изменений",
+            description: "Открывать исходный файл рядом с его изменениями",
+          },
+          subagents: {
+            label: "Нажатие на субагента в чате с агентом",
+            description: "Открывать субагентов рядом с родительским агентом",
+          },
+          pullRequests: {
+            label: "Нажатие на pull request в панели проводника",
+            description: "Открывать сведения о pull request рядом с панелью изменений",
+          },
+          serviceUrls: {
+            label: "Нажатие на URL сервиса скрипта",
+          },
+        },
+      },
+    },
     editor: {
       title: "Редактор",
       vimKeybindings: "Сочетания клавиш Vim",
@@ -3243,6 +3353,7 @@ export const ru: TranslationResources = {
         available: "Доступна версия {{version}}.",
         reload: "Перезагрузить для обновления",
         progress: "Загрузка {{percent}}%",
+        cancel: "Отменить загрузку",
         downloadError: "Не удалось скачать или проверить обновление. Скачайте его ещё раз.",
         installError: "Не удалось открыть установщик. Скачайте обновление ещё раз.",
         permission: "Разрешите установку из Paseo в настройках Android и вернитесь для установки.",
@@ -3504,9 +3615,13 @@ export const ru: TranslationResources = {
         relay: "Ретранслятор",
         local: "Локальный",
         remoteSsh: "Удалённый SSH",
+        routedVia: "Через {{origin}}",
       },
       connectionKinds: {
         local: "Локальный",
+        localSocket: "Локальный сокет",
+        localPipe: "Локальный канал",
+        localhost: "Локальный хост",
         relay: "Ретранслятор",
         tailscale: "Tailscale",
         ssh: "SSH",
@@ -3628,7 +3743,20 @@ export const ru: TranslationResources = {
         },
       },
       workspaces: {
+        archiveAfterMerge: {
+          label: "Архивировать рабочие пространства после слияния PR",
+          description:
+            "Автоматически архивировать рабочие пространства Paseo без незафиксированных изменений после слияния их pull request",
+        },
         unavailable: "Подключитесь к этому хосту, чтобы управлять рабочими пространствами",
+      },
+      terminalAgents: {
+        title: "Агенты в терминале",
+        hooks: {
+          label: "Включить хуки для агентов в терминале",
+          description:
+            "Получать уведомления и сведения о состоянии агентов в терминале. Хуки будут добавлены в файлы конфигурации агентов.",
+        },
       },
       terminalProfiles: {
         unavailable: "Подключитесь к этому хосту, чтобы управлять профилями терминала",

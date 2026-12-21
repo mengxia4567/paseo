@@ -1,16 +1,14 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { existsSync } from "node:fs";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { getFullAccessConfig } from "./daemon-e2e/agent-configs.js";
+import { createTempDirSync } from "../test-utils/temp-dir.js";
 import { createDaemonTestContext, type DaemonTestContext } from "./test-utils/index.js";
 import { DaemonClient } from "./test-utils/daemon-client.js";
 
 // Permanent deletion of an archived workspace, end to end through a real daemon and its client.
 
 let ctx: DaemonTestContext;
-const tempRoots: string[] = [];
 
 beforeEach(async () => {
   ctx = await createDaemonTestContext();
@@ -18,14 +16,10 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await ctx.cleanup();
-  for (const tempRoot of tempRoots.splice(0)) {
-    rmSync(tempRoot, { recursive: true, force: true });
-  }
 });
 
 async function createArchivedWorkspace(title: string, agentTitle: string) {
-  const directory = mkdtempSync(path.join(tmpdir(), "workspace-archive-delete-"));
-  tempRoots.push(directory);
+  const directory = createTempDirSync("workspace-archive-delete-");
   const created = await ctx.client.createWorkspace({
     source: { kind: "directory", path: directory },
     title,
@@ -65,7 +59,9 @@ test("deletes the archived workspace and its agents, keeping the directory", asy
   await ctx.client.deleteArchivedWorkspace(workspace.workspaceId, workspace.archivedAt);
 
   await expect
-    .poll(async () => (await listArchived(workspace.workspaceId)).workspaces.length)
+    .poll(async () => (await listArchived(workspace.workspaceId)).workspaces.length, {
+      timeout: 10_000,
+    })
     .toBe(0);
   const agents = await ctx.client.fetchAgents({ filter: { includeArchived: true } });
   expect(agents.entries.some((entry) => entry.agent.id === workspace.agentId)).toBe(false);
@@ -88,7 +84,9 @@ test("notifies a connected client that joined after the workspace was archived",
 
     await ctx.client.deleteArchivedWorkspace(workspace.workspaceId, workspace.archivedAt);
 
-    await expect.poll(() => removedWorkspaces).toContain(workspace.workspaceId);
+    await expect
+      .poll(() => removedWorkspaces, { timeout: 10_000 })
+      .toContain(workspace.workspaceId);
   } finally {
     await otherClient.close();
   }

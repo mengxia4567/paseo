@@ -1,4 +1,3 @@
-import { useSettingsContentPresented } from "@/navigation/settings-presentation";
 import { registerRouteLeaveGuard } from "@/navigation/route-leave-guard";
 import { AppearanceText as Text } from "@/appearance/text";
 import { useHardwareKeyboardPresent } from "@/keyboard";
@@ -99,11 +98,11 @@ import { isElectronRuntime } from "@/desktop/host";
 import { useDesktopSettings, type DesktopUpdateMode } from "@/desktop/settings/desktop-settings";
 import { useDesktopAppUpdater } from "@/desktop/updates/use-desktop-app-updater";
 import {
+  buildNightlyChangesUrl,
   formatVersionWithPrefix,
   resolveReleaseChannelStatus,
   type ReleaseChannelStatus,
 } from "@/desktop/updates/desktop-updates";
-import { NIGHTLY_RELEASE_TAG } from "@getpaseo/protocol/release-track";
 import { buildBugReportUrl } from "@/utils/bug-report";
 import { formatNightlyBuildDetails, resolveAppVersion } from "@/utils/app-version";
 import { PersonalUpdateRow } from "@/updates/personal-update-row";
@@ -717,7 +716,11 @@ function getUpdateConfirmDialogCopy(t: TFunction, isUpdateReady: boolean) {
   };
 }
 
-const NIGHTLY_CHANGES_URL = `https://github.com/getpaseo/paseo/releases/tag/${NIGHTLY_RELEASE_TAG}`;
+function isPersonalAppBuild(): boolean {
+  const release = process.env.EXPO_PUBLIC_PASEO_PERSONAL_RELEASE ?? "";
+  if (release.includes("-mx.")) return true;
+  return (resolveAppVersion() ?? "").includes("-mx.");
+}
 
 function getReleaseChannelHint(t: TFunction, status: ReleaseChannelStatus): string {
   if (status === "nightly") return t("settings.about.releaseChannel.nightlyDescription");
@@ -732,6 +735,58 @@ function confirmNightly(t: TFunction): Promise<boolean> {
     confirmLabel: t("settings.about.releaseChannel.confirmLabel"),
     cancelLabel: t("common.actions.cancel"),
   });
+}
+
+function DesktopAppUpdateActions({
+  t,
+  isChecking,
+  isInstalling,
+  isUpdateActionable,
+  isUpdateReady,
+  actionableVersion,
+  downloadProgress,
+  showCancelDownload,
+  onCheck,
+  onCancel,
+  onInstall,
+}: {
+  t: TFunction;
+  isChecking: boolean;
+  isInstalling: boolean;
+  isUpdateActionable: boolean;
+  isUpdateReady: boolean;
+  actionableVersion: string | null | undefined;
+  downloadProgress: { percent: number } | null;
+  showCancelDownload: boolean;
+  onCheck: () => void;
+  onCancel: () => void;
+  onInstall: () => void;
+}) {
+  return (
+    <View style={styles.aboutUpdateActions}>
+      <Button variant="outline" onPress={onCheck} disabled={isChecking || isInstalling}>
+        {isChecking ? t("settings.about.updates.checking") : t("settings.about.updates.check")}
+      </Button>
+      {showCancelDownload ? (
+        <Button variant="outline" onPress={onCancel} testID="settings-about-update-cancel">
+          {t("settings.about.personalUpdates.cancel")}
+        </Button>
+      ) : null}
+      <Button
+        variant="default"
+        onPress={onInstall}
+        disabled={isChecking || isInstalling || !isUpdateActionable}
+      >
+        {getUpdateButtonLabel(t, {
+          isInstalling,
+          isDownloading: isInstalling && downloadProgress != null,
+          isActionable: isUpdateActionable,
+          readyToInstall: isUpdateReady,
+          latestVersion: actionableVersion,
+        })}
+      </Button>
+    </View>
+  );
 }
 
 function DesktopUpdateProgressBar({ percent }: { percent: number }) {
@@ -773,6 +828,7 @@ function DesktopAppUpdateRow() {
     isInstalling,
     checkForUpdates,
     installUpdate,
+    cancelDownload,
   } = useDesktopAppUpdater();
 
   useFocusEffect(
@@ -824,7 +880,7 @@ function DesktopAppUpdateRow() {
         testID: "settings-release-channel-report-issue",
       },
       {
-        href: NIGHTLY_CHANGES_URL,
+        href: buildNightlyChangesUrl(appVersion),
         label: t("settings.about.releaseChannel.viewChanges"),
         testID: "settings-release-channel-view-changes",
       },
@@ -855,6 +911,13 @@ function DesktopAppUpdateRow() {
     (isInstalling || status === "pending") && downloadProgress
       ? Math.max(0, Math.min(100, Math.round(downloadProgress.percent)))
       : null;
+
+  const handleCancelDownload = useCallback(() => {
+    if (!isDesktopApp) {
+      return;
+    }
+    void cancelDownload();
+  }, [cancelDownload, isDesktopApp]);
 
   const handleInstallUpdate = useCallback(() => {
     if (!isDesktopApp) {
@@ -899,22 +962,27 @@ function DesktopAppUpdateRow() {
     return null;
   }
 
+  const personalBuild = isPersonalAppBuild();
+  const showCancelDownload = personalBuild && isInstalling && downloadProgress != null;
+
   return (
     <>
-      <SettingsRow
-        label={t("settings.about.releaseChannel.label")}
-        hint={getReleaseChannelHint(t, releaseChannelStatus)}
-        links={releaseChannelStatus === "stable" ? undefined : nightlyLinks}
-        testID="settings-release-channel"
-      >
-        <SegmentedControl
-          value={settings.releaseChannel}
-          onValueChange={handleReleaseChannelChange}
-          options={releaseChannelOptions}
-          testID="settings-release-channel-control"
-        />
-      </SettingsRow>
-      <View style={settingsStyles.rowBorder}>
+      {personalBuild ? null : (
+        <SettingsRow
+          label={t("settings.about.releaseChannel.label")}
+          hint={getReleaseChannelHint(t, releaseChannelStatus)}
+          links={releaseChannelStatus === "stable" ? undefined : nightlyLinks}
+          testID="settings-release-channel"
+        >
+          <SegmentedControl
+            value={settings.releaseChannel}
+            onValueChange={handleReleaseChannelChange}
+            options={releaseChannelOptions}
+            testID="settings-release-channel-control"
+          />
+        </SettingsRow>
+      )}
+      <View style={personalBuild ? undefined : settingsStyles.rowBorder}>
         <SettingsRow
           label={t("settings.about.autoUpdate.label")}
           hint={getUpdateModeDescription(t, updateMode)}
@@ -933,30 +1001,19 @@ function DesktopAppUpdateRow() {
           hint={updatesHint}
           error={errorMessage}
         >
-          <View style={styles.aboutUpdateActions}>
-            <Button
-              variant="outline"
-              onPress={handleCheckForUpdates}
-              disabled={isChecking || isInstalling}
-            >
-              {isChecking
-                ? t("settings.about.updates.checking")
-                : t("settings.about.updates.check")}
-            </Button>
-            <Button
-              variant="default"
-              onPress={handleInstallUpdate}
-              disabled={isChecking || isInstalling || !isUpdateActionable}
-            >
-              {getUpdateButtonLabel(t, {
-                isInstalling,
-                isDownloading: isInstalling && downloadProgress != null,
-                isActionable: isUpdateActionable,
-                readyToInstall: isUpdateReady,
-                latestVersion: actionableVersion,
-              })}
-            </Button>
-          </View>
+          <DesktopAppUpdateActions
+            t={t}
+            isChecking={isChecking}
+            isInstalling={isInstalling}
+            isUpdateActionable={isUpdateActionable}
+            isUpdateReady={isUpdateReady}
+            actionableVersion={actionableVersion}
+            downloadProgress={downloadProgress}
+            showCancelDownload={showCancelDownload}
+            onCheck={handleCheckForUpdates}
+            onCancel={handleCancelDownload}
+            onInstall={handleInstallUpdate}
+          />
         </SettingsRow>
       </View>
     </>
@@ -1530,9 +1587,10 @@ function SettingsDetailPane({
 
 export interface SettingsScreenProps {
   view: SettingsView;
+  onContentLayout: () => void;
 }
 
-export default function SettingsScreen({ view }: SettingsScreenProps) {
+export default function SettingsScreen({ view, onContentLayout }: SettingsScreenProps) {
   const router = useRouter();
   const { t } = useTranslation();
   const voiceAudioEngine = useVoiceAudioEngineOptional();
@@ -1545,7 +1603,6 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
   const appVersionText = formatVersionWithPrefix(appVersion);
   const nightlyBuildDetails = formatNightlyBuildDetails();
   const isCompactLayout = useIsCompactFormFactor();
-  const onContentLayout = useSettingsContentPresented(view.kind === "root");
   const insets = useSafeAreaInsets();
   const insetBottomStyle = useMemo(() => ({ paddingBottom: insets.bottom }), [insets.bottom]);
   const hosts = useHosts();

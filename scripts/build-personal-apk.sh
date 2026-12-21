@@ -12,9 +12,10 @@ sed -i -E \
   -e "s/^([[:space:]]*versionCode[[:space:]]+)[0-9]+/\1$version_code/" \
   -e "s/^([[:space:]]*versionName[[:space:]]+)\"[^\"]+\"/\1\"$personal_version\"/" \
   app/build.gradle
-sed -i -E '/^        release \{/,/^        \}/{/signingConfig signingConfigs.debug/d;}' app/build.gradle
+sed -i -E '/^[[:space:]]*signingConfig[[:space:]]+signingConfigs\.debug[[:space:]]*$/d' app/build.gradle
 grep -q "versionCode $version_code" app/build.gradle
 grep -Fq "versionName \"$personal_version\"" app/build.gradle
+! grep -Eq '^[[:space:]]*signingConfig[[:space:]]+signingConfigs\.debug[[:space:]]*$' app/build.gradle
 daemon_flag=--no-daemon
 if [[ "${PASEO_GRADLE_DAEMON:-0}" == 1 ]]; then
   daemon_flag=--daemon
