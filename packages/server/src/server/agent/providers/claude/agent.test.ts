@@ -20,6 +20,7 @@ import * as executableUtils from "../../../../executable-resolution/executable-r
 import { buildAgentAttentionNotificationPayload } from "@getpaseo/protocol/agent-attention-notification";
 import {
   ClaudeAgentClient,
+  claudeAllowsDangerouslySkipPermissions,
   convertClaudeHistoryEntry,
   normalizeClaudeAskUserQuestionRequestInput,
   normalizeClaudeAskUserQuestionUpdatedInput,
@@ -620,6 +621,49 @@ describe("ClaudeAgentClient binary resolution", () => {
     } finally {
       await fs.rm(wrapperDir, { recursive: true, force: true });
     }
+  });
+
+  test("resolves the Claude Code version from a tclaude wrapper banner", async () => {
+    const wrapperDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-claude-version-"));
+    const wrapperPath = path.join(wrapperDir, "wrapper");
+    await fs.writeFile(
+      wrapperPath,
+      'console.log("@anthropic-ai/claude-code 2.1.336\\n@tencent/tclaude 0.1.13");\n',
+    );
+    try {
+      await expect(
+        resolveClaudeCodeVersion({
+          command: { mode: "replace", argv: [process.execPath, wrapperPath] },
+        }),
+      ).resolves.toBe("2.1.336");
+    } finally {
+      await fs.rm(wrapperDir, { recursive: true, force: true });
+    }
+  });
+
+  test("does not read the tclaude wrapper version as Claude Code", async () => {
+    const wrapperDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-claude-version-"));
+    const wrapperPath = path.join(wrapperDir, "wrapper");
+    await fs.writeFile(wrapperPath, 'console.log("@tencent/tclaude 0.1.13");\n');
+    try {
+      await expect(
+        resolveClaudeCodeVersion({
+          command: { mode: "replace", argv: [process.execPath, wrapperPath] },
+        }),
+      ).rejects.toThrow("Unable to parse Claude Code version from --version output");
+    } finally {
+      await fs.rm(wrapperDir, { recursive: true, force: true });
+    }
+  });
+
+  test("omits bypass permission capability for root auto launches outside a sandbox", () => {
+    expect(claudeAllowsDangerouslySkipPermissions("auto", {}, 0)).toBe(false);
+    expect(claudeAllowsDangerouslySkipPermissions("auto", {}, 1000)).toBe(true);
+    expect(claudeAllowsDangerouslySkipPermissions("auto", { IS_SANDBOX: "1" }, 0)).toBe(true);
+    expect(claudeAllowsDangerouslySkipPermissions("auto", { CLAUDE_CODE_BUBBLEWRAP: "1" }, 0)).toBe(
+      true,
+    );
+    expect(claudeAllowsDangerouslySkipPermissions("bypassPermissions", {}, 0)).toBe(true);
   });
 
   test("loads user, project, and local Claude settings", async () => {

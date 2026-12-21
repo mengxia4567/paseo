@@ -56,7 +56,6 @@ import {
   CLAUDE_MCP_SERVERS_VIA_INITIALIZE_MIN_VERSION,
   CLAUDE_ULTRACODE_THINKING_OPTION_ID,
   claudeManifestModelSupportsUltracode,
-  parseClaudeCodeVersion,
   resolveClaudeDisabledThinkingForModel,
   supportsClaudeMcpServersViaInitialize,
   supportsIndependentClaudeUltracode,
@@ -1200,6 +1199,17 @@ function claudeDefaultMode(env: NodeJS.ProcessEnv): PermissionMode {
     isTruthyEnvValue(env.CLAUDE_CODE_USE_VERTEX)
     ? "default"
     : "auto";
+}
+
+export function claudeAllowsDangerouslySkipPermissions(
+  permissionMode: PermissionMode,
+  env: Record<string, string | undefined> = process.env,
+  uid: number | null = typeof process.getuid === "function" ? process.getuid() : null,
+): boolean {
+  if (permissionMode === "bypassPermissions") return true;
+  // Claude Code rejects --allow-dangerously-skip-permissions for root outside a declared
+  // sandbox. Non-root launches keep the capability so a later mode switch still works.
+  return !(uid === 0 && env.IS_SANDBOX !== "1" && !env.CLAUDE_CODE_BUBBLEWRAP);
 }
 
 function coerceSessionMetadata(metadata: AgentMetadata | undefined): Partial<AgentSessionConfig> {
@@ -2360,10 +2370,10 @@ function parseReportedClaudeVersion({ stdout, stderr }: { stdout: string; stderr
   // instead of Claude Code's. Only trust output that identifies itself as Claude Code,
   // so a wrapper's version can't mis-gate models behind a minimumClaudeCodeVersion.
   const rawVersionOutput = `${stdout}\n${stderr}`;
-  const version = /\d+\.\d+\.\d+\s+\(Claude Code\)/i.test(rawVersionOutput)
-    ? parseClaudeCodeVersion(rawVersionOutput)
-    : null;
-  return version ? version.join(".") : null;
+  const match =
+    rawVersionOutput.match(/\b(\d+\.\d+\.\d+)\s+\(Claude Code\)/i) ??
+    rawVersionOutput.match(/(?:^|\n)\s*@anthropic-ai\/claude-code\s+(\d+\.\d+\.\d+)\b/i);
+  return match?.[1] ?? null;
 }
 
 async function resolveClaudeAuth(
@@ -4644,10 +4654,13 @@ class ClaudeAgentSession implements AgentSession {
       cwd: this.config.cwd,
       includePartialMessages: true,
       permissionMode,
-      // Dynamic mode switching can recreate the underlying Claude query. Keep the
-      // bypass launch capability available so later setPermissionMode("bypassPermissions")
-      // calls do not fail after a model/thinking/rewind-driven restart.
-      allowDangerouslySkipPermissions: true,
+      // Claude Code rejects --allow-dangerously-skip-permissions for root outside a
+      // declared sandbox. Keep the bypass launch capability for bypass launches and for
+      // non-root sessions, where later setPermissionMode("bypassPermissions") must work.
+      allowDangerouslySkipPermissions: claudeAllowsDangerouslySkipPermissions(
+        permissionMode,
+        sdkEnv,
+      ),
       agents: this.defaults?.agents,
       canUseTool: this.handlePermissionRequest,
       pathToClaudeCodeExecutable: claudeBinary,
