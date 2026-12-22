@@ -40,6 +40,7 @@ describe("deriveRouteLocationFromRootState", () => {
       isSettingsRoot: false,
       isNewWorkspaceRoute: false,
       isSchedulesRoute: false,
+      isRoomsRoute: false,
       atStartupIndex: true,
     });
 
@@ -223,7 +224,7 @@ describe("deriveRouteLocationFromRootState", () => {
     expect(location.activeWorkspace).toEqual({ serverId: "srv-1", workspaceId: "ws-fresh" });
   });
 
-  it("derives settings root, settings section, host settings, /new, and /schedules accurately", () => {
+  it("derives settings root, settings section, host settings, /new, /schedules, and /rooms accurately", () => {
     const settingsRoot = deriveRouteLocationFromRootState({
       index: 1,
       routes: [
@@ -286,6 +287,7 @@ describe("deriveRouteLocationFromRootState", () => {
       pathname: "/new",
       isNewWorkspaceRoute: true,
       isSchedulesRoute: false,
+      isRoomsRoute: false,
       isWorkspaceRoute: false,
       routeServerId: null,
       activeWorkspace: null,
@@ -298,8 +300,50 @@ describe("deriveRouteLocationFromRootState", () => {
     expect(schedulesRoute).toMatchObject({
       pathname: "/schedules",
       isSchedulesRoute: true,
+      isRoomsRoute: false,
       isNewWorkspaceRoute: false,
       isWorkspaceRoute: false,
+    });
+
+    const roomsRoute = deriveRouteLocationFromRootState({
+      index: 0,
+      routes: [{ key: "rooms-1", name: "rooms" }],
+    });
+    expect(roomsRoute).toMatchObject({
+      pathname: "/rooms",
+      isRoomsRoute: true,
+      isSchedulesRoute: false,
+      isNewWorkspaceRoute: false,
+      isWorkspaceRoute: false,
+      routeServerId: null,
+    });
+  });
+
+  it("treats /rooms and query variants as a chrome-enabled global route", () => {
+    for (const path of [
+      "/rooms",
+      "rooms",
+      "/rooms?serverId=srv-1&roomId=room_1",
+      "/rooms?new=1#composer",
+    ]) {
+      const location = deriveRouteLocationFromPathname(path);
+      expect(location).toMatchObject({
+        pathname: "/rooms",
+        isRoomsRoute: true,
+        isSchedulesRoute: false,
+        isNewWorkspaceRoute: false,
+        isWorkspaceRoute: false,
+        routeServerId: null,
+        atStartupIndex: false,
+      });
+    }
+
+    const schedules = deriveRouteLocationFromPathname("/schedules?host=srv-1");
+    expect(schedules).toMatchObject({
+      pathname: "/schedules",
+      isSchedulesRoute: true,
+      isRoomsRoute: false,
+      routeServerId: null,
     });
   });
 

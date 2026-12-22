@@ -46,6 +46,7 @@ describe("agent tools UI state and legacy daemon compatibility", () => {
       enabled: true,
       groups: {
         orchestration: true,
+        rooms: true,
         schedules: false,
         changeRequests: true,
         browser: true,
@@ -75,6 +76,7 @@ describe("agent tools UI state and legacy daemon compatibility", () => {
     expect(state.enabled).toBe(false);
     expect(state.groups).toEqual({
       orchestration: false,
+      rooms: true,
       schedules: true,
       changeRequests: false,
       browser: true,

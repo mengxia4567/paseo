@@ -416,6 +416,19 @@ export function buildSchedulesRoute() {
   return "/schedules" as const;
 }
 
+export function buildRoomsRoute(input?: {
+  serverId?: string;
+  roomId?: string;
+  create?: boolean;
+}): "/rooms" | `/rooms?${string}` {
+  const params = new URLSearchParams();
+  if (input?.serverId) params.set("serverId", input.serverId);
+  if (input?.roomId) params.set("roomId", input.roomId);
+  if (input?.create) params.set("new", "1");
+  const query = params.toString();
+  return query ? (`/rooms?${query}` as `/rooms?${string}`) : "/rooms";
+}
+
 interface NewWorkspaceRouteOptions {
   serverId?: string;
   sourceDirectory?: string;

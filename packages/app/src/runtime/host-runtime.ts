@@ -115,6 +115,7 @@ import {
 } from "@/desktop/browser/automation/handler";
 import { schedulesQueryBaseKey } from "@/schedules/aggregated-schedules";
 import { mountHeartbeatSync } from "@/schedules/heartbeat-sync";
+import { mountRoomsSync } from "@/rooms/sync";
 import {
   applyFailedStartupSettings,
   discardFailedStartupSettings,
@@ -847,7 +848,13 @@ function createDefaultDeps(
         serverId: host.serverId,
       });
       const unmountHeartbeatSync = mountHeartbeatSync({ queryClient, serverId: host.serverId });
+      const unmountRoomsSync = mountRoomsSync({
+        client,
+        queryClient,
+        serverId: host.serverId,
+      });
       const unmountServerData = () => {
+        unmountRoomsSync();
         unmountHeartbeatSync();
         unmountPushRouter();
       };

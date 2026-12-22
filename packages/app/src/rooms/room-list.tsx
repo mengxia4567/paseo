@@ -1,0 +1,191 @@
+import { useCallback } from "react";
+import { Text, View } from "react-native";
+import { useTranslation } from "react-i18next";
+import { StyleSheet } from "react-native-unistyles";
+import type { RoomSummary } from "@getpaseo/protocol/rooms/types";
+import { PressHighlight } from "@/components/ui/press-highlight";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { useCompactTimeAgo } from "@/hooks/use-time-ago";
+import { RoomAvatar } from "./room-avatar";
+
+export function RoomList({
+  rooms,
+  selectedRoomId,
+  emptyTitle,
+  emptyBody,
+  onSelect,
+}: {
+  rooms: RoomSummary[];
+  selectedRoomId: string | null;
+  emptyTitle: string;
+  emptyBody: string;
+  onSelect: (roomId: string) => void;
+}) {
+  const { t } = useTranslation();
+  if (rooms.length === 0) {
+    return (
+      <View style={styles.empty} testID="rooms-list-empty">
+        <Text style={styles.emptyTitle}>{emptyTitle}</Text>
+        <Text style={styles.emptyBody}>{emptyBody}</Text>
+      </View>
+    );
+  }
+  return (
+    <View testID="rooms-list">
+      {rooms.map((room) => (
+        <RoomRow
+          key={room.id}
+          room={room}
+          selected={room.id === selectedRoomId}
+          pausedLabel={t("rooms.paused")}
+          onSelect={onSelect}
+        />
+      ))}
+    </View>
+  );
+}
+
+function RoomRow({
+  room,
+  selected,
+  pausedLabel,
+  onSelect,
+}: {
+  room: RoomSummary;
+  selected: boolean;
+  pausedLabel: string;
+  onSelect: (roomId: string) => void;
+}) {
+  const updatedAt = new Date(room.updatedAt);
+  const time = useCompactTimeAgo(Number.isNaN(updatedAt.getTime()) ? null : updatedAt);
+  const preview = room.lastMessage?.text ?? room.purpose ?? "";
+  const visibleMembers = room.members.slice(0, 4);
+  const extra = room.members.length - visibleMembers.length;
+  const handlePress = useCallback(() => onSelect(room.id), [onSelect, room.id]);
+  return (
+    <PressHighlight
+      accessibilityRole="button"
+      accessibilityLabel={room.name}
+      onPress={handlePress}
+      highlightStyle={styles.rowHighlight}
+      style={[styles.row, selected ? styles.rowSelected : null]}
+      testID={`room-row-${room.id}`}
+    >
+      <View style={styles.headline}>
+        <Text numberOfLines={1} style={styles.name}>
+          {room.name}
+        </Text>
+        <Text style={styles.time}>{time}</Text>
+      </View>
+      <Text numberOfLines={1} style={styles.preview}>
+        {preview}
+      </Text>
+      <View style={styles.meta}>
+        <View style={styles.avatars}>
+          {visibleMembers.map((member, index) => (
+            <View key={member.agentId} style={index === 0 ? undefined : styles.avatarOverlap}>
+              <RoomAvatar label={member.title || member.handle} size={20} />
+            </View>
+          ))}
+          {extra > 0 ? <Text style={styles.extra}>+{extra}</Text> : null}
+        </View>
+        <View style={styles.badges}>
+          {room.paused === "manual" ? (
+            <StatusBadge label={pausedLabel} variant="warning" size="xs" />
+          ) : null}
+          {room.unreadMentionCount > 0 ? (
+            <View style={styles.unread} testID={`room-unread-${room.id}`}>
+              <Text style={styles.unreadText}>{room.unreadMentionCount}</Text>
+            </View>
+          ) : null}
+        </View>
+      </View>
+    </PressHighlight>
+  );
+}
+
+const styles = StyleSheet.create((theme) => ({
+  empty: {
+    padding: theme.spacing[4],
+    gap: theme.spacing[1],
+  },
+  emptyTitle: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
+    fontWeight: theme.fontWeight.medium,
+  },
+  emptyBody: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
+  row: {
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[3],
+    gap: theme.spacing[1],
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+    minHeight: 72,
+  },
+  rowSelected: {
+    backgroundColor: theme.colors.surface1,
+  },
+  rowHighlight: {
+    backgroundColor: theme.colors.interactionHighlight,
+  },
+  headline: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+  },
+  name: {
+    flex: 1,
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
+  },
+  time: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
+  preview: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
+  meta: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: theme.spacing[1],
+  },
+  avatars: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "nowrap",
+  },
+  avatarOverlap: {
+    marginLeft: -6,
+  },
+  extra: {
+    marginLeft: theme.spacing[1],
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
+  badges: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[1],
+  },
+  unread: {
+    minWidth: 20,
+    height: 18,
+    paddingHorizontal: 6,
+    borderRadius: 5,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.colors.accent,
+  },
+  unreadText: {
+    color: theme.colors.accentForeground,
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.medium,
+  },
+}));

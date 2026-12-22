@@ -261,6 +261,7 @@ function mountRealPaseoRouter(options: TestRouterAppOptions = {}) {
               <RootStack.Screen name="settings/[section]" component={SettingsScreen} />
               <RootStack.Screen name="new" component={EmptyScreen} />
               <RootStack.Screen name="schedules" component={EmptyScreen} />
+              <RootStack.Screen name="rooms" component={EmptyScreen} />
             </RootStack.Navigator>
           </RouteLocationProvider>
         </BaseNavigationContainer>
@@ -866,6 +867,64 @@ describe("RouteLocationProvider + real StackRouter integration", () => {
     app.pushSettings("general");
     expect(compactEnabled).toBe(false);
     expect(desktopRenders).toBe(0);
+
+    app.unmount();
+  });
+
+  it("keeps the chrome route slice enabled on /rooms like /schedules", () => {
+    let latestChrome: ReturnType<typeof useAppChromeRouteSlice> | null = null;
+    const ChromeProbe = memo(function ChromeProbe() {
+      latestChrome = useAppChromeRouteSlice();
+      return null;
+    });
+
+    const app = mountRealPaseoRouter({
+      initialServerId: "srv-1",
+      initialWorkspaceId: "ws-1",
+      shellChildren: <ChromeProbe />,
+    });
+
+    expect(latestChrome).toMatchObject({
+      routeServerId: "srv-1",
+      isNewOrSchedules: false,
+      isRoomsRoute: false,
+    });
+
+    act(() => {
+      (
+        app.navigationRef as unknown as {
+          navigate: (name: string, params?: Record<string, unknown>) => void;
+        }
+      ).navigate("rooms", { serverId: "srv-1", roomId: "room_1" });
+    });
+
+    expect(getCurrentRouteLocation()).toMatchObject({
+      pathname: "/rooms",
+      isRoomsRoute: true,
+      routeServerId: null,
+      isWorkspaceRoute: false,
+    });
+    expect(latestChrome).toMatchObject({
+      routeServerId: null,
+      isNewOrSchedules: false,
+      isRoomsRoute: true,
+      isSettings: false,
+    });
+
+    act(() => {
+      (
+        app.navigationRef as unknown as {
+          navigate: (name: string) => void;
+        }
+      ).navigate("schedules");
+    });
+
+    expect(getCurrentRouteLocation().pathname).toBe("/schedules");
+    expect(latestChrome).toMatchObject({
+      routeServerId: null,
+      isNewOrSchedules: true,
+      isRoomsRoute: false,
+    });
 
     app.unmount();
   });
