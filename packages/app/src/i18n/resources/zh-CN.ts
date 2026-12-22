@@ -626,6 +626,7 @@ export const zhCN: TranslationResources = {
   workspace: {
     sessionOrganization: {
       manage: "管理会话",
+      resetTabWidths: "恢复标签默认宽度",
       newGroup: "新建会话组",
       groupName: "组名",
       searchGroup: "搜索会话",
@@ -660,6 +661,8 @@ export const zhCN: TranslationResources = {
       noProjects: "没有匹配的项目",
       noWorkspaces: "没有匹配的工作区",
       referenceUnavailable: "无法读取「{{name}}」。请移除引用或重试。",
+      pinnedDropBlocked: "固定项只能在固定区域内调整顺序",
+      unpinnedDropBlocked: "未固定项只能在未固定区域内调整顺序",
     },
     route: {
       loading: "正在加载工作区",
@@ -930,6 +933,12 @@ export const zhCN: TranslationResources = {
         close: "关闭",
         renameTerminal: "重命名终端",
         renameAgent: "重命名智能体",
+        shorten: "缩短",
+        lengthen: "拉长",
+        showFullTitle: "显示完整标题",
+        resetWidth: "恢复默认宽度",
+        resizeHandle: "调整「{{name}}」宽度",
+        dragGroup: "拖动分组「{{name}}」",
       },
       actions: {
         newTab: "新建标签页",

@@ -896,6 +896,12 @@ export const ko: TranslationResources = {
         close: "닫기",
         renameTerminal: "터미널 이름 변경",
         renameAgent: "에이전트 이름 변경",
+        shorten: "Shorten",
+        lengthen: "Lengthen",
+        showFullTitle: "Show full title",
+        resetWidth: "Reset width",
+        resizeHandle: "Resize {{name}}",
+        dragGroup: "Drag group {{name}}",
       },
       actions: {
         newTab: "새 탭",

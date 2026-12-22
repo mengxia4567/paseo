@@ -71,6 +71,13 @@ export const WorkspaceCompactHeader = memo(function WorkspaceCompactHeader({
 
   const subtitle = useHeaderProjectRow(fields);
   const hostNotice = useMemo(() => <HostRefusalHeaderButton serverId={serverId} />, [serverId]);
+  const handleReorderTabs = useCallback(
+    (tabIds: string[]) => {
+      const paneId = paneTabs?.actions.pane?.id;
+      if (paneId) commands.tabs.reorder(paneId, tabIds);
+    },
+    [commands.tabs, paneTabs?.actions.pane?.id],
+  );
   const tabSwitcher = useMemo(
     () =>
       paneTabs ? (
@@ -93,9 +100,18 @@ export const WorkspaceCompactHeader = memo(function WorkspaceCompactHeader({
           onCloseTabsAbove={paneTabs.actions.closeAbove}
           onCloseTabsBelow={paneTabs.actions.closeBelow}
           onCloseOtherTabs={paneTabs.actions.closeOthers}
+          onReorderTabs={handleReorderTabs}
         />
       ) : null,
-    [paneTabs, workspace, commands, dialogs, createTerminalDisabled, onReloadAgent],
+    [
+      paneTabs,
+      workspace,
+      commands,
+      dialogs,
+      createTerminalDisabled,
+      onReloadAgent,
+      handleReorderTabs,
+    ],
   );
   const showCreateBrowserTab = commands.create.isBrowserSupported();
   const menu = useMemo(

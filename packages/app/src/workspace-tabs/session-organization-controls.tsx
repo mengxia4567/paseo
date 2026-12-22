@@ -1,8 +1,29 @@
-import { useCallback, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { View } from "react-native";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+  type SetStateAction,
+} from "react";
+import { View, type PointerEvent as RNPointerEvent } from "react-native";
 import { PressHighlight as Pressable } from "@/components/ui/press-highlight";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import type { DraggableListDragHandleProps } from "@/components/draggable-list.types";
+import { isWeb } from "@/constants/platform";
+import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
+import {
+  clampWorkspaceTabLiveWidth,
+  WORKSPACE_TAB_WIDTH_MANUAL_MAX,
+  workspaceTabWidthAfterResize,
+  type WorkspaceTabWidthPreference,
+} from "@/workspace-tabs/tab-widths";
+import type { WorkspaceTabWidthController } from "@/workspace-tabs/tab-width-store";
 import ArrowDown from "lucide-react-native/icons/arrow-down";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
@@ -42,6 +63,178 @@ import {
   useSessionGroupStatuses,
   type SessionOrganizationController,
 } from "./use-session-organization";
+
+const TAB_WIDTH_KEYBOARD_STEP = 4;
+const TAB_WIDTH_KEYBOARD_STEP_LARGE = 32;
+
+interface TabWidthResizeGripProps {
+  name: string;
+  width: number;
+  minWidth: number;
+  naturalFullWidth: number;
+  preference: WorkspaceTabWidthPreference | undefined;
+  testID: string;
+  onLiveWidth: (width: number | null) => void;
+  onCommit: (preference: WorkspaceTabWidthPreference | null) => void;
+}
+
+export function TabWidthResizeGrip({
+  name,
+  width,
+  minWidth,
+  naturalFullWidth,
+  preference,
+  testID,
+  onLiveWidth,
+  onCommit,
+}: TabWidthResizeGripProps) {
+  const { t } = useTranslation();
+  const { finePointer } = usePointerCapabilities();
+  const drag = useRef<{ startX: number; startWidth: number; moved: boolean } | null>(null);
+  const [hovered, setHovered] = useState(false);
+  const [resizing, setResizing] = useState(false);
+  const latestWidth = useRef(width);
+  if (!drag.current) latestWidth.current = width;
+  const label = t("workspace.tabs.menu.resizeHandle", { name });
+  const maxWidth =
+    preference === "full"
+      ? naturalFullWidth
+      : Math.min(naturalFullWidth, WORKSPACE_TAB_WIDTH_MANUAL_MAX);
+  const accessibilityValue = useMemo(
+    () => ({ min: minWidth, max: maxWidth, now: width }),
+    [maxWidth, minWidth, width],
+  );
+  const clampLive = useCallback(
+    (candidate: number) => {
+      if (preference === "full" && candidate >= naturalFullWidth) return naturalFullWidth;
+      return clampWorkspaceTabLiveWidth(candidate, minWidth, naturalFullWidth);
+    },
+    [minWidth, naturalFullWidth, preference],
+  );
+
+  const finishDrag = useCallback(
+    (commit: boolean) => {
+      const current = drag.current;
+      if (!current) return;
+      drag.current = null;
+      setResizing(false);
+      onLiveWidth(null);
+      if (commit && current.moved) {
+        onCommit(workspaceTabWidthAfterResize(latestWidth.current, naturalFullWidth));
+      }
+    },
+    [naturalFullWidth, onCommit, onLiveWidth],
+  );
+
+  useEffect(() => {
+    if (!isWeb) return;
+    function handleMove(event: PointerEvent) {
+      if (!drag.current) return;
+      const delta = event.clientX - drag.current.startX;
+      if (Math.abs(delta) < 3) return;
+      drag.current.moved = true;
+      const next = clampLive(drag.current.startWidth + delta);
+      latestWidth.current = next;
+      onLiveWidth(next);
+    }
+    function handleUp() {
+      finishDrag(true);
+    }
+    function handleCancel() {
+      finishDrag(false);
+    }
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleCancel);
+    return () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleCancel);
+    };
+  }, [clampLive, finishDrag, onLiveWidth]);
+
+  const handlePointerDown = useCallback(
+    (event: RNPointerEvent) => {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      const native = event.nativeEvent;
+      if (native.pointerType === "touch") return;
+      const target = event.currentTarget as unknown as HTMLElement | null;
+      try {
+        target?.setPointerCapture?.(native.pointerId);
+      } catch {
+        // Synthetic pointer events have no active capture target.
+      }
+      drag.current = { startX: native.clientX, startWidth: width, moved: false };
+      setResizing(true);
+    },
+    [width],
+  );
+  const handlePointerUp = useCallback(() => finishDrag(true), [finishDrag]);
+  const handleHoverIn = useCallback(() => setHovered(true), []);
+  const handleHoverOut = useCallback(() => setHovered(false), []);
+
+  const gripRef = useRef<View>(null);
+  useEffect(() => {
+    if (!isWeb) return;
+    const node = gripRef.current as unknown as HTMLElement | null;
+    if (!node) return;
+    function handleDoubleClick(event: MouseEvent) {
+      event.preventDefault();
+      event.stopPropagation();
+      onCommit(preference === "full" ? null : "full");
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      event.stopPropagation();
+      const step = event.shiftKey ? TAB_WIDTH_KEYBOARD_STEP_LARGE : TAB_WIDTH_KEYBOARD_STEP;
+      const delta = event.key === "ArrowRight" ? step : -step;
+      if (preference === "full" && delta > 0) return;
+      const next = clampWorkspaceTabLiveWidth(width + delta, minWidth, naturalFullWidth);
+      onCommit(workspaceTabWidthAfterResize(next, naturalFullWidth));
+    }
+    function handleFocus() {
+      setHovered(true);
+    }
+    function handleBlur() {
+      setHovered(false);
+    }
+    node.addEventListener("dblclick", handleDoubleClick);
+    node.addEventListener("keydown", handleKeyDown);
+    node.addEventListener("focus", handleFocus);
+    node.addEventListener("blur", handleBlur);
+    return () => {
+      node.removeEventListener("dblclick", handleDoubleClick);
+      node.removeEventListener("keydown", handleKeyDown);
+      node.removeEventListener("focus", handleFocus);
+      node.removeEventListener("blur", handleBlur);
+    };
+  }, [minWidth, naturalFullWidth, onCommit, preference, width]);
+
+  if (!isWeb || !finePointer) return null;
+
+  return (
+    <View
+      ref={gripRef}
+      testID={testID}
+      accessibilityRole="adjustable"
+      accessibilityLabel={label}
+      accessibilityValue={accessibilityValue}
+      tabIndex={0}
+      onPointerDown={handlePointerDown}
+      onPointerUp={handlePointerUp}
+      onPointerEnter={handleHoverIn}
+      onPointerLeave={handleHoverOut}
+      style={styles.resizeGrip}
+    >
+      <View
+        pointerEvents="none"
+        style={[styles.resizeGripLine, hovered || resizing ? styles.resizeGripLineVisible : null]}
+      />
+    </View>
+  );
+}
 
 const GroupIcon = withUnistyles(Layers, (theme) => ({ color: theme.colors.foregroundMuted }));
 const Chevron = withUnistyles(ChevronDown, (theme) => ({ color: theme.colors.foregroundMuted }));
@@ -164,6 +357,278 @@ function GroupMemberOption({
   );
 }
 
+function SessionGroupDialogs({
+  anchor,
+  open,
+  onOpenChange,
+  options,
+  selected,
+  onSelect,
+  renderOption,
+  groupName,
+  archivedFooter,
+  renamingGroup,
+  renameTarget,
+  onCloseRename,
+  onSubmitRename,
+}: {
+  anchor: RefObject<View | null>;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  options: ComboboxOption[];
+  selected: string | undefined;
+  onSelect: (id: string) => void;
+  renderOption: (props: {
+    option: ComboboxOption;
+    selected: boolean;
+    active: boolean;
+    onPress: () => void;
+  }) => ReactElement;
+  groupName: string;
+  archivedFooter: ReactNode;
+  renamingGroup: boolean;
+  renameTarget: { id: string; title: string } | null;
+  onCloseRename: () => void;
+  onSubmitRename: (name: string) => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <Combobox
+        anchorRef={anchor}
+        open={open}
+        onOpenChange={onOpenChange}
+        options={options}
+        value={selected ?? ""}
+        onSelect={onSelect}
+        renderOption={renderOption}
+        searchable
+        desktopMinWidth={250}
+        title={groupName}
+        searchPlaceholder={t("workspace.sessionOrganization.searchGroup")}
+        footer={archivedFooter}
+      />
+      <AdaptiveRenameModal
+        visible={renamingGroup || renameTarget !== null}
+        title={
+          renamingGroup
+            ? t("workspace.sessionOrganization.renameGroup")
+            : t("workspace.tabs.menu.renameAgent")
+        }
+        initialValue={renamingGroup ? groupName : (renameTarget?.title ?? "")}
+        onClose={onCloseRename}
+        onSubmit={onSubmitRename}
+      />
+    </>
+  );
+}
+
+function SessionGroupRunningCount({
+  groupId,
+  memberCount,
+  runningCount,
+}: {
+  groupId: string;
+  memberCount: number;
+  runningCount: number;
+}) {
+  const countStyle = useMemo(
+    () => [styles.runningCount, { width: sessionGroupStatusWidth(memberCount) }],
+    [memberCount],
+  );
+  return (
+    <View style={countStyle} aria-hidden testID={`session-group-running-${groupId}`}>
+      {runningCount > 0 ? (
+        <>
+          <StatusRing />
+          <Text numberOfLines={1} style={styles.runningNumber}>
+            {runningCount}
+          </Text>
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+function useSessionGroupWidthActions(input: {
+  groupId: string;
+  width?: number;
+  minWidth?: number;
+  naturalFullWidth?: number;
+  widthController?: WorkspaceTabWidthController;
+}) {
+  const { groupId, width, minWidth, naturalFullWidth, widthController } = input;
+  const widthKey = groupKey(groupId);
+  const preference = widthController?.widths[widthKey];
+  const resolvedMinWidth = minWidth ?? 66;
+  const resolvedNaturalFullWidth = naturalFullWidth ?? width ?? resolvedMinWidth;
+  const resolvedWidth = width ?? resolvedNaturalFullWidth;
+  const canShorten = Boolean(widthController) && resolvedWidth > resolvedMinWidth;
+  const canLengthen =
+    Boolean(widthController) &&
+    preference !== "full" &&
+    resolvedWidth < Math.min(resolvedNaturalFullWidth, WORKSPACE_TAB_WIDTH_MANUAL_MAX);
+  const setGroupWidth = useCallback(
+    (next: WorkspaceTabWidthPreference | null) => {
+      widthController?.setWidth(widthKey, next);
+    },
+    [widthController, widthKey],
+  );
+  const shortenGroup = useCallback(() => {
+    if (!widthController) return;
+    setGroupWidth(
+      clampWorkspaceTabLiveWidth(resolvedWidth - 32, resolvedMinWidth, resolvedNaturalFullWidth),
+    );
+  }, [resolvedMinWidth, resolvedNaturalFullWidth, resolvedWidth, setGroupWidth, widthController]);
+  const lengthenGroup = useCallback(() => {
+    if (!widthController) return;
+    const next = clampWorkspaceTabLiveWidth(
+      resolvedWidth + 32,
+      resolvedMinWidth,
+      resolvedNaturalFullWidth,
+    );
+    setGroupWidth(workspaceTabWidthAfterResize(next, resolvedNaturalFullWidth));
+  }, [resolvedMinWidth, resolvedNaturalFullWidth, resolvedWidth, setGroupWidth, widthController]);
+  const showFullGroup = useCallback(() => setGroupWidth("full"), [setGroupWidth]);
+  const resetGroupWidth = useCallback(() => setGroupWidth(null), [setGroupWidth]);
+  return {
+    preference,
+    resolvedMinWidth,
+    resolvedNaturalFullWidth,
+    resolvedWidth,
+    canShorten,
+    canLengthen,
+    shortenGroup,
+    lengthenGroup,
+    showFullGroup,
+    resetGroupWidth,
+    commitGroupWidth: setGroupWidth,
+  };
+}
+
+function SessionGroupMenuItems({
+  groupName,
+  preference,
+  canShorten,
+  canLengthen,
+  showWidthActions,
+  onRename,
+  onDissolve,
+  onMoveEarlier,
+  onMoveLater,
+  canMoveEarlier,
+  canMoveLater,
+  onShorten,
+  onLengthen,
+  onShowFull,
+  onResetWidth,
+}: {
+  groupName: string;
+  preference: WorkspaceTabWidthPreference | undefined;
+  canShorten: boolean;
+  canLengthen: boolean;
+  showWidthActions: boolean;
+  onRename: () => void;
+  onDissolve: () => void;
+  onMoveEarlier?: () => void;
+  onMoveLater?: () => void;
+  canMoveEarlier?: boolean;
+  canMoveLater?: boolean;
+  onShorten: () => void;
+  onLengthen: () => void;
+  onShowFull: () => void;
+  onResetWidth: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <ContextMenuContent>
+      <ContextMenuItem leading={MENU_PENCIL_ICON} onSelect={onRename}>
+        {t("workspace.sessionOrganization.renameGroup")}
+      </ContextMenuItem>
+      <ContextMenuItem leading={MENU_UNGROUP_ICON} onSelect={onDissolve}>
+        {t("workspace.sessionOrganization.dissolve")}
+      </ContextMenuItem>
+      {onMoveEarlier ? (
+        <ContextMenuItem disabled={!canMoveEarlier} onSelect={onMoveEarlier}>
+          {t("workspace.sessionOrganization.moveEarlier", { name: groupName })}
+        </ContextMenuItem>
+      ) : null}
+      {onMoveLater ? (
+        <ContextMenuItem disabled={!canMoveLater} onSelect={onMoveLater}>
+          {t("workspace.sessionOrganization.moveLater", { name: groupName })}
+        </ContextMenuItem>
+      ) : null}
+      {showWidthActions ? (
+        <>
+          <ContextMenuItem disabled={!canShorten} onSelect={onShorten}>
+            {t("workspace.tabs.menu.shorten")}
+          </ContextMenuItem>
+          <ContextMenuItem disabled={!canLengthen} onSelect={onLengthen}>
+            {t("workspace.tabs.menu.lengthen")}
+          </ContextMenuItem>
+          <ContextMenuItem disabled={preference === "full"} onSelect={onShowFull}>
+            {t("workspace.tabs.menu.showFullTitle")}
+          </ContextMenuItem>
+          <ContextMenuItem disabled={preference === undefined} onSelect={onResetWidth}>
+            {t("workspace.tabs.menu.resetWidth")}
+          </ContextMenuItem>
+        </>
+      ) : null}
+    </ContextMenuContent>
+  );
+}
+
+function sessionGroupChipStyle(input: {
+  active: boolean;
+  expandedWidth: boolean | undefined;
+  width: number | undefined;
+  showResizeGrip: boolean;
+}) {
+  return [
+    styles.group,
+    input.active && styles.active,
+    input.expandedWidth && styles.expandedGroup,
+    input.width ? { width: input.width, minWidth: input.width, maxWidth: input.width } : null,
+    input.showResizeGrip ? styles.groupResizable : null,
+  ];
+}
+
+function SessionGroupResizeGrip({
+  show,
+  groupName,
+  groupId,
+  width,
+  minWidth,
+  naturalFullWidth,
+  preference,
+  onLiveWidth,
+  onCommit,
+}: {
+  show: boolean;
+  groupName: string;
+  groupId: string;
+  width: number;
+  minWidth: number;
+  naturalFullWidth: number;
+  preference: WorkspaceTabWidthPreference | undefined;
+  onLiveWidth: ((width: number | null) => void) | undefined;
+  onCommit: (preference: WorkspaceTabWidthPreference | null) => void;
+}) {
+  if (!show || !onLiveWidth) return null;
+  return (
+    <TabWidthResizeGrip
+      name={groupName}
+      width={width}
+      minWidth={minWidth}
+      naturalFullWidth={naturalFullWidth}
+      preference={preference}
+      testID={`session-group-resize-${groupId}`}
+      onLiveWidth={onLiveWidth}
+      onCommit={onCommit}
+    />
+  );
+}
+
 export function SessionGroupChip({
   group,
   controller,
@@ -173,6 +638,15 @@ export function SessionGroupChip({
   fixed,
   width,
   expandedWidth,
+  dragHandleProps,
+  widthController,
+  minWidth,
+  naturalFullWidth,
+  onLiveWidth,
+  onMoveEarlier,
+  onMoveLater,
+  canMoveEarlier,
+  canMoveLater,
 }: {
   group: SessionGroup;
   controller: SessionOrganizationController;
@@ -182,8 +656,18 @@ export function SessionGroupChip({
   fixed: boolean;
   width?: number;
   expandedWidth?: boolean;
+  dragHandleProps?: DraggableListDragHandleProps;
+  widthController?: WorkspaceTabWidthController;
+  minWidth?: number;
+  naturalFullWidth?: number;
+  onLiveWidth?: (width: number | null) => void;
+  onMoveEarlier?: () => void;
+  onMoveLater?: () => void;
+  canMoveEarlier?: boolean;
+  canMoveLater?: boolean;
 }) {
   const { t } = useTranslation();
+  const { finePointer } = usePointerCapabilities();
   const anchor = useRef<View>(null);
   const [open, setOpen] = useState(false);
   const [lastAgentId, setLastAgentId] = useState<string>();
@@ -284,51 +768,77 @@ export function SessionGroupChip({
       ) : null,
     [hiddenArchived, t],
   );
+  const {
+    preference,
+    resolvedMinWidth,
+    resolvedNaturalFullWidth,
+    resolvedWidth,
+    canShorten,
+    canLengthen,
+    shortenGroup,
+    lengthenGroup,
+    showFullGroup,
+    resetGroupWidth,
+    commitGroupWidth,
+  } = useSessionGroupWidthActions({
+    groupId: group.id,
+    width,
+    minWidth,
+    naturalFullWidth,
+    widthController,
+  });
+  const showResizeGrip =
+    isWeb && finePointer && Boolean(widthController && onLiveWidth && width && !expandedWidth);
   return (
     <View
       ref={anchor}
-      style={[
-        styles.group,
-        activeAgentId && styles.active,
-        expandedWidth && styles.expandedGroup,
-        width ? { width } : null,
-      ]}
+      style={sessionGroupChipStyle({
+        active: Boolean(activeAgentId),
+        expandedWidth,
+        width,
+        showResizeGrip,
+      })}
     >
       <ContextMenu>
         <ContextMenuTrigger
+          {...(dragHandleProps?.attributes as object | undefined)}
+          {...(dragHandleProps?.listeners as object | undefined)}
+          triggerRef={dragHandleProps?.setActivatorNodeRef as unknown as undefined}
           accessibilityRole="button"
-          accessibilityLabel={group.name}
+          accessibilityLabel={
+            dragHandleProps ? t("workspace.tabs.menu.dragGroup", { name: group.name }) : group.name
+          }
           onPress={activateGroup}
           style={styles.groupLabel}
         >
           {fixed ? <SessionPinIcon size={14} /> : <GroupIcon size={14} />}
-          <Text style={styles.label} numberOfLines={1}>
+          <Text style={styles.label} numberOfLines={expandedWidth ? 2 : 1}>
             {group.name}
           </Text>
         </ContextMenuTrigger>
-        <ContextMenuContent>
-          <ContextMenuItem leading={MENU_PENCIL_ICON} onSelect={renameGroup}>
-            {t("workspace.sessionOrganization.renameGroup")}
-          </ContextMenuItem>
-          <ContextMenuItem leading={MENU_UNGROUP_ICON} onSelect={dissolveGroup}>
-            {t("workspace.sessionOrganization.dissolve")}
-          </ContextMenuItem>
-        </ContextMenuContent>
+        <SessionGroupMenuItems
+          groupName={group.name}
+          preference={preference}
+          canShorten={canShorten}
+          canLengthen={canLengthen}
+          showWidthActions={Boolean(widthController)}
+          onRename={renameGroup}
+          onDissolve={dissolveGroup}
+          onMoveEarlier={onMoveEarlier}
+          onMoveLater={onMoveLater}
+          canMoveEarlier={canMoveEarlier}
+          canMoveLater={canMoveLater}
+          onShorten={shortenGroup}
+          onLengthen={lengthenGroup}
+          onShowFull={showFullGroup}
+          onResetWidth={resetGroupWidth}
+        />
       </ContextMenu>
-      <View
-        style={[styles.runningCount, { width: sessionGroupStatusWidth(options.length) }]}
-        aria-hidden
-        testID={`session-group-running-${group.id}`}
-      >
-        {runningCount > 0 ? (
-          <>
-            <StatusRing />
-            <Text numberOfLines={1} style={styles.runningNumber}>
-              {runningCount}
-            </Text>
-          </>
-        ) : null}
-      </View>
+      <SessionGroupRunningCount
+        groupId={group.id}
+        memberCount={options.length}
+        runningCount={runningCount}
+      />
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={groupSummary}
@@ -340,30 +850,31 @@ export function SessionGroupChip({
         <Text style={styles.groupTotal}>{options.length}</Text>
         <Chevron size={14} />
       </Pressable>
-      <Combobox
-        anchorRef={anchor}
+      <SessionGroupResizeGrip
+        show={showResizeGrip}
+        groupName={group.name}
+        groupId={group.id}
+        width={resolvedWidth}
+        minWidth={resolvedMinWidth}
+        naturalFullWidth={resolvedNaturalFullWidth}
+        preference={preference}
+        onLiveWidth={onLiveWidth}
+        onCommit={commitGroupWidth}
+      />
+      <SessionGroupDialogs
+        anchor={anchor}
         open={open}
         onOpenChange={setOpen}
         options={options}
-        value={selected ?? ""}
+        selected={selected}
         onSelect={select}
         renderOption={renderOption}
-        searchable
-        desktopMinWidth={250}
-        title={group.name}
-        searchPlaceholder={t("workspace.sessionOrganization.searchGroup")}
-        footer={archivedFooter}
-      />
-      <AdaptiveRenameModal
-        visible={renamingGroup || renameTarget !== null}
-        title={
-          renamingGroup
-            ? t("workspace.sessionOrganization.renameGroup")
-            : t("workspace.tabs.menu.renameAgent")
-        }
-        initialValue={renamingGroup ? group.name : (renameTarget?.title ?? "")}
-        onClose={closeRename}
-        onSubmit={submitRename}
+        groupName={group.name}
+        archivedFooter={archivedFooter}
+        renamingGroup={renamingGroup}
+        renameTarget={renameTarget}
+        onCloseRename={closeRename}
+        onSubmitRename={submitRename}
       />
     </View>
   );
@@ -373,8 +884,10 @@ type ManagePage = { kind: "overview" } | { kind: "group"; id?: string };
 
 export function SessionOrganizationButton({
   controller,
+  onResetTabWidths,
 }: {
   controller: SessionOrganizationController;
+  onResetTabWidths?: () => void;
 }) {
   const { t } = useTranslation();
   const label = t("workspace.sessionOrganization.manage");
@@ -407,7 +920,11 @@ export function SessionOrganizationButton({
         desktopMinWidth={310}
       >
         {page?.kind === "overview" ? (
-          <SessionOrganizationOverview controller={controller} edit={editGroup} />
+          <SessionOrganizationOverview
+            controller={controller}
+            edit={editGroup}
+            onResetTabWidths={onResetTabWidths}
+          />
         ) : null}
         {page?.kind === "group" ? (
           <SessionGroupEditor
@@ -425,9 +942,11 @@ export function SessionOrganizationButton({
 function SessionOrganizationOverview({
   controller,
   edit,
+  onResetTabWidths,
 }: {
   controller: SessionOrganizationController;
   edit: (id?: string) => void;
+  onResetTabWidths?: () => void;
 }) {
   const { t } = useTranslation();
   const { state, agents } = controller;
@@ -453,6 +972,11 @@ function SessionOrganizationOverview({
       <Button variant="secondary" size="sm" leftIcon={Layers} onPress={createGroup}>
         {t("workspace.sessionOrganization.newGroup")}
       </Button>
+      {onResetTabWidths ? (
+        <Button variant="ghost" size="sm" onPress={onResetTabWidths}>
+          {t("workspace.sessionOrganization.resetTabWidths")}
+        </Button>
+      ) : null}
       {items.map(({ key, name, groupId }) => (
         <OrganizationRow
           key={key}
@@ -809,32 +1333,54 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     alignSelf: "center",
-    minWidth: 88,
-    maxWidth: 184,
     height: 30,
     borderRadius: 5,
     borderWidth: 1,
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.surface1,
+    position: "relative",
   },
   active: { backgroundColor: theme.colors.surfaceSelected },
-  expandedGroup: { alignSelf: "stretch", maxWidth: undefined, height: 44 },
-  closedSession: { paddingHorizontal: 7, gap: 6 },
+  expandedGroup: { alignSelf: "stretch", minHeight: 44, height: undefined },
+  groupResizable: { paddingRight: 8 },
+  resizeGrip: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    width: 8,
+    zIndex: 4,
+    alignItems: "center",
+    justifyContent: "center",
+    ...(isWeb ? ({ cursor: "col-resize" } as object) : null),
+  },
+  resizeGripLine: {
+    width: 1,
+    height: 12,
+    borderRadius: 1,
+    backgroundColor: theme.colors.foregroundExtraMuted,
+    opacity: 0.35,
+  },
+  resizeGripLineVisible: {
+    backgroundColor: theme.colors.accent,
+    opacity: 1,
+  },
+  closedSession: { paddingHorizontal: 7, gap: 6, minWidth: 88 },
   groupLabel: {
     flex: 1,
     minWidth: 0,
+    alignSelf: "stretch",
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
     paddingHorizontal: 6,
-    height: "100%",
   },
   arrow: {
+    alignSelf: "stretch",
     flexDirection: "row",
     alignItems: "center",
     gap: 3,
     paddingHorizontal: 5,
-    height: "100%",
     borderLeftWidth: 1,
     borderColor: theme.colors.border,
   },

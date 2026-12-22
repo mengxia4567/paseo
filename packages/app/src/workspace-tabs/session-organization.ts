@@ -117,6 +117,54 @@ export function moveSessionItem(items: string[], key: string, offset: -1 | 1): s
   return next;
 }
 
+/**
+ * Moves a displayed block (a group's open tabs, or one tab) to the slot before or after another
+ * displayed block without touching any unrelated tab. The moved block keeps its internal order.
+ */
+export function reorderSessionTabBlock(
+  tabIds: readonly string[],
+  movedIds: readonly string[],
+  targetIds: readonly string[],
+  insertAfter: boolean,
+): string[] {
+  const moved = [...new Set(movedIds)].filter((id) => tabIds.includes(id));
+  const target = [...new Set(targetIds)].filter((id) => tabIds.includes(id));
+  if (moved.length === 0 || target.length === 0 || target.some((id) => moved.includes(id))) {
+    return [...tabIds];
+  }
+  const movedSet = new Set(moved);
+  const targetSet = new Set(target);
+  const remaining = tabIds.filter((id) => !movedSet.has(id));
+  const firstTargetIndex = remaining.findIndex((id) => targetSet.has(id));
+  if (firstTargetIndex < 0) return [...tabIds];
+  let insertionIndex = firstTargetIndex;
+  if (insertAfter) {
+    insertionIndex += 1;
+    while (insertionIndex < remaining.length && targetSet.has(remaining[insertionIndex]!)) {
+      insertionIndex += 1;
+    }
+  }
+  remaining.splice(insertionIndex, 0, ...moved);
+  return remaining;
+}
+
+/** Reorders one pinned key around another while preserving every unrelated pinned key. */
+export function reorderPinnedKeys(
+  pinned: readonly string[],
+  movedKey: string,
+  targetKey: string,
+  insertAfter: boolean,
+): string[] {
+  if (movedKey === targetKey || !pinned.includes(movedKey) || !pinned.includes(targetKey)) {
+    return [...pinned];
+  }
+  const remaining = pinned.filter((key) => key !== movedKey);
+  const targetIndex = remaining.indexOf(targetKey);
+  if (targetIndex < 0) return [...pinned];
+  remaining.splice(targetIndex + (insertAfter ? 1 : 0), 0, movedKey);
+  return remaining;
+}
+
 export function arrangeSessionTabs<T>(input: {
   tabs: readonly T[];
   descriptor: (item: T) => WorkspaceTabDescriptor;
