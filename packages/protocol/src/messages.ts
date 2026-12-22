@@ -209,6 +209,10 @@ import {
   ScheduleUpdateResponseSchema,
 } from "./schedule/rpc-schemas.js";
 import {
+  RoomInboundRequestSchemas,
+  RoomOutboundMessageSchemas,
+} from "./rooms/rpc-schemas.js";
+import {
   SpeechLocalModelsDeleteRequestSchema,
   SpeechLocalModelsDeleteResponseSchema,
   SpeechLocalModelsDownloadRequestSchema,
@@ -336,6 +340,7 @@ export {
 export const MutableDaemonToolGroupsSchema = z
   .object({
     orchestration: z.boolean().optional(),
+    rooms: z.boolean().optional(),
     schedules: z.boolean().optional(),
     changeRequests: z.boolean().optional(),
     browser: z.boolean().optional(),
@@ -4144,6 +4149,11 @@ export const SessionEventSubscriptionSchema = z.enum([
   "agent.background_work.update",
   "terminal_attention_required",
   "plugin.notification",
+  "room.updated",
+  "room.message",
+  "room.members_updated",
+  "room.mention",
+  "room.deleted",
   "status.server_info",
   "status.daemon_config_changed",
   "status.plugin_catalog_changed",
@@ -4567,6 +4577,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   LoopInspectRequestSchema,
   LoopLogsRequestSchema,
   LoopStopRequestSchema,
+  ...RoomInboundRequestSchemas,
 ]);
 
 export type SessionInboundMessage = z.infer<typeof SessionInboundMessageSchema>;
@@ -4766,6 +4777,8 @@ export const ServerInfoStatusPayloadSchema = z
         internalAgents: z.boolean().optional(),
         // COMPAT(internalWorkspaces): added in v0.9.0; remove gate after 2027-03-17.
         internalWorkspaces: z.boolean().optional(),
+        // COMPAT(rooms): added in v0.23.0, keep optional while older daemons remain supported.
+        rooms: z.boolean().optional(),
         backgroundWorkspaces: z.boolean().optional(),
         // COMPAT(backgroundAgents): added in v0.15.0; remove gate after 2027-05-03.
         backgroundAgents: z.boolean().optional(),
@@ -9187,6 +9200,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   LoopStopResponseSchema,
   DaemonUpdateProgressMessageSchema,
   DaemonUpdateResponseSchema,
+  ...RoomOutboundMessageSchemas,
 ]);
 
 export type SessionOutboundMessage = z.infer<typeof SessionOutboundMessageSchema>;
