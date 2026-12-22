@@ -52,6 +52,11 @@ describe("notification open", () => {
       { serverId: "h", workspaceId: "w", terminalId: "t", agentId: "a" },
       { kind: "terminal", serverId: "h", workspaceId: "w", terminalId: "t" },
     ],
+    [
+      { kind: "room", serverId: "h", roomId: "room_1" },
+      { kind: "room", serverId: "h", roomId: "room_1" },
+    ],
+    [{ kind: "room", serverId: "h" }, null],
     [{ kind: "plugin", serverId: "h", pluginId: "p" }, null],
     [{ kind: "plugin", serverId: "h", notificationId: "n" }, null],
     [
@@ -169,6 +174,26 @@ describe("notification open", () => {
       { serverId: "host", agentId: "second" },
     ]);
     expect(source.acknowledged).toEqual(["one", "two", "invalid"]);
+    stop();
+  });
+
+  it("opens a room notification through openRoom", async () => {
+    const source = new FakeSource(null);
+    const rooms: unknown[] = [];
+    const router = createNotificationOpenRouter({
+      source,
+      openAgent: () => undefined,
+      openTerminal: () => undefined,
+      openRoom: (target) => {
+        rooms.push(target);
+      },
+      openRoute: () => undefined,
+      whenReadyToNavigate: () => Promise.resolve(),
+    });
+    const stop = router.start();
+    source.tap({ id: "room", data: { kind: "room", serverId: "host", roomId: "room_1" } });
+    await flush();
+    expect(rooms).toEqual([{ kind: "room", serverId: "host", roomId: "room_1" }]);
     stop();
   });
 

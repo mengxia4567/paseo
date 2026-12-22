@@ -43,6 +43,7 @@ import {
   useOpenNewWorkspace,
   useVisibleSidebarNavItems,
 } from "@/components/sidebar/sidebar-nav-rows";
+import { RoomsSidebarRow } from "@/rooms/sidebar-entry";
 import {
   FooterIconButton,
   IconTooltipContent,
@@ -748,6 +749,7 @@ export function SidebarFooter({
   return (
     <UsageSidebarRoot>
       <View style={styles.footerContainer} testID="sidebar-footer">
+        <RoomsSidebarRow onBeforeNavigate={onBeforeNavigate} />
         <SidebarFooterRows
           visibleItems={footerItems.filter((item) => !iconKeys.includes(item.key))}
           onBeforeNavigate={onBeforeNavigate}

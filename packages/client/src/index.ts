@@ -60,6 +60,13 @@ import type {
 } from "@getpaseo/protocol/messages";
 import type { DaemonPermission } from "@getpaseo/protocol/daemon-permissions";
 export type { DaemonPermission } from "@getpaseo/protocol/daemon-permissions";
+import type { RoomDetail, RoomMessage, RoomSummary } from "@getpaseo/protocol/rooms/types";
+export type {
+  RoomDetail,
+  RoomMember,
+  RoomMessage,
+  RoomSummary,
+} from "@getpaseo/protocol/rooms/types";
 import type {
   AccessAccountEntry,
   AccessAccountSummary,
@@ -821,6 +828,32 @@ export interface PaseoApi {
   readonly agents: PaseoAgentActions;
   readonly providers: PaseoProviderActions;
   readonly config: PaseoConfigActions;
+  readonly rooms: PaseoRoomActions;
+}
+
+export interface PaseoRoomActions {
+  supports(): boolean;
+  list(): Promise<RoomSummary[]>;
+  create(input: {
+    name: string;
+    purpose?: string | null;
+    memberAgentIds?: string[];
+  }): Promise<RoomDetail>;
+  inspect(input: {
+    roomId: string;
+    beforeSeq?: number;
+    limit?: number;
+  }): Promise<RoomDetail | null>;
+  post(input: {
+    roomId: string;
+    text: string;
+    clientMessageId?: string;
+  }): Promise<{ message: RoomMessage; room: RoomSummary }>;
+  addMember(input: { roomId: string; agentId: string }): Promise<RoomSummary>;
+  removeMember(input: { roomId: string; agentId: string }): Promise<RoomSummary>;
+  setPaused(input: { roomId: string; paused: boolean }): Promise<RoomSummary>;
+  markSeen(input: { roomId: string; seq?: number }): Promise<RoomSummary>;
+  delete(roomId: string): Promise<string>;
 }
 
 export interface PaseoClient extends PaseoApi {
@@ -1052,6 +1085,18 @@ export function createPaseoApi(
     dispose,
     hosts: createHostActions(daemonClient, { own, signal: lifetime.signal, api: createPaseoApi }),
     observeEvents,
+    rooms: {
+      supports: () => daemonClient.supportsRooms(),
+      list: () => daemonClient.listRooms(),
+      create: (input) => daemonClient.createRoom(input),
+      inspect: (input) => daemonClient.inspectRoom(input),
+      post: (input) => daemonClient.postRoomMessage(input),
+      addMember: (input) => daemonClient.addRoomMember(input),
+      removeMember: (input) => daemonClient.removeRoomMember(input),
+      setPaused: (input) => daemonClient.setRoomPaused(input),
+      markSeen: (input) => daemonClient.markRoomSeen(input),
+      delete: (roomId) => daemonClient.deleteRoom(roomId),
+    },
     terminals,
     projects: {
       list: (options) => daemonClient.listProjects(options),

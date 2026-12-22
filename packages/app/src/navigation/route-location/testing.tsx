@@ -134,6 +134,7 @@ function SharedRootScreens() {
       <SharedRootStack.Screen name="settings/[section]" component={EmptyScreen} />
       <SharedRootStack.Screen name="new" component={EmptyScreen} />
       <SharedRootStack.Screen name="schedules" component={EmptyScreen} />
+      <SharedRootStack.Screen name="rooms" component={EmptyScreen} />
     </SharedRootStack.Navigator>
   );
 }
