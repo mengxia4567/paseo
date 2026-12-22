@@ -150,6 +150,30 @@ describe("Paseo tool-call detail presentation", () => {
     ]);
   });
 
+  it("presents native room tool fields and results with readable labels", () => {
+    expect(
+      buildPaseoToolDetailSections(
+        "mcp__paseo__room_post",
+        { roomId: "room_1", text: "Ship it" },
+        { room: { id: "room_1", name: "Release" } },
+      ),
+    ).toEqual([
+      {
+        kind: "fields",
+        title: "Details",
+        fields: [
+          { label: "Room", value: "room_1" },
+          { label: "Text", value: "Ship it" },
+        ],
+      },
+      {
+        kind: "fields",
+        title: "Result",
+        fields: [{ label: "Room", value: "ID: room_1\nName: Release" }],
+      },
+    ]);
+  });
+
   it("leaves non-Paseo tools alone", () => {
     expect(buildPaseoToolDetailSections("mcp__github__create_issue", {}, {})).toBeNull();
   });

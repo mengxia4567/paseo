@@ -141,6 +141,7 @@ import { createAgentMcpServer, createPaseoMcpServer } from "./agent/mcp-server.j
 import { AccessService, accessSchema } from "./access/index.js";
 import { mcpServerSchema, PaseoMcpServer } from "./mcp-server/index.js";
 import { OWNER_PERMISSIONS } from "./authorization/index.js";
+import { createRoomService, roomsSchema, type RoomService } from "./rooms/index.js";
 import {
   createPaseoToolCatalog,
   createPaseoAgentToolManifest,
@@ -944,6 +945,7 @@ export async function createPaseoDaemon(
       modules: [
         timelineSchema,
         agentMessageQueueSchema,
+        roomsSchema,
         agentSubscriptionsSchema,
         mcpServerSchema,
         accessSchema,
@@ -1480,6 +1482,16 @@ async function assemblePaseoDaemon({
       );
     },
     logger,
+  });
+  const roomService: RoomService = createRoomService({
+    database,
+    agentManager,
+    agentStorage,
+    delivery: () => {
+      if (!wsServer) throw new Error("Daemon is not accepting room deliveries");
+      return wsServer.agentMessages;
+    },
+    logger: logger.child({ module: "rooms" }),
   });
   const agentProjector = new AgentProjector({
     agentManager,
@@ -2047,6 +2059,9 @@ async function assemblePaseoDaemon({
   agentManager.setAgentArchivedCallback(async (agentId, context) => {
     wsServer?.agentQueue.evict({ agentId });
     wsServer?.evictAgentNotificationState(agentId);
+    await roomService
+      .removeAgent(agentId)
+      .catch((err) => logger.warn({ err, agentId }, "Could not remove archived agent from rooms"));
     await agentSubscriptions
       .onAgentClosed({
         agentId,
@@ -2097,6 +2112,9 @@ async function assemblePaseoDaemon({
           context?.title !== undefined ? { recipientTitle: context.title } : undefined,
         )
         .catch((err) => logger.warn({ err, agentId }, "Could not clear deleted agent's queue"));
+      await roomService
+        .removeAgent(agentId)
+        .catch((err) => logger.warn({ err, agentId }, "Could not remove deleted agent from rooms"));
       await agentSubscriptions
         .onAgentClosed({
           agentId,
@@ -2145,6 +2163,7 @@ async function assemblePaseoDaemon({
   ): PaseoToolHostDependencies => ({
     changeRequestWatches,
     agentSubscriptions: () => agentSubscriptions,
+    rooms: roomService,
     agentMessages: () => {
       if (!wsServer) throw new Error("Daemon is not accepting agent messages");
       return wsServer.agentMessages;
@@ -2654,6 +2673,7 @@ async function assemblePaseoDaemon({
               mcpServer,
               workspaceArchiveFactory,
               projectIconStore,
+              roomService,
             );
             pluginRuntime.bindPaseoSessionHost(wsServer);
             await pluginRuntime.start();
@@ -2669,6 +2689,9 @@ async function assemblePaseoDaemon({
                 restartRecovery.waitForResume(agentId, new AbortController().signal),
             });
             restartRecovery.resumePending();
+            await roomService
+              .start()
+              .catch((error) => logger.warn({ err: error }, "Room delivery recovery failed"));
             // Restore PR watches before subscriptions evaluate whether targets have settled.
             await changeRequestWatches.start();
             await agentSubscriptions.start();
@@ -2861,6 +2884,9 @@ async function assemblePaseoDaemon({
       await scheduleService.stop().catch(() => undefined);
       await relayRuntime?.stop().catch(() => undefined);
       await listeners.stop();
+      await roomService
+        .close()
+        .catch((error) => logger.warn({ err: error }, "Room service shutdown failed"));
       if (wsServer) {
         await wsServer.close();
       }

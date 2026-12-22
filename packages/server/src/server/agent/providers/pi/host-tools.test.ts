@@ -642,6 +642,7 @@ describe("renderPiPaseoToolsExtensionBridge", () => {
         enabled: true,
         groups: {
           orchestration: true,
+          rooms: true,
           schedules: true,
           changeRequests: true,
           browser: false,

@@ -74,6 +74,12 @@ import { createAgentCommand } from "../create-agent/create.js";
 import { inheritWorkspaceBackground } from "../create-agent/intent.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "../../voice-types.js";
 import type { FirstAgentContext } from "../../messages.js";
+import {
+  RoomDetailSchema,
+  RoomMessageSchema,
+  RoomSummarySchema,
+} from "@getpaseo/protocol/rooms/types";
+import type { RoomService } from "../../rooms/index.js";
 import { everyMsToFiveFieldCron } from "@getpaseo/protocol/schedule/cadence";
 import { expandUserPath, isSameOrDescendantPath, resolvePathFromBase } from "../../path-utils.js";
 import type { TerminalManager } from "../../../terminal/terminal-manager.js";
@@ -156,6 +162,8 @@ import type { ProviderPaseoToolsPolicy } from "@getpaseo/protocol/provider-confi
 import { isPaseoToolEnabled } from "../paseo-tool-policy.js";
 import { createAgentCallerPolicy } from "../agent-caller-policy.js";
 
+type RoomToolService = Pick<RoomService, "createRoom" | "postRoomMessage" | "readRoomAsAgent">;
+
 export interface PaseoToolHostDependencies {
   resolveTargetUsageReports?: (
     targets: { provider: string; model?: string }[],
@@ -163,6 +171,7 @@ export interface PaseoToolHostDependencies {
   agentMessages?: () => AgentMessageDelivery;
   changeRequestWatches?: ChangeRequestWatches;
   agentSubscriptions?: () => AgentSubscriptions;
+  rooms?: RoomToolService;
   serverId?: string;
   hosts?: () => ToolHosts;
   agentManager: AgentManager;
@@ -739,6 +748,15 @@ export function createPaseoAgentToolManifest(
   return { tools: createToolCatalog(options, "agent").tools };
 }
 
+function roomToolsAllowed(
+  options: PaseoToolHostDependencies,
+  callerAgentId: string | undefined,
+): boolean {
+  if (!options.rooms || !callerAgentId) return false;
+  const agent = options.agentManager.getAgent(callerAgentId);
+  return Boolean(agent && !agent.background && !agent.internal);
+}
+
 function createToolCatalog(
   options: PaseoToolHostDependencies,
   scope: "agent" | "top-level",
@@ -759,6 +777,7 @@ function createToolCatalog(
   const childLogger = logger.child({ module: "agent", component: "paseo-tool-catalog" });
   const agentProjector = new AgentProjector({ agentManager, providerSnapshotManager });
   const callerContext = callerAgentId ? (resolveCallerContext?.(callerAgentId) ?? null) : null;
+  const allowRoomTools = roomToolsAllowed(options, callerAgentId);
   const callerPolicy = createAgentCallerPolicy({
     callerAgentId,
     serverId: options.serverId,
@@ -958,6 +977,9 @@ function createToolCatalog(
       return;
     }
     if (!isPaseoToolEnabled(options.paseoToolPolicy, name)) {
+      return;
+    }
+    if (metadata.group === "rooms" && !allowRoomTools) {
       return;
     }
     const operation = hostTools.get(name as Parameters<typeof hostTools.get>[0]);
@@ -4330,6 +4352,156 @@ function createToolCatalog(
       return {
         content: [],
         structuredContent: ensureValidJson({ success: true }),
+      };
+    },
+  );
+
+  const requireRoomService = (): RoomToolService => {
+    if (!options.rooms) throw new Error("Rooms are unavailable");
+    return options.rooms;
+  };
+  const requireRoomCaller = (): string => {
+    if (!callerAgentId) {
+      throw new PaseoToolInputError("Room tools require an agent-scoped session");
+    }
+    const agent = agentManager.getAgent(callerAgentId);
+    if (!agent || agent.background || agent.internal) {
+      throw new PaseoToolInputError("Room tools are unavailable for this agent");
+    }
+    return callerAgentId;
+  };
+
+  registerTool(
+    "room_start",
+    {
+      title: "Start room",
+      description:
+        "Create a native Paseo Room on this daemon and add yourself plus any listed member agents. Paseo supplies your caller identity; do not provide an author or agentId field.",
+      inputSchema: {
+        name: z.string().min(1).describe("Unique room name."),
+        purpose: z.string().nullable().optional().describe("Why the room exists."),
+        memberAgentIds: z
+          .array(z.string().min(1))
+          .optional()
+          .describe("Other local agents to invite. There is no member-count cap."),
+      },
+      outputSchema: {
+        room: RoomSummarySchema,
+      },
+    },
+    async ({
+      name,
+      purpose,
+      memberAgentIds,
+    }: {
+      name: string;
+      purpose?: string | null;
+      memberAgentIds?: string[];
+    }) => {
+      const caller = requireRoomCaller();
+      const resolvedMembers = await Promise.all(
+        (memberAgentIds ?? []).map((agentId) => resolveToolAgentId(agentId)),
+      );
+      const detail = await requireRoomService().createRoom({
+        name,
+        purpose,
+        memberAgentIds: [...new Set([caller, ...resolvedMembers])],
+      });
+      return {
+        content: [],
+        structuredContent: ensureValidJson({
+          room: {
+            id: detail.id,
+            name: detail.name,
+            purpose: detail.purpose,
+            paused: detail.paused,
+            members: detail.members,
+            unreadMentionCount: detail.unreadMentionCount,
+            lastMessage: detail.lastMessage,
+            createdAt: detail.createdAt,
+            updatedAt: detail.updatedAt,
+          },
+        }),
+      };
+    },
+  );
+
+  registerTool(
+    "room_post",
+    {
+      title: "Post to room",
+      description:
+        "Post a message to a native Paseo Room you belong to. Use @handle, @all, or @human to mention members. Your caller identity is supplied by Paseo, never by input fields.",
+      inputSchema: {
+        roomId: z.string().min(1).describe("Room ID from room_start, room_read, or a room prompt."),
+        text: z.string().min(1).describe("Full room message text."),
+      },
+      outputSchema: {
+        message: RoomMessageSchema,
+        room: RoomSummarySchema,
+      },
+    },
+    async ({ roomId, text }: { roomId: string; text: string }) => {
+      const caller = requireRoomCaller();
+      const result = await requireRoomService().postRoomMessage({
+        roomId,
+        text,
+        poster: { kind: "agent", agentId: caller },
+      });
+      return {
+        content: [],
+        structuredContent: ensureValidJson({
+          message: result.message,
+          room: result.room,
+        }),
+      };
+    },
+  );
+
+  registerTool(
+    "room_read",
+    {
+      title: "Read room",
+      description:
+        "Read a native Paseo Room you belong to. Returns full stored messages with optional beforeSeq/limit pagination and hasEarlierMessages. Reading advances your room cursor.",
+      inputSchema: {
+        roomId: z.string().min(1).describe("Room ID."),
+        beforeSeq: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe("Return messages with seq strictly below this value."),
+        limit: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe("Maximum messages for this page. There is no product cap."),
+      },
+      outputSchema: {
+        room: RoomDetailSchema,
+      },
+    },
+    async ({
+      roomId,
+      beforeSeq,
+      limit,
+    }: {
+      roomId: string;
+      beforeSeq?: number;
+      limit?: number;
+    }) => {
+      const caller = requireRoomCaller();
+      const room = await requireRoomService().readRoomAsAgent({
+        roomId,
+        agentId: caller,
+        beforeSeq,
+        limit,
+      });
+      return {
+        content: [],
+        structuredContent: ensureValidJson({ room }),
       };
     },
   );

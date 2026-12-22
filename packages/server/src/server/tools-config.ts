@@ -14,6 +14,7 @@ export function normalizeDaemonToolGroups(
 ): ResolvedDaemonToolGroups {
   return {
     orchestration: groups?.orchestration ?? DEFAULT_DAEMON_TOOL_GROUPS.orchestration,
+    rooms: groups?.rooms ?? DEFAULT_DAEMON_TOOL_GROUPS.rooms,
     schedules: groups?.schedules ?? DEFAULT_DAEMON_TOOL_GROUPS.schedules,
     changeRequests: groups?.changeRequests ?? DEFAULT_DAEMON_TOOL_GROUPS.changeRequests,
     // COMPAT(legacyBrowserToolsConfig): added in v0.18.2, remove after 2027-06-01.
