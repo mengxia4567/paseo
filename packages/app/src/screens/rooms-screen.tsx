@@ -1094,6 +1094,7 @@ function RoomsDetailHeader({
       ) : null}
       {room.purpose ? <Text style={styles.purpose}>{room.purpose}</Text> : null}
       <MemberStrip
+        isCompact={isCompact}
         room={room}
         serverId={serverId}
         onOpenMembers={onOpenMembers}
@@ -1165,45 +1166,66 @@ function roomMatches(room: RoomSummary, needle: string): boolean {
 }
 
 function MemberStrip({
+  isCompact,
   room,
   serverId,
   onOpenMembers,
   addLabel,
   pausedLabel,
 }: {
+  isCompact: boolean;
   room: RoomSummary;
   serverId: string;
   onOpenMembers: () => void;
   addLabel: string;
   pausedLabel: string;
 }) {
+  const { t } = useTranslation();
   const visible = room.members.slice(0, 4);
   const extra = room.members.length - visible.length;
   return (
     <View style={styles.memberStrip}>
-      {visible.map((member) => (
-        <MemberChip
-          key={member.agentId}
-          serverId={serverId}
-          agentId={member.agentId}
-          label={member.title || member.handle}
-          handle={member.handle}
-        />
-      ))}
-      {extra > 0 ? (
-        <PressHighlight
-          accessibilityRole="button"
-          onPress={onOpenMembers}
-          highlightStyle={styles.memberChipHighlight}
-          style={styles.memberChip}
-        >
-          <Text style={styles.memberChipText}>+{extra}</Text>
-        </PressHighlight>
-      ) : null}
+      {isCompact ? (
+        <View style={styles.memberAvatarStack}>
+          {visible.map((member, index) => (
+            <View
+              key={member.agentId}
+              style={[styles.memberAvatarFrame, index === 0 ? null : styles.memberAvatarOverlap]}
+            >
+              <RoomAvatar label={member.title || member.handle} seed={member.agentId} size={18} />
+            </View>
+          ))}
+          <Text style={styles.memberCount}>
+            {t("rooms.memberCount", { count: room.members.length })}
+          </Text>
+        </View>
+      ) : (
+        <>
+          {visible.map((member) => (
+            <MemberChip
+              key={member.agentId}
+              serverId={serverId}
+              agentId={member.agentId}
+              label={member.title || member.handle}
+              handle={member.handle}
+            />
+          ))}
+          {extra > 0 ? (
+            <PressHighlight
+              accessibilityRole="button"
+              onPress={onOpenMembers}
+              highlightStyle={styles.memberChipHighlight}
+              style={styles.memberChip}
+            >
+              <Text style={styles.memberChipText}>+{extra}</Text>
+            </PressHighlight>
+          ) : null}
+        </>
+      )}
       <Button variant="secondary" onPress={onOpenMembers} testID="rooms-add-members">
         {addLabel}
       </Button>
-      {room.paused === "manual" ? (
+      {!isCompact && room.paused === "manual" ? (
         <StatusBadge label={pausedLabel} variant="warning" size="xs" />
       ) : null}
     </View>
@@ -1371,6 +1393,28 @@ const styles = StyleSheet.create((theme) => ({
   },
   memberChipText: {
     color: theme.colors.foreground,
+    fontSize: theme.fontSize.sm,
+  },
+  memberAvatarStack: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  memberAvatarFrame: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    borderColor: theme.colors.surface0,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.colors.surface0,
+  },
+  memberAvatarOverlap: {
+    marginLeft: -6,
+  },
+  memberCount: {
+    marginLeft: theme.spacing[1.5],
+    color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
   },
   pauseBanner: {
