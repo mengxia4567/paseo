@@ -1,0 +1,120 @@
+import type { RoomDetail, RoomMessage, RoomSummary } from "@getpaseo/protocol/rooms/types";
+import type {
+  AgentRoomRemovalResult,
+  RoomDeleteResult,
+  RoomDeliveryCompletion,
+  RoomDeliveryProvenance,
+  RoomDeliveryRecord,
+  RoomMemberChangeResult,
+  RoomMemberRecord,
+  RoomPauseChangeResult,
+  RoomPostResult,
+  RoomRecord,
+  RoomUnreadBatch,
+} from "./types.js";
+
+export interface CreateRoomStoreInput {
+  id: string;
+  name: string;
+  purpose: string | null;
+  members: Array<{ agentId: string; title: string }>;
+  createdAt: string;
+  creationMessageId: string;
+}
+
+export interface PostRoomMessageStoreInput {
+  roomId: string;
+  messageId: string;
+  text: string;
+  author: { kind: "human" } | { kind: "agent"; agentId: string; handle: string; title: string };
+  clientMessageId?: string;
+  humanMentioned: boolean;
+  targetAgentIds: readonly string[];
+  createdAt: string;
+}
+
+export interface AddRoomMemberStoreInput {
+  roomId: string;
+  agentId: string;
+  title: string;
+  messageId: string;
+  createdAt: string;
+}
+
+export interface RemoveRoomMemberStoreInput {
+  roomId: string;
+  agentId: string;
+  messageId: string;
+  createdAt: string;
+}
+
+export interface SetRoomPausedStoreInput {
+  roomId: string;
+  paused: boolean;
+  messageId: string;
+  createdAt: string;
+}
+
+export interface SaveRoomDeliveryInput {
+  roomId: string;
+  agentId: string;
+  deliveryId: string;
+  fromSeq: number;
+  throughSeq: number;
+  provenance: RoomDeliveryProvenance;
+  createdAt: string;
+}
+
+export interface MarkRoomDeliveryDeliveredInput {
+  roomId: string;
+  agentId: string;
+  deliveryId: string;
+  updatedAt: string;
+}
+
+export interface MarkRoomDeliveryFailedInput {
+  roomId: string;
+  agentId: string;
+  deliveryId: string;
+  error: string;
+  updatedAt: string;
+}
+
+export interface RemoveAgentFromRoomsStoreInput {
+  agentId: string;
+  createdAt: string;
+  createMessageId: () => string;
+}
+
+export interface RoomStore {
+  createRoom(input: CreateRoomStoreInput): { detail: RoomDetail; message: RoomMessage };
+  listRooms(): RoomSummary[];
+  inspectRoom(input: { roomId: string; beforeSeq?: number; limit?: number }): RoomDetail | null;
+  getRoom(roomId: string): RoomRecord | null;
+  getRoomSummary(roomId: string): RoomSummary | null;
+  listMembers(roomId: string): RoomMemberRecord[] | null;
+  getMember(roomId: string, agentId: string): RoomMemberRecord | null;
+  postRoomMessage(input: PostRoomMessageStoreInput): RoomPostResult | null;
+  addMember(input: AddRoomMemberStoreInput): RoomMemberChangeResult | null;
+  removeMember(input: RemoveRoomMemberStoreInput): RoomMemberChangeResult | null;
+  setPaused(input: SetRoomPausedStoreInput): RoomPauseChangeResult | null;
+  markSeen(input: { roomId: string; seq?: number }): RoomSummary | null;
+  deleteRoom(roomId: string): RoomDeleteResult | null;
+  listUnreadMessages(roomId: string, agentId: string): RoomUnreadBatch | null;
+  markUnreadMembersForWake(roomId: string): string[];
+  getWakeMessage(
+    roomId: string,
+    agentId: string,
+    afterSeq: number,
+    throughSeq: number,
+  ): RoomMessage | null;
+  getOpenDelivery(roomId: string, agentId: string): RoomDeliveryRecord | null;
+  listPendingDeliveries(roomId: string): Array<{ agentId: string; deliveryId: string }>;
+  markPendingDeliveriesPaused(roomId: string, updatedAt: string): void;
+  saveDelivery(input: SaveRoomDeliveryInput): RoomDeliveryRecord;
+  markDeliveryDelivered(input: MarkRoomDeliveryDeliveredInput): RoomDeliveryCompletion;
+  markDeliveryFailed(input: MarkRoomDeliveryFailedInput): void;
+  listRetryableDeliveries(): RoomDeliveryRecord[];
+  markMemberRead(input: { roomId: string; agentId: string; seq: number }): RoomMemberRecord | null;
+  removeAgentEverywhere(input: RemoveAgentFromRoomsStoreInput): AgentRoomRemovalResult[];
+}

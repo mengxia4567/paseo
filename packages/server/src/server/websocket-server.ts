@@ -129,6 +129,7 @@ import { WorkspaceSetupObservation } from "./workspace-setup-observation.js";
 import { WorkspaceSetupRuntime } from "./workspace-setup-runtime.js";
 import { WorkspaceArchiveOperations } from "./workspace-archive-operations.js";
 import type { WorkspaceArchiveFactory } from "./workspace-archive/index.js";
+import type { RoomService } from "./rooms/index.js";
 import { terminalAttentionTitle, type TerminalAttentionReason } from "./terminal-attention.js";
 import { ProjectIconStore } from "../utils/project-custom-icon.js";
 
@@ -1042,6 +1043,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly pluginRuntime: WebSocketServerPluginRuntime | undefined;
   private readonly tunnelManager: TunnelManager | null;
   private readonly orchestrationSkills: SessionOptions["orchestrationSkills"];
+  private unsubscribeRoomEvents: (() => void) | null = null;
 
   private async validateCompletedCreation(snapshot: CreationSnapshot): Promise<void> {
     if (snapshot.workspace && snapshot.kind === "workspace") {
@@ -1060,6 +1062,14 @@ export class VoiceAssistantWebSocketServer {
     ) {
       throw new Error("Previously created agent no longer exists");
     }
+  }
+
+  private subscribeRoomEvents(): (() => void) | null {
+    return (
+      this.roomService?.subscribe((event) => {
+        this.broadcast(wrapSessionMessage(event));
+      }) ?? null
+    );
   }
 
   constructor(
@@ -1114,6 +1124,7 @@ export class VoiceAssistantWebSocketServer {
     private readonly mcpServer?: PaseoMcpServer,
     private readonly createWorkspaceArchive?: WorkspaceArchiveFactory,
     projectIconStore?: ProjectIconStore,
+    private readonly roomService?: RoomService,
   ) {
     this.logger = logger.child({ module: "websocket-server" });
     this.workspaceFileObserver = wsConfig.workspaceFileObserver;
@@ -1165,12 +1176,14 @@ export class VoiceAssistantWebSocketServer {
         return agentManager.getTimeline(agentId);
       },
       onDelivered: async ({ recipientId, id, fingerprint }) => {
-        if (fingerprint)
+        if (fingerprint) {
           await this.messageReceipts.complete({
             agentId: recipientId,
             messageId: id,
             fingerprint,
           });
+          await this.roomService?.handleDeliveryDelivered(fingerprint);
+        }
       },
       tryRunOutOfBand: (request, onAccepted) =>
         agentManager.tryRunOutOfBand(
@@ -1350,6 +1363,7 @@ export class VoiceAssistantWebSocketServer {
     });
 
     this.wss = this.createWebSocketServer(server, wsConfig, auth);
+    this.unsubscribeRoomEvents = this.subscribeRoomEvents();
     this.startRuntimeMetricsInterval();
     this.startApplicationSocketLeaseInterval();
 
@@ -1962,6 +1976,8 @@ export class VoiceAssistantWebSocketServer {
     this.unsubscribeTerminalActivity = null;
     this.unsubscribeWorkspaceMutations?.();
     this.unsubscribeWorkspaceMutations = null;
+    this.unsubscribeRoomEvents?.();
+    this.unsubscribeRoomEvents = null;
     if (this.runtimeMetricsInterval) {
       clearInterval(this.runtimeMetricsInterval);
       this.runtimeMetricsInterval = null;
@@ -2610,6 +2626,7 @@ export class VoiceAssistantWebSocketServer {
       messageReceipts: this.messageReceipts,
       agentMessages: this.agentMessages,
       agentQueue: this.agentQueue,
+      rooms: this.roomService,
       archiveHeads: this.archiveHeads,
       workspaceFileObserver: this.workspaceFileObserver,
       projectConfigStore: this.projectConfigStore,
@@ -3843,6 +3860,8 @@ export class VoiceAssistantWebSocketServer {
         daemonToolsConfig: true,
         providerInstallation: true,
         pluginAuthentication: true,
+        // COMPAT(rooms): added in v0.23.0, keep optional while older daemons remain supported.
+        rooms: true,
         ownedSubscriptions: true,
         providerOptionControls: true,
         entityMetadata: true,
