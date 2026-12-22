@@ -42,6 +42,7 @@ interface SupportedMutableConfigPatch {
     enabled?: boolean;
     groups?: {
       orchestration?: boolean;
+      rooms?: boolean;
       schedules?: boolean;
       changeRequests?: boolean;
       browser?: boolean;
@@ -308,6 +309,7 @@ const RELOADABLE_PATHS = [
   "daemon.mcp.injectIntoAgents",
   "daemon.tools.enabled",
   "daemon.tools.groups.orchestration",
+  "daemon.tools.groups.rooms",
   "daemon.tools.groups.schedules",
   "daemon.tools.groups.changeRequests",
   "daemon.tools.groups.browser",
@@ -341,6 +343,7 @@ const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
   ["daemon.mcp.injectIntoAgents", "mcp.injectIntoAgents"],
   ["daemon.tools.enabled", "tools.enabled"],
   ["daemon.tools.groups.orchestration", "tools.groups.orchestration"],
+  ["daemon.tools.groups.rooms", "tools.groups.rooms"],
   ["daemon.tools.groups.schedules", "tools.groups.schedules"],
   ["daemon.tools.groups.changeRequests", "tools.groups.changeRequests"],
   ["daemon.tools.groups.browser", "tools.groups.browser"],
@@ -446,6 +449,7 @@ function mergePatchedToolGroups(
   const patchGroups = patch.tools?.groups;
   return {
     orchestration: patchGroups?.orchestration ?? currentGroups.orchestration,
+    rooms: patchGroups?.rooms ?? currentGroups.rooms,
     schedules: patchGroups?.schedules ?? currentGroups.schedules,
     changeRequests: patchGroups?.changeRequests ?? currentGroups.changeRequests,
     browser: patchGroups?.browser ?? patch.browserTools?.enabled ?? currentGroups.browser,
@@ -511,6 +515,7 @@ function pickToolsPatch(
     ...(tools.groups?.orchestration !== undefined
       ? { orchestration: tools.groups.orchestration }
       : {}),
+    ...(tools.groups?.rooms !== undefined ? { rooms: tools.groups.rooms } : {}),
     ...(tools.groups?.schedules !== undefined ? { schedules: tools.groups.schedules } : {}),
     ...(tools.groups?.changeRequests !== undefined
       ? { changeRequests: tools.groups.changeRequests }

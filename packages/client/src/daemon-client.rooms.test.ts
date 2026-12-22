@@ -1,0 +1,315 @@
+import { describe, expect, test } from "vitest";
+import type { RoomDetail, RoomMessage, RoomSummary } from "@getpaseo/protocol/rooms/types";
+import { DaemonClient, type DaemonTransport } from "./daemon-client.js";
+import type { DaemonEvent } from "./daemon-client-core.js";
+
+const MEMBER = {
+  agentId: "agent_impl",
+  handle: "impl",
+  title: "Implementer",
+  joinedAt: "2026-12-22T06:00:00.000Z",
+};
+
+const MESSAGE: RoomMessage = {
+  id: "msg_1",
+  roomId: "room_1",
+  seq: 1,
+  author: { kind: "human" },
+  text: "Start here",
+  createdAt: "2026-12-22T06:01:00.000Z",
+};
+
+const SUMMARY: RoomSummary = {
+  id: "room_1",
+  name: "Feature 1",
+  purpose: "Wait for feature 2",
+  paused: "none",
+  members: [MEMBER],
+  unreadMentionCount: 0,
+  lastMessage: MESSAGE,
+  createdAt: "2026-12-22T06:00:00.000Z",
+  updatedAt: "2026-12-22T06:01:00.000Z",
+};
+
+const DETAIL: RoomDetail = {
+  ...SUMMARY,
+  messages: [MESSAGE],
+  hasEarlierMessages: true,
+};
+
+function createFakeTransport(features: Record<string, boolean | undefined>): {
+  transport: DaemonTransport;
+  sent: unknown[];
+  pushSessionMessage: (message: unknown) => void;
+} {
+  const sent: unknown[] = [];
+  const openHandlers = new Set<() => void>();
+  const messageHandlers = new Set<(data: unknown, isBinary: boolean) => void | Promise<void>>();
+  const closeHandlers = new Set<(event?: unknown) => void>();
+  const errorHandlers = new Set<(event?: unknown) => void>();
+
+  const emitMessage = (text: string) => {
+    queueMicrotask(() => {
+      for (const handler of messageHandlers) {
+        void handler(text, false);
+      }
+    });
+  };
+
+  const pushSessionMessage = (message: unknown) => {
+    emitMessage(JSON.stringify({ type: "session", message }));
+  };
+
+  const transport: DaemonTransport = {
+    onOpen(handler) {
+      openHandlers.add(handler);
+      queueMicrotask(() => handler());
+      return () => openHandlers.delete(handler);
+    },
+    onMessage(handler) {
+      messageHandlers.add(handler);
+      return () => messageHandlers.delete(handler);
+    },
+    onClose(handler) {
+      closeHandlers.add(handler);
+      return () => closeHandlers.delete(handler);
+    },
+    onError(handler) {
+      errorHandlers.add(handler);
+      return () => errorHandlers.delete(handler);
+    },
+    send(data) {
+      if (typeof data !== "string") return;
+      const parsed = JSON.parse(data) as {
+        type: string;
+        message?: Record<string, unknown>;
+      };
+      sent.push(parsed);
+
+      if (parsed.type === "hello") {
+        emitMessage(
+          JSON.stringify({
+            type: "session",
+            message: {
+              type: "status",
+              payload: {
+                status: "server_info",
+                serverId: "srv_rooms",
+                version: "0.23.0",
+                features,
+              },
+            },
+          }),
+        );
+        return;
+      }
+
+      if (parsed.type !== "session" || !parsed.message) return;
+      const requestId = parsed.message.requestId;
+      if (typeof requestId !== "string") return;
+
+      switch (parsed.message.type) {
+        case "session.events.set_subscription.request":
+          pushSessionMessage({
+            type: "session.events.set_subscription.response",
+            payload: { requestId, subscriptionId: "sub-rooms" },
+          });
+          return;
+        case "subscription.release.request":
+          pushSessionMessage({
+            type: "subscription.release.response",
+            payload: {
+              requestId,
+              subscriptionId: String(parsed.message.subscriptionId ?? ""),
+            },
+          });
+          return;
+        case "room.list.request":
+          pushSessionMessage({
+            type: "room.list.response",
+            payload: { requestId, rooms: [SUMMARY], error: null },
+          });
+          return;
+        case "room.create.request":
+          pushSessionMessage({
+            type: "room.create.response",
+            payload: { requestId, room: DETAIL, error: null },
+          });
+          return;
+        case "room.inspect.request":
+          pushSessionMessage({
+            type: "room.inspect.response",
+            payload: { requestId, room: DETAIL, error: null },
+          });
+          return;
+        case "room.post.request":
+          pushSessionMessage({
+            type: "room.post.response",
+            payload: { requestId, message: MESSAGE, room: SUMMARY, error: null },
+          });
+          return;
+        case "room.add_member.request":
+        case "room.remove_member.request":
+        case "room.set_paused.request":
+        case "room.mark_seen.request":
+          pushSessionMessage({
+            type: String(parsed.message.type).replace(/\.request$/, ".response"),
+            payload: { requestId, room: SUMMARY, error: null },
+          });
+          return;
+        case "room.delete.request":
+          pushSessionMessage({
+            type: "room.delete.response",
+            payload: { requestId, roomId: "room_1", error: null },
+          });
+          return;
+        default:
+          return;
+      }
+    },
+  };
+
+  return { transport, sent, pushSessionMessage };
+}
+
+function createClient(features: Record<string, boolean | undefined>) {
+  const { transport, sent, pushSessionMessage } = createFakeTransport(features);
+  const client = new DaemonClient({
+    url: "ws://127.0.0.1:6767",
+    clientId: "test-rooms-client",
+    reconnect: { enabled: false },
+    transportFactory: () => transport,
+  });
+  return { client, sent, pushSessionMessage };
+}
+
+describe("DaemonClient rooms", () => {
+  test("gates room RPCs on server_info.features.rooms", async () => {
+    const { client } = createClient({});
+    await client.connect();
+    expect(client.supportsRooms()).toBe(false);
+    await expect(client.listRooms()).rejects.toMatchObject({ code: "unsupported_capability" });
+    await expect(client.createRoom({ name: "Room" })).rejects.toMatchObject({
+      code: "unsupported_capability",
+    });
+    await client.close();
+  });
+
+  test("sends room RPC envelopes and returns payloads", async () => {
+    const { client, sent } = createClient({ rooms: true });
+    await client.connect();
+
+    expect(client.supportsRooms()).toBe(true);
+    expect(await client.listRooms()).toEqual([SUMMARY]);
+    expect(
+      await client.createRoom({
+        name: "Feature 1",
+        purpose: "Wait",
+        memberAgentIds: ["agent_impl"],
+      }),
+    ).toEqual(DETAIL);
+    expect(await client.inspectRoom({ roomId: "room_1", beforeSeq: 4, limit: 20 })).toEqual(DETAIL);
+    expect(
+      await client.postRoomMessage({ roomId: "room_1", text: "Start here", clientMessageId: "c1" }),
+    ).toEqual({
+      message: MESSAGE,
+      room: SUMMARY,
+    });
+    expect(await client.addRoomMember({ roomId: "room_1", agentId: "agent_impl" })).toEqual(
+      SUMMARY,
+    );
+    expect(await client.removeRoomMember({ roomId: "room_1", agentId: "agent_impl" })).toEqual(
+      SUMMARY,
+    );
+    expect(await client.setRoomPaused({ roomId: "room_1", paused: true })).toEqual(SUMMARY);
+    expect(await client.markRoomSeen({ roomId: "room_1", seq: 1 })).toEqual(SUMMARY);
+    expect(await client.deleteRoom("room_1")).toBe("room_1");
+
+    const roomRequests = sent
+      .map((entry) => (entry as { message?: { type?: string } }).message?.type)
+      .filter((type): type is string => typeof type === "string" && type.startsWith("room."));
+    expect(roomRequests).toEqual([
+      "room.list.request",
+      "room.create.request",
+      "room.inspect.request",
+      "room.post.request",
+      "room.add_member.request",
+      "room.remove_member.request",
+      "room.set_paused.request",
+      "room.mark_seen.request",
+      "room.delete.request",
+    ]);
+
+    await client.close();
+  });
+
+  test("dispatches the five room events", async () => {
+    const { client, pushSessionMessage } = createClient({ rooms: true });
+    await client.connect();
+    const events: DaemonEvent[] = [];
+    const unsubscribe = client.subscribe((event) => {
+      events.push(event);
+    });
+
+    pushSessionMessage({ type: "room.updated", payload: { room: SUMMARY } });
+    pushSessionMessage({
+      type: "room.message",
+      payload: { roomId: "room_1", message: MESSAGE, room: SUMMARY },
+    });
+    pushSessionMessage({
+      type: "room.members_updated",
+      payload: { roomId: "room_1", members: [MEMBER], room: SUMMARY },
+    });
+    pushSessionMessage({
+      type: "room.mention",
+      payload: { roomId: "room_1", room: { ...SUMMARY, unreadMentionCount: 1 }, message: MESSAGE },
+    });
+    pushSessionMessage({ type: "room.deleted", payload: { roomId: "room_1" } });
+
+    const eventTypes = () => events.map((event) => event.type);
+    await expect
+      .poll(eventTypes)
+      .toEqual([
+        "room.updated",
+        "room.message",
+        "room.members_updated",
+        "room.mention",
+        "room.deleted",
+      ]);
+    unsubscribe();
+    await client.close();
+  });
+
+  test("routes room events through owned explicit subscriptions", async () => {
+    const { client, pushSessionMessage } = createClient({
+      rooms: true,
+      ownedSubscriptions: true,
+    });
+    await client.connect();
+    const observation = client.observeEvents(["room.message"]);
+    const updates: unknown[] = [];
+    observation.subscribe({
+      snapshot: () => {},
+      update: (message) => updates.push(message),
+    });
+    await observation.ready;
+
+    pushSessionMessage({
+      type: "room.message",
+      payload: {
+        subscriptionId: "sub-rooms",
+        roomId: "room_1",
+        message: MESSAGE,
+        room: SUMMARY,
+      },
+    });
+
+    await expect.poll(() => updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({
+      type: "room.message",
+      payload: { subscriptionId: "sub-rooms", roomId: "room_1" },
+    });
+    await observation.release();
+    await client.close();
+  });
+});

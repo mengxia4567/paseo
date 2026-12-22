@@ -58,6 +58,7 @@ import type { z } from "zod";
 import type { SessionEventSubscription, WSOutboundMessage } from "@getpaseo/protocol/messages";
 import type { WirePath } from "@getpaseo/protocol/validation/unknown-variants";
 import type { LocalSpeechModel } from "@getpaseo/protocol/speech/rpc-schemas";
+import type { RoomDetail, RoomMessage, RoomSummary } from "@getpaseo/protocol/rooms/types";
 import { CLIENT_CAPS, type ClientCapability } from "@getpaseo/protocol/client-capabilities";
 import type { AgentAttentionNotificationPayload } from "@getpaseo/protocol/agent-attention-notification";
 import type { NotificationPreferences } from "@getpaseo/protocol/notification-preferences";
@@ -695,6 +696,26 @@ export type DaemonEvent =
   | {
       type: "providers_snapshot_update";
       payload: Extract<SessionOutboundMessage, { type: "providers_snapshot_update" }>["payload"];
+    }
+  | {
+      type: "room.updated";
+      payload: Extract<SessionOutboundMessage, { type: "room.updated" }>["payload"];
+    }
+  | {
+      type: "room.message";
+      payload: Extract<SessionOutboundMessage, { type: "room.message" }>["payload"];
+    }
+  | {
+      type: "room.members_updated";
+      payload: Extract<SessionOutboundMessage, { type: "room.members_updated" }>["payload"];
+    }
+  | {
+      type: "room.mention";
+      payload: Extract<SessionOutboundMessage, { type: "room.mention" }>["payload"];
+    }
+  | {
+      type: "room.deleted";
+      payload: Extract<SessionOutboundMessage, { type: "room.deleted" }>["payload"];
     }
   | { type: "error"; message: string };
 
@@ -3507,6 +3528,167 @@ export class DaemonClientCore {
       },
       options,
     );
+  }
+
+  supportsRooms(): boolean {
+    return this.getLastServerInfoMessage()?.features?.rooms === true;
+  }
+
+  private requireRooms(): void {
+    if (!this.isConnected) {
+      throw this.unavailableError();
+    }
+    // COMPAT(rooms): added in v0.23.0, keep optional while older daemons remain supported.
+    if (!this.supportsRooms()) {
+      throw Object.assign(new Error("Update the host to use rooms"), {
+        code: "unsupported_capability",
+      });
+    }
+  }
+
+  private throwRoomError(error: string | null): void {
+    if (error) throw new Error(error);
+  }
+
+  async listRooms(): Promise<RoomSummary[]> {
+    this.requireRooms();
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: { type: "room.list.request" },
+      responseType: "room.list.response",
+    });
+    this.throwRoomError(payload.error);
+    return payload.rooms;
+  }
+
+  async createRoom(input: {
+    name: string;
+    purpose?: string | null;
+    memberAgentIds?: string[];
+  }): Promise<RoomDetail> {
+    this.requireRooms();
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "room.create.request",
+        name: input.name,
+        ...(input.purpose !== undefined ? { purpose: input.purpose } : {}),
+        ...(input.memberAgentIds !== undefined ? { memberAgentIds: input.memberAgentIds } : {}),
+      },
+      responseType: "room.create.response",
+    });
+    this.throwRoomError(payload.error);
+    if (!payload.room) throw new Error("The host did not return the created room");
+    return payload.room;
+  }
+
+  async inspectRoom(input: {
+    roomId: string;
+    beforeSeq?: number;
+    limit?: number;
+  }): Promise<RoomDetail | null> {
+    this.requireRooms();
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "room.inspect.request",
+        roomId: input.roomId,
+        ...(input.beforeSeq !== undefined ? { beforeSeq: input.beforeSeq } : {}),
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      },
+      responseType: "room.inspect.response",
+    });
+    this.throwRoomError(payload.error);
+    return payload.room;
+  }
+
+  async postRoomMessage(input: {
+    roomId: string;
+    text: string;
+    clientMessageId?: string;
+  }): Promise<{ message: RoomMessage; room: RoomSummary }> {
+    this.requireRooms();
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "room.post.request",
+        roomId: input.roomId,
+        text: input.text,
+        ...(input.clientMessageId !== undefined ? { clientMessageId: input.clientMessageId } : {}),
+      },
+      responseType: "room.post.response",
+    });
+    this.throwRoomError(payload.error);
+    if (!payload.message || !payload.room) {
+      throw new Error("The host did not return the posted room message");
+    }
+    return { message: payload.message, room: payload.room };
+  }
+
+  async addRoomMember(input: { roomId: string; agentId: string }): Promise<RoomSummary> {
+    this.requireRooms();
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "room.add_member.request",
+        roomId: input.roomId,
+        agentId: input.agentId,
+      },
+      responseType: "room.add_member.response",
+    });
+    this.throwRoomError(payload.error);
+    if (!payload.room) throw new Error("The host did not return the updated room");
+    return payload.room;
+  }
+
+  async removeRoomMember(input: { roomId: string; agentId: string }): Promise<RoomSummary> {
+    this.requireRooms();
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "room.remove_member.request",
+        roomId: input.roomId,
+        agentId: input.agentId,
+      },
+      responseType: "room.remove_member.response",
+    });
+    this.throwRoomError(payload.error);
+    if (!payload.room) throw new Error("The host did not return the updated room");
+    return payload.room;
+  }
+
+  async setRoomPaused(input: { roomId: string; paused: boolean }): Promise<RoomSummary> {
+    this.requireRooms();
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "room.set_paused.request",
+        roomId: input.roomId,
+        paused: input.paused,
+      },
+      responseType: "room.set_paused.response",
+    });
+    this.throwRoomError(payload.error);
+    if (!payload.room) throw new Error("The host did not return the updated room");
+    return payload.room;
+  }
+
+  async markRoomSeen(input: { roomId: string; seq?: number }): Promise<RoomSummary> {
+    this.requireRooms();
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "room.mark_seen.request",
+        roomId: input.roomId,
+        ...(input.seq !== undefined ? { seq: input.seq } : {}),
+      },
+      responseType: "room.mark_seen.response",
+    });
+    this.throwRoomError(payload.error);
+    if (!payload.room) throw new Error("The host did not return the updated room");
+    return payload.room;
+  }
+
+  async deleteRoom(roomId: string): Promise<string> {
+    this.requireRooms();
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: { type: "room.delete.request", roomId },
+      responseType: "room.delete.response",
+    });
+    this.throwRoomError(payload.error);
+    return payload.roomId;
   }
 
   observeAgents(
@@ -10380,6 +10562,16 @@ export class DaemonClientCore {
           type: "providers_snapshot_update",
           payload: msg.payload,
         };
+      case "room.updated":
+        return { type: "room.updated", payload: msg.payload };
+      case "room.message":
+        return { type: "room.message", payload: msg.payload };
+      case "room.members_updated":
+        return { type: "room.members_updated", payload: msg.payload };
+      case "room.mention":
+        return { type: "room.mention", payload: msg.payload };
+      case "room.deleted":
+        return { type: "room.deleted", payload: msg.payload };
       default:
         return null;
     }

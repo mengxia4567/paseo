@@ -16,7 +16,8 @@ export type NotificationOpenTarget =
       open?: PluginNotificationOpenTarget;
       data?: Record<string, JsonValue>;
     }
-  | { kind: "host"; serverId: string };
+  | { kind: "host"; serverId: string }
+  | { kind: "room"; serverId: string; roomId: string };
 
 function readId(data: object, key: string): string {
   const value: unknown = Reflect.get(data, key);
@@ -60,6 +61,11 @@ export function parseNotificationOpenTarget(data: unknown): NotificationOpenTarg
   if (!isPlainRecord(data)) return null;
   const serverId = readId(data, "serverId");
   if (!serverId) return null;
+  if (readId(data, "kind") === "room") {
+    const roomId = readId(data, "roomId");
+    if (!roomId) return null;
+    return { kind: "room", serverId, roomId };
+  }
   if (readId(data, "kind") === "plugin") {
     const pluginId = readId(data, "pluginId");
     const notificationId = readId(data, "notificationId");
@@ -89,6 +95,7 @@ interface NotificationOpenRouterDeps {
   openAgent: (target: { serverId: string; agentId: string }) => void;
   openRoute: (route: string) => void;
   openTerminal: (target: Extract<NotificationOpenTarget, { kind: "terminal" }>) => void;
+  openRoom?: (target: Extract<NotificationOpenTarget, { kind: "room" }>) => void;
   openPlugin?: (
     target: Extract<NotificationOpenTarget, { kind: "plugin" }>,
   ) => void | Promise<void>;
@@ -112,6 +119,14 @@ export function createNotificationOpenRouter(deps: NotificationOpenRouterDeps) {
         await deps.openPlugin(target);
       } else {
         deps.openRoute(buildHostRootRoute(target.serverId));
+      }
+    } else if (target?.kind === "room") {
+      if (deps.openRoom) {
+        deps.openRoom(target);
+      } else {
+        deps.openRoute(
+          `/rooms?serverId=${encodeURIComponent(target.serverId)}&roomId=${encodeURIComponent(target.roomId)}`,
+        );
       }
     } else if (target?.kind === "host") {
       deps.openRoute(buildHostRootRoute(target.serverId));

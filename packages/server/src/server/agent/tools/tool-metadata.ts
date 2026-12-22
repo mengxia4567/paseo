@@ -117,6 +117,11 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.read",
   },
+
+  // Native Paseo Rooms (agent-scoped, local daemon only)
+  room_start: { group: "rooms", scope: "agent", permission: "workspace.write" },
+  room_post: { group: "rooms", scope: "agent", permission: "workspace.write" },
+  room_read: { group: "rooms", scope: "agent", permission: "workspace.read" },
 } as const satisfies Record<string, PaseoToolMetadata>;
 
 export type BuiltInToolName = keyof typeof BUILTIN_TOOL_METADATA;

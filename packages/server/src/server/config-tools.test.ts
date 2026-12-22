@@ -33,6 +33,7 @@ describe("daemon.tools config resolution and backward compatibility", () => {
       enabled: true,
       groups: {
         orchestration: true,
+        rooms: true,
         schedules: true,
         changeRequests: true,
         browser: false,
@@ -50,6 +51,7 @@ describe("daemon.tools config resolution and backward compatibility", () => {
           enabled: true,
           groups: {
             orchestration: false,
+            rooms: false,
             schedules: false,
             changeRequests: true,
             browser: true,
@@ -63,6 +65,7 @@ describe("daemon.tools config resolution and backward compatibility", () => {
       enabled: true,
       groups: {
         orchestration: false,
+        rooms: false,
         schedules: false,
         changeRequests: true,
         browser: true,
@@ -102,6 +105,7 @@ describe("daemon.tools config resolution and backward compatibility", () => {
       enabled: true,
       groups: {
         orchestration: true,
+        rooms: true,
         schedules: true,
         changeRequests: true,
         browser: true,
@@ -128,6 +132,7 @@ describe("daemon.tools config resolution and backward compatibility", () => {
       enabled: true,
       groups: {
         orchestration: true,
+        rooms: true,
         schedules: true,
         changeRequests: true,
         browser: false,
@@ -156,6 +161,7 @@ describe("daemon.tools config resolution and backward compatibility", () => {
         enabled: true,
         groups: {
           orchestration: true,
+          rooms: true,
           schedules: true,
           changeRequests: true,
           browser: false,
@@ -178,6 +184,7 @@ describe("daemon.tools config resolution and backward compatibility", () => {
       enabled: true,
       groups: {
         orchestration: true,
+        rooms: true,
         schedules: false,
         changeRequests: true,
         browser: true,
@@ -192,6 +199,7 @@ describe("daemon.tools config resolution and backward compatibility", () => {
       enabled: false,
       groups: {
         orchestration: true,
+        rooms: true,
         schedules: false,
         changeRequests: true,
         browser: true,
@@ -204,6 +212,7 @@ describe("daemon.tools config resolution and backward compatibility", () => {
     await store.patch({ tools: { enabled: true } });
     expect(store.get().tools?.groups).toEqual({
       orchestration: true,
+      rooms: true,
       schedules: false,
       changeRequests: true,
       browser: true,
@@ -255,6 +264,7 @@ describe("daemon.tools config resolution and backward compatibility", () => {
       enabled: false,
       groups: {
         orchestration: true,
+        rooms: true,
         schedules: true,
         changeRequests: true,
         browser: true,
@@ -288,6 +298,7 @@ describe("daemon.tools config resolution and backward compatibility", () => {
       enabled: true,
       groups: {
         orchestration: false,
+        rooms: true,
         schedules: true,
         changeRequests: false,
         browser: true,

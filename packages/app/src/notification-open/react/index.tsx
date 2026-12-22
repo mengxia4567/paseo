@@ -14,6 +14,7 @@ import {
 } from "@/stores/navigation-active-workspace-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
+import { buildRoomsRoute } from "@/utils/host-routes";
 import { clearSettingsSidebarVisit } from "@/navigation/settings-presentation/session";
 import { createNotificationOpenRouter } from "../model";
 import { createNotificationOpenSource } from "../source";
@@ -36,6 +37,9 @@ function navigateFromNotification(route: string): void {
 const notificationRouter = createNotificationOpenRouter({
   source: createNotificationOpenSource(),
   openAgent: (target) => navigateToAgent({ ...target, pin: true }),
+  openRoom: (target) => {
+    router.navigate(buildRoomsRoute({ serverId: target.serverId, roomId: target.roomId }) as Href);
+  },
   openTerminal: ({ serverId, workspaceId, terminalId }) =>
     navigateToWorkspace({
       serverId,

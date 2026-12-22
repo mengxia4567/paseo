@@ -58,6 +58,7 @@ const PROJECT_ID = "prj-local-1";
 const REPO_CWD = createTempDirSync("paseo-conformance-repo-", { cleanup: "manual" });
 const NOW_ISO = "2026-12-20T00:00:00.000Z";
 const BROWSER_ID = "33333333-3333-4333-8333-333333333333";
+const ROOM_ID = "room-conformance-1";
 
 afterAll(() => {
   removeTempDirSync(REPO_CWD);
@@ -448,6 +449,68 @@ function createConformanceDeps(options?: {
     "get" | "listActive" | "listByWorkspaces" | "lastUserMessageAtByWorkspace"
   > as unknown as AgentStorage;
 
+  const roomMembers = [
+    {
+      agentId: CALLER_AGENT_ID,
+      handle: "caller-agent",
+      title: "Caller Agent",
+      joinedAt: NOW_ISO,
+    },
+    {
+      agentId: TARGET_AGENT_ID,
+      handle: "target-agent",
+      title: "Target Agent",
+      joinedAt: NOW_ISO,
+    },
+  ];
+  const roomSystemMessage = {
+    id: "room-msg-1",
+    roomId: ROOM_ID,
+    seq: 1,
+    author: { kind: "system" as const },
+    text: "Room created.",
+    createdAt: NOW_ISO,
+  };
+  const roomSummary = {
+    id: ROOM_ID,
+    name: "Conformance Room",
+    purpose: "Validate room tool output schemas.",
+    paused: "none" as const,
+    members: roomMembers,
+    unreadMentionCount: 0,
+    lastMessage: roomSystemMessage,
+    createdAt: NOW_ISO,
+    updatedAt: NOW_ISO,
+  };
+  const rooms = {
+    createRoom: async () => ({
+      ...roomSummary,
+      messages: [roomSystemMessage],
+      hasEarlierMessages: false,
+    }),
+    postRoomMessage: async () => ({
+      message: {
+        id: "room-msg-2",
+        roomId: ROOM_ID,
+        seq: 2,
+        author: {
+          kind: "agent" as const,
+          agentId: CALLER_AGENT_ID,
+          handle: "caller-agent",
+          title: "Caller Agent",
+        },
+        text: "Hello room",
+        createdAt: NOW_ISO,
+      },
+      room: roomSummary,
+    }),
+    readRoomAsAgent: async () => ({
+      ...roomSummary,
+      messages: [roomSystemMessage],
+      hasEarlierMessages: false,
+    }),
+  } satisfies NonNullable<PaseoToolHostDependencies["rooms"]>;
+
   const providerEntries = [
     {
       provider: "codex",
@@ -656,6 +719,7 @@ function createConformanceDeps(options?: {
     agentStorage,
     agentMessages: () => agentMessages,
     agentSubscriptions: () => agentSubscriptions,
+    rooms,
     changeRequestWatches,
     providerSnapshotManager,
     daemonConfigStore: {
@@ -767,6 +831,9 @@ const TOOL_INPUTS: Record<string, Record<string, unknown>> = {
   run_schedule_once: { id: "sch-1" },
   subscribe_change_request: { url: "https://github.com/getpaseo/paseo/pull/1" },
   unsubscribe_change_request: { url: "https://github.com/getpaseo/paseo/pull/1" },
+  room_start: { name: "Conformance Room", memberAgentIds: [TARGET_AGENT_ID] },
+  room_post: { roomId: ROOM_ID, text: "Hello room" },
+  room_read: { roomId: ROOM_ID },
 };
 
 const EXPECTED_TOOL_NAMES = Object.entries(BUILTIN_TOOL_METADATA)

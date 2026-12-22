@@ -24,6 +24,17 @@ export function isHostAgentToolsEnabled(config: MutableDaemonConfig | null | und
   return config.tools?.enabled ?? config.mcp.injectIntoAgents !== false;
 }
 
+function resolveToolGroup(
+  config: MutableDaemonConfig | null | undefined,
+  group: AgentToolGroupId,
+): boolean {
+  const saved = config?.tools?.groups?.[group];
+  if (typeof saved === "boolean") return saved;
+  // COMPAT(daemonToolsConfig): added in v0.18.2, remove after 2027-06-01.
+  if (group === "browser") return config?.browserTools.enabled === true;
+  return DEFAULT_AGENT_TOOL_GROUPS[group];
+}
+
 export function resolveAgentToolsState(input: {
   config: MutableDaemonConfig | null | undefined;
   supportsToolsConfig: boolean;
@@ -31,12 +42,11 @@ export function resolveAgentToolsState(input: {
   const { config, supportsToolsConfig } = input;
   const enabled = isHostAgentToolsEnabled(config);
   const groups: AgentToolGroupsState = {
-    orchestration: config?.tools?.groups?.orchestration ?? DEFAULT_AGENT_TOOL_GROUPS.orchestration,
-    schedules: config?.tools?.groups?.schedules ?? DEFAULT_AGENT_TOOL_GROUPS.schedules,
-    changeRequests:
-      config?.tools?.groups?.changeRequests ?? DEFAULT_AGENT_TOOL_GROUPS.changeRequests,
-    // COMPAT(daemonToolsConfig): added in v0.18.2, remove after 2027-06-01.
-    browser: config?.tools?.groups?.browser ?? config?.browserTools.enabled === true,
+    orchestration: resolveToolGroup(config, "orchestration"),
+    rooms: resolveToolGroup(config, "rooms"),
+    schedules: resolveToolGroup(config, "schedules"),
+    changeRequests: resolveToolGroup(config, "changeRequests"),
+    browser: resolveToolGroup(config, "browser"),
   };
   return {
     enabled,

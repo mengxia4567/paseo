@@ -349,6 +349,7 @@ export const PersistedConfigSchema = z
             groups: z
               .object({
                 orchestration: z.boolean().optional(),
+                rooms: z.boolean().optional(),
                 schedules: z.boolean().optional(),
                 changeRequests: z.boolean().optional(),
                 browser: z.boolean().optional(),

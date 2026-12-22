@@ -39,6 +39,7 @@ import {
 import { searchTimeline } from "./agent/chat-search/index.js";
 import type { BrowserToolsBroker } from "./browser-tools/broker.js";
 import { BrowserAutomationHostCapabilitySchema } from "@getpaseo/protocol/browser-automation/capabilities";
+import type { RoomService } from "./rooms/index.js";
 import type {
   SessionEventSubscription,
   UsageReportEntry,
@@ -666,6 +667,7 @@ export interface SessionOptions {
   messageReceipts: Pick<MessageReceipts, "send" | "accept">;
   agentMessages: AgentMessageDelivery;
   agentQueue?: AgentQueueBackend;
+  rooms?: RoomService;
   /** The daemon's archive heads, shared by every session. A session without them builds its own. */
   archiveHeads?: ArchiveHeads;
   /** The daemon's file observer, owned by bootstrap and shared by every session. */
@@ -890,6 +892,10 @@ function describeRegistryTransition(record: ArchivedRecordSnapshot | null): Regi
 function resolveWorkspaceLabelService(
   service: WorkspaceLabelService | undefined,
 ): WorkspaceLabelService | null {
+  return service ?? null;
+}
+
+function resolveOptionalRoomService(service: RoomService | undefined): RoomService | null {
   return service ?? null;
 }
 
@@ -1130,6 +1136,7 @@ export class Session {
   private readonly messageReceipts: Pick<MessageReceipts, "send" | "accept">;
   private readonly agentMessages: AgentMessageDelivery;
   private readonly agentQueue: AgentQueueBackend;
+  private readonly rooms: RoomService | null;
   private readonly ownsAgentQueue: boolean;
   private readonly archiveHeads: ArchiveHeads;
   private readonly ownsArchiveHeads: boolean;
@@ -1234,6 +1241,7 @@ export class Session {
     this.paseoHome = paseoHome;
     this.messageReceipts = options.messageReceipts;
     this.agentMessages = options.agentMessages;
+    this.rooms = resolveOptionalRoomService(options.rooms);
     this.ownsAgentQueue = !options.agentQueue;
     this.agentQueue = this.resolveAgentQueue(options);
     this.ownsArchiveHeads = !options.archiveHeads;
@@ -3737,7 +3745,7 @@ export class Session {
       this.dispatchPluginMessage(msg) ??
       this.dispatchPluginRpcMessage(msg) ??
       this.dispatchHostServiceMessage(msg) ??
-      this.dispatchMiscMessage(msg);
+      this.dispatchRoomOrMiscMessage(msg);
     if (promise) await promise;
   }
 
@@ -3768,6 +3776,235 @@ export class Session {
       this.dispatchMetadataMessage(msg) ??
       this.dispatchWorkspaceAndProjectMessage(msg)
     );
+  }
+
+  private dispatchRoomMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
+      case "room.list.request":
+        return this.handleRoomListRequest(msg);
+      case "room.create.request":
+        return this.handleRoomCreateRequest(msg);
+      case "room.inspect.request":
+        return this.handleRoomInspectRequest(msg);
+      case "room.post.request":
+        return this.handleRoomPostRequest(msg);
+      case "room.add_member.request":
+        return this.handleRoomAddMemberRequest(msg);
+      case "room.remove_member.request":
+        return this.handleRoomRemoveMemberRequest(msg);
+      case "room.set_paused.request":
+        return this.handleRoomSetPausedRequest(msg);
+      case "room.mark_seen.request":
+        return this.handleRoomMarkSeenRequest(msg);
+      case "room.delete.request":
+        return this.handleRoomDeleteRequest(msg);
+      default:
+        return undefined;
+    }
+  }
+
+  private dispatchRoomOrMiscMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    return this.dispatchRoomMessage(msg) ?? this.dispatchMiscMessage(msg);
+  }
+
+  private requireRooms(): RoomService {
+    if (!this.rooms) throw new Error("Rooms are unavailable");
+    return this.rooms;
+  }
+
+  private async handleRoomListRequest(
+    msg: Extract<SessionInboundMessage, { type: "room.list.request" }>,
+  ): Promise<void> {
+    try {
+      const rooms = this.requireRooms().listRooms();
+      this.emit({
+        type: "room.list.response",
+        payload: { requestId: msg.requestId, rooms, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "room.list.response",
+        payload: {
+          requestId: msg.requestId,
+          rooms: [],
+          error: errorToFriendlyMessage(error),
+        },
+      });
+    }
+  }
+
+  private async handleRoomCreateRequest(
+    msg: Extract<SessionInboundMessage, { type: "room.create.request" }>,
+  ): Promise<void> {
+    try {
+      const room = await this.requireRooms().createRoom({
+        name: msg.name,
+        purpose: msg.purpose,
+        memberAgentIds: msg.memberAgentIds,
+      });
+      this.emit({
+        type: "room.create.response",
+        payload: { requestId: msg.requestId, room, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "room.create.response",
+        payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
+      });
+    }
+  }
+
+  private async handleRoomInspectRequest(
+    msg: Extract<SessionInboundMessage, { type: "room.inspect.request" }>,
+  ): Promise<void> {
+    try {
+      const room = this.requireRooms().inspectRoom({
+        roomId: msg.roomId,
+        beforeSeq: msg.beforeSeq,
+        limit: msg.limit,
+      });
+      this.emit({
+        type: "room.inspect.response",
+        payload: { requestId: msg.requestId, room, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "room.inspect.response",
+        payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
+      });
+    }
+  }
+
+  private async handleRoomPostRequest(
+    msg: Extract<SessionInboundMessage, { type: "room.post.request" }>,
+  ): Promise<void> {
+    try {
+      const identity = this.promptIdentity(this.accessSession?.promptAuthor());
+      const result = await this.requireRooms().postRoomMessage({
+        roomId: msg.roomId,
+        text: msg.text,
+        clientMessageId: msg.clientMessageId,
+        poster: { kind: "human", identity },
+      });
+      this.emit({
+        type: "room.post.response",
+        payload: {
+          requestId: msg.requestId,
+          message: result.message,
+          room: result.room,
+          error: null,
+        },
+      });
+    } catch (error) {
+      this.emit({
+        type: "room.post.response",
+        payload: {
+          requestId: msg.requestId,
+          message: null,
+          room: null,
+          error: errorToFriendlyMessage(error),
+        },
+      });
+    }
+  }
+
+  private async handleRoomAddMemberRequest(
+    msg: Extract<SessionInboundMessage, { type: "room.add_member.request" }>,
+  ): Promise<void> {
+    try {
+      const room = await this.requireRooms().addMember({
+        roomId: msg.roomId,
+        agentId: msg.agentId,
+      });
+      this.emit({
+        type: "room.add_member.response",
+        payload: { requestId: msg.requestId, room, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "room.add_member.response",
+        payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
+      });
+    }
+  }
+
+  private async handleRoomRemoveMemberRequest(
+    msg: Extract<SessionInboundMessage, { type: "room.remove_member.request" }>,
+  ): Promise<void> {
+    try {
+      const room = await this.requireRooms().removeMember({
+        roomId: msg.roomId,
+        agentId: msg.agentId,
+      });
+      this.emit({
+        type: "room.remove_member.response",
+        payload: { requestId: msg.requestId, room, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "room.remove_member.response",
+        payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
+      });
+    }
+  }
+
+  private async handleRoomSetPausedRequest(
+    msg: Extract<SessionInboundMessage, { type: "room.set_paused.request" }>,
+  ): Promise<void> {
+    try {
+      const room = await this.requireRooms().setPaused({
+        roomId: msg.roomId,
+        paused: msg.paused,
+        identity: this.promptIdentity(this.accessSession?.promptAuthor()),
+      });
+      this.emit({
+        type: "room.set_paused.response",
+        payload: { requestId: msg.requestId, room, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "room.set_paused.response",
+        payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
+      });
+    }
+  }
+
+  private async handleRoomMarkSeenRequest(
+    msg: Extract<SessionInboundMessage, { type: "room.mark_seen.request" }>,
+  ): Promise<void> {
+    try {
+      const room = this.requireRooms().markSeen({ roomId: msg.roomId, seq: msg.seq });
+      this.emit({
+        type: "room.mark_seen.response",
+        payload: { requestId: msg.requestId, room, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "room.mark_seen.response",
+        payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
+      });
+    }
+  }
+
+  private async handleRoomDeleteRequest(
+    msg: Extract<SessionInboundMessage, { type: "room.delete.request" }>,
+  ): Promise<void> {
+    try {
+      await this.requireRooms().deleteRoom(msg.roomId);
+      this.emit({
+        type: "room.delete.response",
+        payload: { requestId: msg.requestId, roomId: msg.roomId, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "room.delete.response",
+        payload: {
+          requestId: msg.requestId,
+          roomId: msg.roomId,
+          error: errorToFriendlyMessage(error),
+        },
+      });
+    }
   }
 
   private dispatchMetadataMessage(msg: SessionInboundMessage): Promise<void> | undefined {
@@ -12922,29 +13159,34 @@ function subscribedAgentId(message: SessionOutboundMessage): string | null {
   }
 }
 
+const DIRECT_SESSION_EVENT_TYPES: ReadonlySet<SessionOutboundMessage["type"]> = new Set([
+  "project.update",
+  "providers_snapshot_update",
+  "agent_attention_required",
+  "agent_permission_request",
+  "agent_permission_resolved",
+  "checkout_status_update",
+  "script_status_update",
+  "workspace_setup_progress",
+  "agent.provider_subagents.update",
+  "agent.background_work.update",
+  "terminal_attention_required",
+  "plugin.notification",
+  "room.updated",
+  "room.message",
+  "room.members_updated",
+  "room.mention",
+  "room.deleted",
+  "activity_log",
+  "hub.execution.agent.update",
+  "hub.execution.agent.stream",
+]);
+
 function sessionEventCategory(message: SessionOutboundMessage): SessionEventSubscription | null {
-  switch (message.type) {
-    case "project.update":
-    case "providers_snapshot_update":
-    case "agent_attention_required":
-    case "agent_permission_request":
-    case "agent_permission_resolved":
-    case "checkout_status_update":
-    case "script_status_update":
-    case "workspace_setup_progress":
-    case "agent.provider_subagents.update":
-    case "agent.background_work.update":
-    case "terminal_attention_required":
-    case "plugin.notification":
-    case "activity_log":
-    case "hub.execution.agent.update":
-    case "hub.execution.agent.stream":
-      return message.type;
-    case "status":
-      return statusEventCategory(message.payload.status);
-    default:
-      return null;
+  if (DIRECT_SESSION_EVENT_TYPES.has(message.type)) {
+    return message.type as SessionEventSubscription;
   }
+  return message.type === "status" ? statusEventCategory(message.payload.status) : null;
 }
 
 // COMPAT(ownedSubscriptions): added in v0.8.0, remove implicit event delivery after 2027-03-09.
@@ -12965,6 +13207,11 @@ function legacyWantsEvent(
     // Old apps parse outbound messages strictly and do not know this type.
     case "agent.background_work.update":
     case "plugin.notification":
+    case "room.updated":
+    case "room.message":
+    case "room.members_updated":
+    case "room.mention":
+    case "room.deleted":
     // Older apps poll usage instead; this event only reaches sources that ask for it.
     case "status.usage_report_changed":
       return false;

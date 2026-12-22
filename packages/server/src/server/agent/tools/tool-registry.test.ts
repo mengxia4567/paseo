@@ -58,6 +58,17 @@ function createMinimalDeps(
     subscribe: async () => ({}),
     unsubscribe: async () => ({ url: "", removed: true }),
   } as unknown as ChangeRequestWatches;
+  const rooms = {
+    createRoom: async () => {
+      throw new Error("room_start is not executed by the registry test");
+    },
+    postRoomMessage: async () => {
+      throw new Error("room_post is not executed by the registry test");
+    },
+    readRoomAsAgent: async () => {
+      throw new Error("room_read is not executed by the registry test");
+    },
+  } satisfies NonNullable<PaseoToolHostDependencies["rooms"]>;
 
   return {
     agentManager,
@@ -66,6 +77,7 @@ function createMinimalDeps(
     projectConfigStore: createTestProjectConfigStore(),
     browserToolsBroker,
     changeRequestWatches,
+    rooms,
     logger: pino({ level: "silent" }),
     ...overrides,
   };
@@ -82,6 +94,7 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
           enabled: true,
           groups: {
             orchestration: true,
+            rooms: true,
             schedules: true,
             changeRequests: true,
             browser: true,
@@ -94,6 +107,7 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
     for (const tool of catalog.tools.values()) {
       expect([
         "orchestration",
+        "rooms",
         "schedules",
         "changeRequests",
         "browser",
@@ -139,6 +153,21 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
       scope: "agent",
       permission: "workspace.read",
     });
+    expect(catalog.getTool("room_start")).toMatchObject({
+      group: "rooms",
+      scope: "agent",
+      permission: "workspace.write",
+    });
+    expect(catalog.getTool("room_post")).toMatchObject({
+      group: "rooms",
+      scope: "agent",
+      permission: "workspace.write",
+    });
+    expect(catalog.getTool("room_read")).toMatchObject({
+      group: "rooms",
+      scope: "agent",
+      permission: "workspace.read",
+    });
     expect(catalog.getTool("browser_list_tabs")).toMatchObject({
       group: "browser",
       scope: "agent",
@@ -168,6 +197,7 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
         enabled: true,
         groups: {
           orchestration: false,
+          rooms: false,
           schedules: true,
           changeRequests: false,
           browser: false,
@@ -184,6 +214,7 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
     expect(catalog.getTool("list_agents")).toBeUndefined();
     expect(catalog.getTool("subscribe_change_request")).toBeUndefined();
     expect(catalog.getTool("browser_list_tabs")).toBeUndefined();
+    expect(catalog.getTool("room_start")).toBeUndefined();
     expect(catalog.getTool("create_schedule")).toBeDefined();
     expect(catalog.getTool("create_heartbeat")).toBeDefined();
     expect(catalog.getTool("demo_plugin_tool")).toBeDefined();
@@ -198,6 +229,7 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
           enabled: true,
           groups: {
             orchestration: false,
+            rooms: false,
             schedules: false,
             changeRequests: false,
             browser: false,
@@ -218,6 +250,7 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
           enabled: false,
           groups: {
             orchestration: true,
+            rooms: true,
             schedules: true,
             changeRequests: true,
             browser: true,
@@ -237,6 +270,7 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
           enabled: true,
           groups: {
             orchestration: true,
+            rooms: true,
             schedules: true,
             changeRequests: true,
             browser: true,
@@ -252,6 +286,7 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
     expect(fullTopLevel.getTool("subscribe_change_request")).toBeUndefined();
     expect(fullTopLevel.getTool("unsubscribe_change_request")).toBeUndefined();
     expect(fullTopLevel.getTool("browser_list_tabs")).toBeUndefined();
+    expect(fullTopLevel.getTool("room_start")).toBeUndefined();
     expect(fullTopLevel.getTool("speak")).toBeUndefined();
     expect(fullTopLevel.getTool("demo_plugin_tool")).toBeUndefined();
 
@@ -261,6 +296,7 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
           enabled: true,
           groups: {
             orchestration: true,
+            rooms: true,
             schedules: true,
             changeRequests: true,
             browser: true,
@@ -290,6 +326,7 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
           enabled: true,
           groups: {
             orchestration: true,
+            rooms: true,
             schedules: true,
             changeRequests: true,
             browser: true,

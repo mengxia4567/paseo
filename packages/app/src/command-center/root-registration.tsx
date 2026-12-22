@@ -11,6 +11,7 @@ import FolderPlus from "lucide-react-native/icons/folder-plus";
 import Home from "lucide-react-native/icons/house";
 import Import from "lucide-react-native/icons/import";
 import Keyboard from "lucide-react-native/icons/keyboard";
+import MessagesSquare from "lucide-react-native/icons/messages-square";
 import Palette from "lucide-react-native/icons/palette";
 import PanelLeft from "lucide-react-native/icons/panel-left";
 import Plus from "lucide-react-native/icons/plus";
@@ -28,11 +29,13 @@ import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { useGetCurrentRouteLocation } from "@/navigation/route-location";
+import { useRoomsNavVisible } from "@/rooms/sidebar-entry";
 import { openWorkspaceSwitcherSticky } from "@/workspace-switcher";
 import { clearCommandCenterFocusRestoreElement } from "@/utils/command-center-focus-restore";
 import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import {
   buildNewWorkspaceRoute,
+  buildRoomsRoute,
   buildSchedulesRoute,
   buildSettingsRoute,
 } from "@/utils/host-routes";
@@ -47,6 +50,9 @@ const ThemedFolderPlus = withUnistyles(FolderPlus, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
 const ThemedCalendarClock = withUnistyles(CalendarClock, (theme) => ({
+  color: theme.colors.foregroundMuted,
+}));
+const ThemedMessagesSquare = withUnistyles(MessagesSquare, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
 const ThemedKeyboard = withUnistyles(Keyboard, (theme) => ({
@@ -84,6 +90,10 @@ function SettingsIcon({ size }: CommandCenterIconProps) {
 
 function SchedulesIcon({ size }: CommandCenterIconProps) {
   return <ThemedCalendarClock size={size} strokeWidth={2.2} />;
+}
+
+function RoomsIcon({ size }: CommandCenterIconProps) {
+  return <ThemedMessagesSquare size={size} strokeWidth={2.2} />;
 }
 
 function KeyboardIcon({ size }: CommandCenterIconProps) {
@@ -126,6 +136,9 @@ export function CommandCenterRootActions() {
   const settingsRoute = useMemo<Href>(() => buildSettingsRoute(), []);
   const homeRoute = useMemo<Href>(() => buildNewWorkspaceRoute(), []);
   const schedulesRoute = useMemo<Href>(() => buildSchedulesRoute(), []);
+  const roomsRoute = useMemo<Href>(() => buildRoomsRoute() as Href, []);
+  const newRoomRoute = useMemo<Href>(() => buildRoomsRoute({ create: true }) as Href, []);
+  const roomsVisible = useRoomsNavVisible();
   const setShortcutsDialogOpen = useKeyboardShortcutsStore((state) => state.setShortcutsDialogOpen);
   // Narrow selector on purpose: a whole-store subscription would re-register every root action
   // each time host filters are reconciled.
@@ -253,6 +266,46 @@ export function CommandCenterRootActions() {
           icon: SchedulesIcon,
         },
       },
+      ...(roomsVisible
+        ? ([
+            {
+              id: "rooms",
+              group: "actions",
+              groupRank: 0,
+              rank: 5.1,
+              keywords: ["rooms", "room", "collaboration", "mention"],
+              visibility: "always",
+              run: () => {
+                clearCommandCenterFocusRestoreElement();
+                router.push(roomsRoute);
+              },
+              presentation: {
+                kind: "action",
+                title: t("rooms.openRooms"),
+                sectionTitle: t("shell.commandCenter.actions"),
+                icon: RoomsIcon,
+              },
+            },
+            {
+              id: "rooms-new",
+              group: "actions",
+              groupRank: 0,
+              rank: 5.2,
+              keywords: ["rooms", "new room", "create room"],
+              visibility: "always",
+              run: () => {
+                clearCommandCenterFocusRestoreElement();
+                router.push(newRoomRoute);
+              },
+              presentation: {
+                kind: "action",
+                title: t("rooms.newRoom"),
+                sectionTitle: t("shell.commandCenter.actions"),
+                icon: RoomsIcon,
+              },
+            },
+          ] satisfies CommandCenterContribution[])
+        : []),
       {
         id: "settings",
         group: "actions",
@@ -391,6 +444,9 @@ export function CommandCenterRootActions() {
     bindings,
     openAddProject,
     openImportSession,
+    newRoomRoute,
+    roomsRoute,
+    roomsVisible,
     schedulesRoute,
     setGroupMode,
     setShortcutsDialogOpen,

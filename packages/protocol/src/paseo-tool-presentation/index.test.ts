@@ -41,6 +41,14 @@ describe("Paseo tool display", () => {
     ["start_workspace_script", { scriptName: "web" }, "Start script", "web"],
     ["send_terminal_keys", { terminalId: "t1", keys: "npm test" }, "Send keys", "npm test"],
     ["create_schedule", { prompt: "Check CI", cron: "0 9 * * 1" }, "Create schedule", "0 9 * * 1"],
+    ["room_start", { name: "Release train" }, "Start room", "Release train"],
+    [
+      "room_post",
+      { roomId: "room_1", text: "Ready for review" },
+      "Post to room",
+      "Ready for review",
+    ],
+    ["room_read", { roomId: "room_1" }, "Read room", "room_1"],
     ["browser_navigate", { url: "https://paseo.sh" }, "Navigate", "https://paseo.sh"],
     [
       "browser_upload",

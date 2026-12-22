@@ -441,6 +441,35 @@ export const PASEO_TOOL_CATALOG = {
     detail: { inputOrder: ["provider", "cwd", "settings"] },
   },
 
+  // Rooms
+  room_start: {
+    label: "Start room",
+    completedLabel: "Started room",
+    context: field("name"),
+    detail: {
+      inputOrder: ["name", "purpose", "memberAgentIds"],
+      outputFields: ["room"],
+    },
+  },
+  room_post: {
+    label: "Post to room",
+    completedLabel: "Posted to room",
+    context: field("text"),
+    detail: {
+      inputOrder: ["roomId", "text"],
+      outputFields: ["message", "room"],
+    },
+  },
+  room_read: {
+    label: "Read room",
+    completedLabel: "Read room",
+    context: field("roomId"),
+    detail: {
+      inputOrder: ["roomId", "beforeSeq", "limit"],
+      outputFields: ["room"],
+    },
+  },
+
   // Browser
   browser_list_hosts: browser("List browser hosts", "Listed browser hosts"),
   browser_list_tabs: browser("List browser tabs", "Listed browser tabs"),

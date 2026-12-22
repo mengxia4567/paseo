@@ -33,6 +33,7 @@ import {
 } from "@/sidebar-nav";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { useOpenSidebarUsage, useUsageInSidebar } from "@/usage";
+import { RoomsMoreItem } from "@/rooms/sidebar-entry";
 import { buildSchedulesRoute } from "@/utils/host-routes";
 
 /** What the More sheet's rows do. The sidebar owns these. */
@@ -61,8 +62,8 @@ const HELP_PAGE_ID = "help";
 
 /**
  * The More button and the sheet it opens: plain Usage row at the top when Usage is not shown in
- * the sidebar, followed by Archived and Schedules, the footer plugin items its place shows, then
- * Add project and Help.
+ * the sidebar, followed by Archived, Schedules, and Rooms, the footer plugin items its place
+ * shows, then Add project and Help.
  */
 export function PhoneMoreSheet({
   place,
@@ -97,6 +98,7 @@ export function PhoneMoreSheet({
     setOpen(false);
     closeSidebar();
   }, [closeSidebar]);
+  const openRooms = beforePluginNavigate;
 
   const pages = useMemo(
     (): MenuPageDefinition[] => [
@@ -151,6 +153,7 @@ export function PhoneMoreSheet({
         >
           {t(builtinSidebarNavLabelKey("schedules"))}
         </DropdownMenuItem>
+        <RoomsMoreItem onSelect={openRooms} />
         {pluginItems.length > 0 ? (
           <>
             <DropdownMenuSeparator />

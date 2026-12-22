@@ -75,11 +75,12 @@ function expandButton(): HTMLElement {
 }
 
 describe("AgentToolsRow collapsible behavior", () => {
-  it("starts collapsed, expands to show all four groups, and preserves selections when toggled off and on", () => {
+  it("starts collapsed, expands to show all tool groups, and preserves selections when toggled off and on", () => {
     mount({
       initialEnabled: true,
       initialGroups: {
         orchestration: true,
+        rooms: true,
         schedules: false,
         changeRequests: true,
         browser: true,
@@ -96,6 +97,7 @@ describe("AgentToolsRow collapsible behavior", () => {
     });
 
     expect(byTestId("host-page-tool-group-orchestration")).not.toBeNull();
+    expect(byTestId("host-page-tool-group-rooms")).not.toBeNull();
     expect(byTestId("host-page-tool-group-schedules")).not.toBeNull();
     expect(byTestId("host-page-tool-group-changeRequests")).not.toBeNull();
     expect(byTestId("host-page-browser-tools-card")).not.toBeNull();
@@ -138,6 +140,7 @@ describe("AgentToolsRow collapsible behavior", () => {
 
     expect(byTestId("host-page-browser-tools-card")).not.toBeNull();
     expect(byTestId("host-page-tool-group-orchestration")).toBeNull();
+    expect(byTestId("host-page-tool-group-rooms")).toBeNull();
     expect(byTestId("host-page-tool-group-schedules")).toBeNull();
     expect(byTestId("host-page-tool-group-changeRequests")).toBeNull();
     expect(document.body.textContent).toContain(

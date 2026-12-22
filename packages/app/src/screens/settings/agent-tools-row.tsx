@@ -23,11 +23,13 @@ const GROUP_TRANSLATION_KEYS: Record<
   {
     title:
       | "settings.host.tools.groups.orchestration.title"
+      | "settings.host.tools.groups.rooms.title"
       | "settings.host.tools.groups.schedules.title"
       | "settings.host.tools.groups.changeRequests.title"
       | "settings.host.tools.groups.browser.title";
     hint:
       | "settings.host.tools.groups.orchestration.hint"
+      | "settings.host.tools.groups.rooms.hint"
       | "settings.host.tools.groups.schedules.hint"
       | "settings.host.tools.groups.changeRequests.hint"
       | "settings.host.tools.groups.browser.hint";
@@ -36,6 +38,10 @@ const GROUP_TRANSLATION_KEYS: Record<
   orchestration: {
     title: "settings.host.tools.groups.orchestration.title",
     hint: "settings.host.tools.groups.orchestration.hint",
+  },
+  rooms: {
+    title: "settings.host.tools.groups.rooms.title",
+    hint: "settings.host.tools.groups.rooms.hint",
   },
   schedules: {
     title: "settings.host.tools.groups.schedules.title",
