@@ -5,7 +5,12 @@ import {
   RoomPostRequestSchema,
   RoomUpdatedMessageSchema,
 } from "./rpc-schemas.js";
-import { ServerInfoStatusPayloadSchema } from "../messages.js";
+import {
+  MutableDaemonToolGroupsSchema,
+  ServerInfoStatusPayloadSchema,
+  SessionEventSubscriptionSchema,
+} from "../messages.js";
+import { DEFAULT_DAEMON_TOOL_GROUPS } from "../tool-groups.js";
 
 const room = {
   id: "room-1",
@@ -94,5 +99,19 @@ describe("native room protocol", () => {
         features: { rooms: true },
       }).features?.rooms,
     ).toBe(true);
+  });
+
+  test("advertises the rooms tool group and room event subscriptions", () => {
+    expect(DEFAULT_DAEMON_TOOL_GROUPS.rooms).toBe(true);
+    expect(MutableDaemonToolGroupsSchema.parse({ rooms: false }).rooms).toBe(false);
+    for (const event of [
+      "room.updated",
+      "room.message",
+      "room.members_updated",
+      "room.mention",
+      "room.deleted",
+    ]) {
+      expect(SessionEventSubscriptionSchema.parse(event)).toBe(event);
+    }
   });
 });
