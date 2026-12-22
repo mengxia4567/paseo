@@ -7,6 +7,8 @@ import { MarkdownRenderer } from "@/components/markdown/renderer";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
+import { hexColorWithAlpha } from "@/utils/color";
+import type { Theme } from "@/styles/theme";
 import { RoomAvatar } from "./room-avatar";
 import { splitMentionSegments } from "./mention";
 import type { RoomDirectoryAgent } from "./directory";
@@ -74,29 +76,33 @@ export function RoomTranscript({
     <ScrollView
       ref={scrollRef}
       style={styles.scroll}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={styles.contentContainer}
       testID="rooms-transcript"
       onScroll={handleScroll}
       scrollEventThrottle={16}
     >
-      {room.hasEarlierMessages ? (
-        <Button
-          variant="ghost"
-          onPress={onLoadEarlier}
-          disabled={loadingEarlier}
-          testID="rooms-load-earlier"
-        >
-          {t("rooms.loadEarlier")}
-        </Button>
-      ) : null}
-      {room.messages.map((message) => (
-        <RoomMessageRow
-          key={message.id}
-          serverId={serverId}
-          message={message}
-          directory={directory}
-        />
-      ))}
+      <View style={styles.content}>
+        {room.hasEarlierMessages ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            style={styles.loadEarlier}
+            onPress={onLoadEarlier}
+            disabled={loadingEarlier}
+            testID="rooms-load-earlier"
+          >
+            {t("rooms.loadEarlier")}
+          </Button>
+        ) : null}
+        {room.messages.map((message) => (
+          <RoomMessageRow
+            key={message.id}
+            serverId={serverId}
+            message={message}
+            directory={directory}
+          />
+        ))}
+      </View>
     </ScrollView>
   );
 }
@@ -149,7 +155,7 @@ function RoomMessageRow({
           disabled={!agentId}
           highlightStyle={styles.avatarHighlight}
         >
-          <RoomAvatar label={title} size={28} />
+          <RoomAvatar label={title} seed={agentId ?? title} size={28} />
         </PressHighlight>
       )}
       <View style={[styles.messageBody, isHuman ? styles.humanBody : null]}>
@@ -162,7 +168,7 @@ function RoomMessageRow({
           <MentionAwareMarkdown text={message.text} />
         </View>
       </View>
-      {isHuman ? <RoomAvatar label={title} size={28} /> : null}
+      {isHuman ? <RoomAvatar label={title} seed="human" size={28} /> : null}
     </View>
   );
 }
@@ -198,13 +204,35 @@ function formatClock(value: string): string {
   return date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
+function humanBubbleBackground(theme: Theme): string {
+  const accentIsHex = /^#[0-9a-f]{6}$/i.test(theme.colors.accent);
+  return accentIsHex
+    ? hexColorWithAlpha(theme.colors.accent, theme.colorScheme === "light" ? 0.12 : 0.18)
+    : theme.colors.surface2;
+}
+
+function humanBubbleBorder(theme: Theme): string {
+  return /^#[0-9a-f]{6}$/i.test(theme.colors.accent)
+    ? hexColorWithAlpha(theme.colors.accent, 0.32)
+    : theme.colors.border;
+}
+
 const styles = StyleSheet.create((theme) => ({
   scroll: {
     flex: 1,
   },
+  contentContainer: {
+    flexGrow: 1,
+    alignItems: "center",
+  },
   content: {
+    width: "100%",
+    maxWidth: 880,
     padding: theme.spacing[4],
     gap: theme.spacing[3],
+  },
+  loadEarlier: {
+    alignSelf: "center",
   },
   empty: {
     flex: 1,
@@ -243,18 +271,19 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[1],
   },
   humanBody: {
-    flex: 0,
-    maxWidth: "78%",
+    flex: 1,
+    maxWidth: "72%",
     alignItems: "flex-end",
   },
   humanMeta: {
     justifyContent: "flex-end",
   },
   humanBubble: {
-    backgroundColor: theme.colors.surface2,
+    maxWidth: "100%",
+    backgroundColor: humanBubbleBackground(theme),
     borderRadius: theme.borderRadius.lg,
     borderWidth: 1,
-    borderColor: theme.colors.border,
+    borderColor: humanBubbleBorder(theme),
     paddingHorizontal: theme.spacing[3],
     paddingVertical: theme.spacing[2],
   },

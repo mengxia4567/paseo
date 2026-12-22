@@ -35,22 +35,26 @@ export function RoomComposer({
   const [cursor, setCursor] = useState(0);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const mention = findMentionQuery(draft, cursor);
   const options = useMemo(
     () => mentionOptions(members, directory, mention?.query ?? "", t("rooms.mentionAll")),
     [directory, members, mention?.query, t],
   );
-  const mentionOpen = mention !== null && options.length > 0;
+  const mentionOpen = mention !== null;
 
   const send = useCallback(async () => {
     const text = draft.trim();
     if (!text || sending || disabled) return;
     setSending(true);
+    setSendError(null);
     try {
       await onSend(text);
       setDraft("");
       setCursor(0);
       inputRef.current?.reset();
+    } catch (error) {
+      setSendError(error instanceof Error ? error.message : String(error));
     } finally {
       setSending(false);
     }
@@ -71,6 +75,7 @@ export function RoomComposer({
     setDraft(value);
     setCursor(value.length);
     setMentionIndex(0);
+    setSendError(null);
   }, []);
 
   const handleSelectionChange = useCallback(
@@ -86,6 +91,7 @@ export function RoomComposer({
       const shiftKey = Boolean(event.nativeEvent.shiftKey);
       if (mentionOpen && (key === "ArrowDown" || key === "ArrowUp")) {
         event.preventDefault?.();
+        if (options.length === 0) return;
         setMentionIndex((current) => {
           if (key === "ArrowDown") return (current + 1) % options.length;
           return (current - 1 + options.length) % options.length;
@@ -123,48 +129,63 @@ export function RoomComposer({
 
   return (
     <View style={styles.wrap} testID="rooms-composer">
-      {mentionOpen ? (
-        <View style={styles.menu} testID="rooms-mention-menu" accessibilityRole="menu">
-          <View style={styles.menuHead}>
-            <Text style={styles.menuTitle}>{t("rooms.mentionMembers")}</Text>
-            <Text style={styles.menuHint}>@</Text>
+      <View style={styles.dock}>
+        {mentionOpen ? (
+          <View style={styles.menu} testID="rooms-mention-menu" accessibilityRole="menu">
+            <View style={styles.menuHead}>
+              <Text style={styles.menuTitle}>{t("rooms.mentionMembers")}</Text>
+              <Text style={styles.menuHint}>@</Text>
+            </View>
+            {options.length > 0 ? (
+              options.map((option, index) => (
+                <MentionRow
+                  key={option.handle}
+                  option={option}
+                  active={index === mentionIndex}
+                  onSelect={applyMention}
+                />
+              ))
+            ) : (
+              <Text style={styles.menuEmpty} testID="rooms-mention-empty">
+                {t("rooms.noMemberMatch")}
+              </Text>
+            )}
+            <Text style={styles.menuFoot}>{t("rooms.mentionHint")}</Text>
           </View>
-          {options.map((option, index) => (
-            <MentionRow
-              key={option.handle}
-              option={option}
-              active={index === mentionIndex}
-              onSelect={applyMention}
-            />
-          ))}
-          <Text style={styles.menuFoot}>{t("rooms.mentionHint")}</Text>
+        ) : null}
+        <FormTextInput
+          ref={inputRef}
+          initialValue={draft}
+          onChangeText={handleChangeText}
+          onSelectionChange={handleSelectionChange}
+          placeholder={t("rooms.composerPlaceholder")}
+          accessibilityLabel={t("rooms.composerLabel")}
+          multiline
+          editable={!disabled}
+          testID="rooms-composer-input"
+          onKeyPress={handleKeyPress}
+        />
+        {sendError ? (
+          <Text style={styles.error} testID="rooms-composer-error">
+            {sendError}
+          </Text>
+        ) : null}
+        <View style={styles.toolbar}>
+          <Button variant="ghost" onPress={insertMentionTrigger} testID="rooms-mention-toggle">
+            {t("rooms.mention")}
+          </Button>
+          <Text style={styles.hint}>
+            {paused ? t("rooms.pausedSendHint") : t("rooms.sendHint")}
+          </Text>
+          <Button
+            variant="default"
+            onPress={handleSendPress}
+            disabled={!draft.trim() || sending || disabled}
+            testID="rooms-send"
+          >
+            {t("rooms.send")}
+          </Button>
         </View>
-      ) : null}
-      <FormTextInput
-        ref={inputRef}
-        initialValue={draft}
-        onChangeText={handleChangeText}
-        onSelectionChange={handleSelectionChange}
-        placeholder={t("rooms.composerPlaceholder")}
-        accessibilityLabel={t("rooms.composerLabel")}
-        multiline
-        editable={!disabled}
-        testID="rooms-composer-input"
-        onKeyPress={handleKeyPress}
-      />
-      <View style={styles.toolbar}>
-        <Button variant="ghost" onPress={insertMentionTrigger} testID="rooms-mention-toggle">
-          {t("rooms.mention")}
-        </Button>
-        <Text style={styles.hint}>{paused ? t("rooms.pausedSendHint") : t("rooms.sendHint")}</Text>
-        <Button
-          variant="default"
-          onPress={handleSendPress}
-          disabled={!draft.trim() || sending || disabled}
-          testID="rooms-send"
-        >
-          {t("rooms.send")}
-        </Button>
       </View>
     </View>
   );
@@ -218,10 +239,16 @@ function mentionOptions(
 
 const styles = StyleSheet.create((theme) => ({
   wrap: {
-    padding: theme.spacing[3],
-    gap: theme.spacing[2],
+    alignItems: "center",
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[2],
     borderTopWidth: 1,
     borderTopColor: theme.colors.border,
+  },
+  dock: {
+    width: "100%",
+    maxWidth: 920,
+    gap: theme.spacing[2],
   },
   menu: {
     borderWidth: 1,
@@ -269,6 +296,16 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
     paddingHorizontal: theme.spacing[3],
     paddingVertical: theme.spacing[2],
+  },
+  menuEmpty: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[3],
+  },
+  error: {
+    color: theme.colors.destructive,
+    fontSize: theme.fontSize.sm,
   },
   toolbar: {
     flexDirection: "row",

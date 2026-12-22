@@ -31,7 +31,7 @@ export function RoomList({
     );
   }
   return (
-    <View testID="rooms-list">
+    <View style={styles.list} testID="rooms-list">
       {rooms.map((room) => (
         <RoomRow
           key={room.id}
@@ -84,7 +84,7 @@ function RoomRow({
         <View style={styles.avatars}>
           {visibleMembers.map((member, index) => (
             <View key={member.agentId} style={index === 0 ? undefined : styles.avatarOverlap}>
-              <RoomAvatar label={member.title || member.handle} size={20} />
+              <RoomAvatar label={member.title || member.handle} seed={member.agentId} size={20} />
             </View>
           ))}
           {extra > 0 ? <Text style={styles.extra}>+{extra}</Text> : null}
@@ -105,6 +105,10 @@ function RoomRow({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  list: {
+    paddingTop: theme.spacing[0.5],
+    paddingBottom: theme.spacing[2],
+  },
   empty: {
     padding: theme.spacing[4],
     gap: theme.spacing[1],
@@ -119,12 +123,13 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
   },
   row: {
+    minHeight: 68,
+    marginHorizontal: theme.spacing[1.5],
+    marginBottom: theme.spacing[0.5],
     paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[3],
+    paddingVertical: theme.spacing[2],
     gap: theme.spacing[1],
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.border,
-    minHeight: 72,
+    borderRadius: theme.borderRadius.lg,
   },
   rowSelected: {
     backgroundColor: theme.colors.surface1,

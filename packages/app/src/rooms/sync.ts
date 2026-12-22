@@ -30,6 +30,8 @@ const ROOM_EVENTS: SessionEventSubscription[] = [
   "room.deleted",
 ];
 
+export const ROOM_MESSAGE_PAGE_SIZE = 40;
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -78,7 +80,10 @@ export function mountRoomsSync(input: {
     await Promise.all(
       Object.keys(details).map(async (roomId) => {
         try {
-          const room = await client.inspectRoom({ roomId });
+          const room = await client.inspectRoom({
+            roomId,
+            limit: ROOM_MESSAGE_PAGE_SIZE,
+          });
           if (disposed) return;
           if (!room) {
             storeRoomDeleted(serverId, roomId);
@@ -208,7 +213,10 @@ export async function openRoomDetail(input: {
     setRoomDetailLoading(input.serverId, input.roomId);
   }
   try {
-    const room = await input.client.inspectRoom({ roomId: input.roomId });
+    const room = await input.client.inspectRoom({
+      roomId: input.roomId,
+      limit: ROOM_MESSAGE_PAGE_SIZE,
+    });
     if (!room) {
       storeRoomDeleted(input.serverId, input.roomId);
       return;
@@ -238,6 +246,7 @@ export async function loadEarlierRoomMessages(input: {
     const room = await input.client.inspectRoom({
       roomId: input.roomId,
       beforeSeq: oldest.seq,
+      limit: ROOM_MESSAGE_PAGE_SIZE,
     });
     if (!room) {
       storeRoomDeleted(input.serverId, input.roomId);

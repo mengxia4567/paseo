@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
@@ -58,6 +58,10 @@ export function NewRoomSheet({
     setNameError(null);
     setResetKey((current) => current + 1);
   }, []);
+
+  useEffect(() => {
+    if (!visible) reset();
+  }, [reset, visible]);
 
   const handleClose = useCallback(() => {
     reset();
@@ -193,7 +197,7 @@ function NewRoomMemberRow({
       style={styles.row}
       testID={`rooms-new-member-${agent.agentId}`}
     >
-      <RoomAvatar label={agent.title} />
+      <RoomAvatar label={agent.title} seed={agent.agentId} />
       <View style={styles.rowText}>
         <Text style={styles.title}>{agent.title}</Text>
         <Text style={styles.meta}>
@@ -207,6 +211,7 @@ function NewRoomMemberRow({
 
 const styles = StyleSheet.create((theme) => ({
   footer: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],

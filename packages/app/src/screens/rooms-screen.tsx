@@ -109,6 +109,17 @@ function useRoomsScreenModel() {
   }, [hostId, hosts]);
 
   useEffect(() => {
+    if (typeof params.serverId === "string" && params.serverId) {
+      setSelectedHostId(params.serverId);
+    }
+    if (typeof params.roomId === "string" && params.roomId) {
+      setSelectedRoomId(params.roomId);
+      setCompactDetail(true);
+    }
+    if (params.new === "1") setNewOpen(true);
+  }, [params.new, params.roomId, params.serverId]);
+
+  useEffect(() => {
     if (!isCompact && !selectedRoomId && roomsState.rooms[0]) {
       setSelectedRoomId(roomsState.rooms[0].id);
     }
@@ -216,24 +227,38 @@ function useRoomsScreenModel() {
   const handleSend = useCallback(
     async (text: string) => {
       if (!client || !hostId || !detail) return;
-      const posted = await client.postRoomMessage({ roomId: detail.id, text });
-      storeRoomSummary(hostId, posted.room);
+      setActionError(null);
+      try {
+        const posted = await client.postRoomMessage({ roomId: detail.id, text });
+        storeRoomSummary(hostId, posted.room);
+      } catch (error) {
+        setActionError(error instanceof Error ? error.message : String(error));
+        throw error;
+      }
     },
     [client, detail, hostId],
   );
 
   const handleLoadEarlier = useCallback(() => {
     if (!client || !hostId || !detail) return;
-    void loadEarlierRoomMessages({ client, serverId: hostId, roomId: detail.id });
+    void loadEarlierRoomMessages({ client, serverId: hostId, roomId: detail.id }).catch((error) => {
+      setActionError(error instanceof Error ? error.message : String(error));
+    });
   }, [client, detail, hostId]);
 
   const handleAddMember = useCallback(
     (agentId: string) => {
       if (!client || !hostId || !selectedRoom) return;
-      void client.addRoomMember({ roomId: selectedRoom.id, agentId }).then((room) => {
-        storeRoomSummary(hostId, room);
-        return room;
-      });
+      setActionError(null);
+      void client
+        .addRoomMember({ roomId: selectedRoom.id, agentId })
+        .then((room) => {
+          storeRoomSummary(hostId, room);
+          return room;
+        })
+        .catch((error) => {
+          setActionError(error instanceof Error ? error.message : String(error));
+        });
     },
     [client, hostId, selectedRoom],
   );
@@ -241,10 +266,16 @@ function useRoomsScreenModel() {
   const handleRemoveMember = useCallback(
     (agentId: string) => {
       if (!client || !hostId || !selectedRoom) return;
-      void client.removeRoomMember({ roomId: selectedRoom.id, agentId }).then((room) => {
-        storeRoomSummary(hostId, room);
-        return room;
-      });
+      setActionError(null);
+      void client
+        .removeRoomMember({ roomId: selectedRoom.id, agentId })
+        .then((room) => {
+          storeRoomSummary(hostId, room);
+          return room;
+        })
+        .catch((error) => {
+          setActionError(error instanceof Error ? error.message : String(error));
+        });
     },
     [client, hostId, selectedRoom],
   );
@@ -376,7 +407,7 @@ function RoomsScreenView({ model }: { model: ReturnType<typeof useRoomsScreenMod
         selectedRoom={selectedRoom}
         title={t("rooms.title")}
         pausedLabel={t("rooms.paused")}
-        sameHostLabel={t("rooms.sameHost")}
+        hostLabel={hostLabel}
         headerRight={flags.showHeaderActions ? headerRight : null}
         compactActions={selectedRoom ? compactActions : null}
         onBack={closeCompactDetail}
@@ -562,7 +593,7 @@ function RoomsScreenHeader({
   selectedRoom,
   title,
   pausedLabel,
-  sameHostLabel,
+  hostLabel,
   headerRight,
   compactActions,
   onBack,
@@ -572,7 +603,7 @@ function RoomsScreenHeader({
   selectedRoom: RoomSummary | null;
   title: string;
   pausedLabel: string;
-  sameHostLabel: string;
+  hostLabel: string;
   headerRight: ReactNode;
   compactActions: ReactNode;
   onBack: () => void;
@@ -582,7 +613,7 @@ function RoomsScreenHeader({
       <RoomsCompactDetailHeader
         room={selectedRoom}
         pausedLabel={pausedLabel}
-        sameHostLabel={sameHostLabel}
+        hostLabel={hostLabel}
         compactActions={compactActions}
         onBack={onBack}
       />
@@ -594,13 +625,13 @@ function RoomsScreenHeader({
 function RoomsCompactDetailHeader({
   room,
   pausedLabel,
-  sameHostLabel,
+  hostLabel,
   compactActions,
   onBack,
 }: {
   room: RoomSummary;
   pausedLabel: string;
-  sameHostLabel: string;
+  hostLabel: string;
   compactActions: ReactNode;
   onBack: () => void;
 }) {
@@ -610,7 +641,7 @@ function RoomsCompactDetailHeader({
       navigation="back"
       title={room.name}
       onBack={onBack}
-      subtitle={paused ? pausedLabel : sameHostLabel}
+      subtitle={paused ? pausedLabel : hostLabel}
       actions={compactActions}
     />
   );
@@ -1040,12 +1071,24 @@ function RoomsDetailHeader({
         <View style={styles.detailTitleRow}>
           <Text style={styles.detailTitle}>{room.name}</Text>
           <View style={styles.headerRight}>
-            <Button variant="secondary" onPress={onPause} testID="rooms-pause">
+            <Button
+              variant="secondary"
+              leftIcon={room.paused === "manual" ? Play : Pause}
+              onPress={onPause}
+              testID="rooms-pause"
+            >
               {room.paused === "manual" ? t("rooms.resume") : t("rooms.pause")}
             </Button>
-            <Button variant="outline" onPress={onDelete} testID="rooms-delete">
-              {t("rooms.deleteRoom")}
-            </Button>
+            <HeaderToggleButton
+              tooltipLabel={t("rooms.deleteRoom")}
+              tooltipKeys={NO_SHORTCUT}
+              tooltipSide="bottom"
+              onPress={onDelete}
+              accessibilityLabel={t("rooms.deleteRoom")}
+              testID="rooms-delete"
+            >
+              <ThemedTrash size={16} uniProps={mutedIcon} />
+            </HeaderToggleButton>
           </View>
         </View>
       ) : null}
@@ -1189,7 +1232,7 @@ function MemberChip({
       highlightStyle={styles.memberChipHighlight}
       style={styles.memberChip}
     >
-      <RoomAvatar label={label} size={18} />
+      <RoomAvatar label={label} seed={agentId} size={18} />
       <Text style={styles.memberChipText}>@{handle}</Text>
     </PressHighlight>
   );
