@@ -1,3 +1,4 @@
+import { requestTerminalAutofocus } from "./terminal-autofocus";
 import { TerminalFind, type TerminalPaneFindHandle } from "@/terminal/find";
 import type { TerminalFindResult } from "@/terminal/runtime/terminal-emulator-runtime";
 import type { TerminalCharacterWidths } from "@/terminal/character-widths";
@@ -49,7 +50,6 @@ import {
 import { encodeTerminalPaste, pasteTerminalClipboard } from "@/terminal/runtime/terminal-paste";
 import {
   TerminalFilePasteQueue,
-  TerminalFileTooLargeError,
   terminalFileFromBase64,
   type TerminalFile,
 } from "@/terminal/file-paste";
@@ -93,6 +93,7 @@ import {
 } from "./terminal-resize-debouncer";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useKeyboardFocusSurface } from "@/keyboard";
+import { isWeb } from "@/constants/platform";
 import {
   applyTerminalRendererReadyChange,
   resolveTerminalStreamTarget,
@@ -378,11 +379,7 @@ export function TerminalPane({
     toast.show(t("workspace.terminal.fileUploaded"), { variant: "success" });
   });
   const reportFilePasteFailure = useStableEvent((error: unknown) => {
-    const reason =
-      error instanceof TerminalFileTooLargeError
-        ? t("composer.errors.fileTooLarge", { size: "50MB", fileName: error.fileName })
-        : toErrorMessage(error);
-    toast.error(t("workspace.terminal.pasteFileFailed", { reason }));
+    toast.error(t("workspace.terminal.pasteFileFailed", { reason: toErrorMessage(error) }));
   });
   const [filePastes] = useState(
     () =>
@@ -479,19 +476,32 @@ export function TerminalPane({
   );
 
   useEffect(() => {
-    if (isMobile || !isPaneFocused || !terminalId) {
+    if (isMobile || !isPaneFocused || !isTerminalPresented || !terminalId) {
       lastAutoFocusKeyRef.current = null;
+      if (!isTerminalPresented || !isPaneFocused) setFocusRequestToken(0);
       return;
     }
-    if (!isWorkspaceFocused) {
+    if (rendererReadyStreamKey !== terminalStreamKey) {
       return;
     }
     const focusKey = `${scopeKey}:${terminalId}`;
-    if (lastAutoFocusKeyRef.current !== focusKey) {
-      lastAutoFocusKeyRef.current = focusKey;
+    if (lastAutoFocusKeyRef.current === focusKey) return;
+    function focus() {
       requestTerminalFocus();
+      lastAutoFocusKeyRef.current = focusKey;
     }
-  }, [isMobile, isPaneFocused, isWorkspaceFocused, requestTerminalFocus, scopeKey, terminalId]);
+    if (isWeb) return requestTerminalAutofocus(focus);
+    focus();
+  }, [
+    isMobile,
+    isPaneFocused,
+    isTerminalPresented,
+    rendererReadyStreamKey,
+    requestTerminalFocus,
+    scopeKey,
+    terminalId,
+    terminalStreamKey,
+  ]);
 
   useKeyboardFocusSurface("terminal", isTerminalPresented && isPaneFocused && terminalId != null);
 

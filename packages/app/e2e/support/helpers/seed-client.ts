@@ -31,7 +31,7 @@ interface SeedProjectDescriptor {
  */
 export interface SeedDaemonClient extends Pick<
   DaemonClient,
-  "buildAgentForkContext" | "fetchWorkspace" | "setWorkspaceMetadata"
+  "buildAgentForkContext" | "fetchAgentTimeline" | "fetchWorkspace" | "setWorkspaceMetadata"
 > {
   patchDaemonConfig(
     config: import("@getpaseo/protocol/messages").MutableDaemonConfigPatch,
@@ -186,7 +186,11 @@ export interface SeedDaemonClient extends Pick<
   sendAgentMessage(
     agentId: string,
     text: string,
-    options?: { sourceAgentId?: string; activeTurnBehavior?: "interrupt" | "steer" | "queue" },
+    options?: {
+      images?: Array<{ data: string; mimeType: string }>;
+      sourceAgentId?: string;
+      activeTurnBehavior?: "interrupt" | "steer" | "queue";
+    },
   ): Promise<void>;
   listAgentBackgroundWork(
     agentId: string,
