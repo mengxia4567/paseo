@@ -23,6 +23,7 @@ import { useClosingWorkspaceTabIds } from "@/workspace-tabs/close";
 import type { WorkspaceTabLaunchPurpose } from "@/workspace-tabs/launcher";
 import { arrangeSessionTabs } from "@/workspace-tabs/session-organization";
 import { SessionJoinDialog } from "@/workspace-tabs/session-organization-controls";
+import { useWorkspaceTabWidthController } from "@/workspace-tabs/tab-width-store";
 import {
   useMissingOrganizedTabs,
   useSessionOrganization,
@@ -73,6 +74,7 @@ export function WorkspaceTabs({
   const reloadAgent = useReloadAgent(workspace.serverId);
   const { presentations, handlePresentation } = useTabPresentations(tabs);
   const organization = useSessionOrganization(workspace.serverId, workspace.workspaceId);
+  const tabWidths = useWorkspaceTabWidthController(workspace.key);
   const organizeTabs = host !== "explorer" && organization.supported;
   const missingOrganizedTabs = useMissingOrganizedTabs(
     organization,
@@ -139,7 +141,18 @@ export function WorkspaceTabs({
       state: organization.state,
     });
     for (const { item, group, fixed } of arranged) {
-      arrangedItems.push({ ...item, group, fixed });
+      arrangedItems.push({
+        ...item,
+        group,
+        fixed,
+        groupMemberTabIds: group
+          ? tabs.flatMap((tab) =>
+              tab.target.kind === "agent" && group.members.includes(tab.target.agentId)
+                ? [tab.tabId]
+                : [],
+            )
+          : undefined,
+      });
     }
     return { items: arrangedItems, pendingTabKeys: pending };
   }, [
@@ -205,15 +218,18 @@ export function WorkspaceTabs({
     [organization, organizeTabs, paneId, reloadAgent],
   );
   const renderTooltip = useCallback(
-    (tab: WorkspaceTabDescriptor, name: string) =>
-      tab.target.kind === "agent" ? (
+    (tab: WorkspaceTabDescriptor, name: string) => {
+      if (tab.target.kind !== "agent") return null;
+      const title = presentations.get(tab.key)?.tooltip || name;
+      return (
         <AgentTabTooltipBody
           serverId={workspace.serverId}
           agentId={tab.target.agentId}
-          title={name}
+          title={title}
         />
-      ) : null,
-    [workspace.serverId],
+      );
+    },
+    [presentations, workspace.serverId],
   );
   const renderNewTabMenu = useCallback(
     () => (
@@ -243,6 +259,7 @@ export function WorkspaceTabs({
         onReorder={handleReorder}
         onReorderItems={organizeTabs ? handleReorderItems : undefined}
         organization={stripOrganization}
+        tabWidths={tabWidths}
         onExitFocusMode={toggleFocusMode}
         renderMenu={renderMenu}
         renderTooltip={renderTooltip}

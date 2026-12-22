@@ -901,6 +901,12 @@ export const ja: TranslationResources = {
         close: "閉じる",
         renameTerminal: "ターミナルの名前を変更",
         renameAgent: "エージェントの名前を変更",
+        shorten: "Shorten",
+        lengthen: "Lengthen",
+        showFullTitle: "Show full title",
+        resetWidth: "Reset width",
+        resizeHandle: "Resize {{name}}",
+        dragGroup: "Drag group {{name}}",
       },
       actions: {
         newTab: "新しいタブ",

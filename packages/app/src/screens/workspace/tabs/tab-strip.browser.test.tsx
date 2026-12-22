@@ -1,6 +1,6 @@
 import { PortalProvider } from "@gorhom/portal";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import React, { act } from "react";
+import React, { act, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,9 +9,15 @@ import { CoreActionsProvider } from "@/core-actions";
 import { i18n } from "@/i18n/i18next";
 import {
   TabStrip,
+  buildWorkspaceTabStripDragData,
   type TabStripItem,
   type TabStripProps,
 } from "@/screens/workspace/tabs/tab-strip";
+import { AgentTabTooltipBody } from "@/screens/workspace/tabs/agent-tab-tooltip";
+import type { WorkspaceTabWidthController } from "@/workspace-tabs/tab-width-store";
+import type { WorkspaceTabWidthPreference } from "@/workspace-tabs/tab-widths";
+import type { SessionGroup } from "@/workspace-tabs/session-organization";
+import type { SessionOrganizationController } from "@/workspace-tabs/use-session-organization";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -46,6 +52,95 @@ function item(id: string, activeId: string): TabStripItem {
   };
 }
 
+function agentItem(id: string, activeId: string, label = `Agent ${id}`): TabStripItem {
+  return {
+    tab: { key: id, tabId: id, kind: "agent", target: { kind: "agent", agentId: id } },
+    presentation: {
+      key: id,
+      kind: "agent",
+      label,
+      subtitle: "",
+      tooltip: label,
+      modified: false,
+      showCloseButton: true,
+      titleState: "ready",
+      icon: EmptyIcon,
+      statusBucket: null,
+    },
+    name: label,
+    isActive: id === activeId,
+    isClosing: false,
+  };
+}
+
+function WidthMenuButtons({
+  setWidth,
+}: {
+  setWidth?: (preference: WorkspaceTabWidthPreference | null) => void;
+}) {
+  const showFull = useCallback(() => setWidth?.("full"), [setWidth]);
+  const reset = useCallback(() => setWidth?.(null), [setWidth]);
+  return (
+    <>
+      <button type="button" data-testid="menu-show-full-title" onClick={showFull}>
+        full
+      </button>
+      <button type="button" data-testid="menu-reset-width" onClick={reset}>
+        reset
+      </button>
+    </>
+  );
+}
+
+function renderWidthMenu(
+  _tab: TabStripItem["tab"],
+  context: { width?: { setWidth: (preference: WorkspaceTabWidthPreference | null) => void } },
+) {
+  return <WidthMenuButtons setWidth={context.width?.setWidth} />;
+}
+
+function memoryTabWidths(
+  initial: Record<string, WorkspaceTabWidthPreference> = {},
+): WorkspaceTabWidthController & { snapshot: () => Record<string, WorkspaceTabWidthPreference> } {
+  let widths = { ...initial };
+  return {
+    get widths() {
+      return widths;
+    },
+    setWidth(tabKey, preference) {
+      if (preference === null) {
+        const { [tabKey]: _removed, ...remaining } = widths;
+        widths = remaining;
+        return;
+      }
+      widths = { ...widths, [tabKey]: preference };
+    },
+    resetAll() {
+      widths = {};
+    },
+    snapshot: () => widths,
+  };
+}
+
+function groupOrganization(group: SessionGroup, title: string) {
+  const agent = { id: group.members[0]!, title };
+  const controller = {
+    supported: true,
+    state: { groups: [group], pinned: [] },
+    raw: null,
+    pending: false,
+    agents: [agent],
+    agentsById: new Map([[agent.id, agent]]),
+    save: vi.fn(async () => true),
+    openAgent: NOOP,
+    renameGroup: vi.fn(async () => true),
+    dissolveGroup: vi.fn(async () => true),
+    addToGroup: vi.fn(async () => true),
+    renameAgent: vi.fn(async () => true),
+  } as unknown as SessionOrganizationController;
+  return { controller, serverId: "server" };
+}
+
 const container = document.createElement("div");
 container.style.width = "600px";
 document.body.appendChild(container);
@@ -62,7 +157,7 @@ async function renderStrip(ids: string[], overrides: Partial<TabStripProps> = {}
           <CoreActionsProvider>
             <PortalProvider>
               <TabStrip
-                tabs={ids.map((id) => item(id, "c"))}
+                tabs={overrides.tabs ?? ids.map((id) => item(id, "c"))}
                 measurements={NO_MEASUREMENTS}
                 availableWidth={600}
                 onSelect={NOOP}
@@ -80,7 +175,14 @@ async function renderStrip(ids: string[], overrides: Partial<TabStripProps> = {}
       </QueryClientProvider>,
     );
   });
-  await expect.element(page.getByTestId(`workspace-tab-${ids[0]}`)).toBeVisible();
+  const first = overrides.tabs?.[0];
+  let firstTestId = `workspace-tab-${ids[0] ?? first?.tab.tabId}`;
+  if (first?.group) {
+    firstTestId = `session-group-resize-${first.group.id}`;
+  } else if (first?.tab.target.kind === "agent") {
+    firstTestId = `workspace-tab-agent_${first.tab.target.agentId}`;
+  }
+  await expect.element(page.getByTestId(firstTestId)).toBeVisible();
 }
 
 const chip = (id: string) => page.getByTestId(`workspace-tab-${id}`);
@@ -126,5 +228,186 @@ describe("TabStrip", () => {
     await userEvent.hover(chip("b"));
     await expect.poll(() => isCloseShown("b")).toBe(true);
     expect(isCloseShown("a")).toBe(false);
+  });
+
+  it("lets a session tab grow to the full title and reset from the width menu", async () => {
+    const tabWidths = memoryTabWidths();
+    const longLabel = "A very long session title that should expand past the automatic cap";
+    const onSelect = vi.fn();
+    await renderStrip(["agent-a"], {
+      tabs: [agentItem("agent-a", "agent-a", longLabel)],
+      tabWidths,
+      paneId: "pane-1",
+      onSelect,
+      renderMenu: renderWidthMenu,
+    });
+
+    const chipEl = page.getByTestId("workspace-tab-agent_agent-a");
+    await expect.element(page.getByTestId("workspace-tab-resize-agent-a")).toBeVisible();
+    const autoWidth = chipEl.element().getBoundingClientRect().width;
+
+    await page.getByTestId("menu-show-full-title").click();
+    await renderStrip(["agent-a"], {
+      tabs: [agentItem("agent-a", "agent-a", longLabel)],
+      tabWidths,
+      paneId: "pane-1",
+      onSelect,
+      renderMenu: renderWidthMenu,
+    });
+    expect(tabWidths.snapshot()).toEqual({ "agent-a": "full" });
+    await expect
+      .poll(() => chipEl.element().getBoundingClientRect().width)
+      .toBeGreaterThan(autoWidth);
+    expect(onSelect.mock.calls).toEqual([]);
+
+    await page.getByTestId("menu-reset-width").click();
+    expect(tabWidths.snapshot()).toEqual({});
+  });
+
+  it("resizes a session tab from the grip keyboard without selecting it", async () => {
+    const tabWidths = memoryTabWidths();
+    const onSelect = vi.fn();
+    await renderStrip(["agent-a"], {
+      tabs: [agentItem("agent-a", "agent-a", "Keyboard resize session title")],
+      tabWidths,
+      paneId: "pane-1",
+      onSelect,
+    });
+    const grip = page.getByTestId("workspace-tab-resize-agent-a");
+    await expect
+      .element(grip)
+      .toHaveAttribute("aria-label", "Resize Keyboard resize session title");
+    (grip.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}");
+    expect(tabWidths.snapshot()["agent-a"]).toEqual(expect.any(Number));
+    expect(onSelect.mock.calls).toEqual([]);
+  });
+
+  it("commits a pointer drag, ignores a click, and toggles full title on double click", async () => {
+    const tabWidths = memoryTabWidths();
+    const onSelect = vi.fn();
+    await renderStrip(["agent-a"], {
+      tabs: [agentItem("agent-a", "agent-a", "Pointer resize session title long enough to grow")],
+      tabWidths,
+      paneId: "pane-1",
+      onSelect,
+    });
+    const grip = page.getByTestId("workspace-tab-resize-agent-a").element() as HTMLElement;
+    const rect = grip.getBoundingClientRect();
+    const clientY = rect.top + rect.height / 2;
+    const pointer = (type: string, clientX: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        button: 0,
+        buttons: type === "pointerup" ? 0 : 1,
+        clientX,
+        clientY,
+        isPrimary: true,
+        pointerId: 1,
+        pointerType: "mouse",
+      });
+
+    await act(async () => {
+      grip.dispatchEvent(pointer("pointerdown", rect.left + 4));
+      window.dispatchEvent(pointer("pointerup", rect.left + 4));
+    });
+    expect(tabWidths.snapshot()).toEqual({});
+
+    await act(async () => {
+      grip.dispatchEvent(pointer("pointerdown", rect.left + 4));
+      window.dispatchEvent(pointer("pointermove", rect.left + 100));
+      window.dispatchEvent(pointer("pointerup", rect.left + 100));
+    });
+    expect(tabWidths.snapshot()["agent-a"]).toEqual(expect.any(Number));
+    expect(onSelect.mock.calls).toEqual([]);
+
+    const nextGrip = page.getByTestId("workspace-tab-resize-agent-a").element() as HTMLElement;
+    await act(async () => {
+      nextGrip.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+    expect(tabWidths.snapshot()).toEqual({ "agent-a": "full" });
+  });
+
+  it("expands a session group to the full title without clipping its resize grip", async () => {
+    const groupName =
+      "A long session group title that should remain completely visible when full width is selected";
+    const group: SessionGroup = { id: "g1", name: groupName, members: ["agent-a"] };
+    const groupItem: TabStripItem = {
+      ...agentItem("agent-a", "agent-a", groupName),
+      group,
+      groupMemberTabIds: ["agent-a"],
+    };
+    const tabWidths = memoryTabWidths({ "group:g1": "full" });
+    await renderStrip(["agent-a"], {
+      tabs: [groupItem],
+      tabWidths,
+      paneId: "pane-1",
+      organization: groupOrganization(group, groupName),
+    });
+
+    const grip = page.getByTestId("session-group-resize-g1").element() as HTMLElement;
+    const groupChip = grip.parentElement as HTMLElement;
+    const label = [...groupChip.querySelectorAll<HTMLElement>("*")].find(
+      (element) => element.childElementCount === 0 && element.textContent === groupName,
+    );
+    expect(label).toBeDefined();
+    await expect.poll(() => label!.scrollWidth - label!.clientWidth).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("workspace tab drag data", () => {
+  it("marks a pinned group as one draggable block and leaves closed placeholders inert", () => {
+    const groupItem: TabStripItem = {
+      ...agentItem("agent-a", "agent-a"),
+      group: { id: "g1", name: "Review", members: ["agent-a", "agent-b"] },
+      groupMemberTabIds: ["tab-a", "tab-b"],
+      fixed: true,
+    };
+    expect(buildWorkspaceTabStripDragData(groupItem, 0, "pane-1", 3)).toEqual({
+      kind: "workspace-tab-group",
+      paneId: "pane-1",
+      groupId: "g1",
+      organizationKey: "group:g1",
+      memberTabIds: ["tab-a", "tab-b"],
+      displayIndex: 0,
+      displayCount: 3,
+      pinned: true,
+    });
+    expect(
+      buildWorkspaceTabStripDragData(
+        { ...agentItem("agent-c", "agent-a"), closed: true, fixed: true },
+        2,
+        "pane-1",
+        3,
+      ),
+    ).toEqual({});
+    expect(
+      buildWorkspaceTabStripDragData(
+        {
+          ...groupItem,
+          closed: true,
+          groupMemberTabIds: ["tab-a"],
+        },
+        2,
+        "pane-1",
+        3,
+      ),
+    ).toEqual({});
+  });
+});
+
+describe("AgentTabTooltipBody", () => {
+  it("shows the complete session title without truncating or forcing one line", async () => {
+    const title =
+      "Complete session title that used to be cut at eighty characters and kept on a single line for the tooltip body";
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <AgentTabTooltipBody serverId="server" agentId="agent-123456" title={title} />
+        </I18nextProvider>,
+      );
+    });
+    await expect.element(page.getByText(title)).toBeVisible();
+    expect(page.getByText(title).element().textContent).toBe(title);
   });
 });

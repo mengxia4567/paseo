@@ -5,16 +5,9 @@ import { useCompactTimeAgo } from "@/hooks/use-time-ago";
 import { useSessionStore } from "@/stores/session-store";
 import { formatCompactTimeAgoAsProse } from "@/utils/time";
 
-const TITLE_MAX_LENGTH = 80;
-
 /** Agent titles can carry line breaks; a tab's name is one line. */
 export function toSingleLineTitle(title: string): string {
   return title.replace(/\s+/g, " ").trim();
-}
-
-function truncateTitle(title: string): string {
-  if (title.length <= TITLE_MAX_LENGTH) return title;
-  return `${title.slice(0, TITLE_MAX_LENGTH - 1).trimEnd()}…`;
 }
 
 export function AgentTabTooltipBody({
@@ -36,9 +29,7 @@ export function AgentTabTooltipBody({
 
   return (
     <View style={styles.tooltipAgentContent}>
-      <Text style={styles.agentTooltipTitle} numberOfLines={1} ellipsizeMode="tail">
-        {truncateTitle(title)}
-      </Text>
+      <Text style={styles.agentTooltipTitle}>{title}</Text>
       <View style={styles.tooltipAgentMetadata}>
         <Text style={styles.tooltipAgentId}>{agentId.slice(0, 7)}</Text>
         {activity ? (

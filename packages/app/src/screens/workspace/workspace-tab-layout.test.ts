@@ -5,7 +5,10 @@ import { darkPureBlackTheme, darkTheme, lightTheme } from "@/styles/theme";
 import {
   workspaceTabSwitcherPopoverLayout,
   selectWorkspaceChrome,
+  computeWorkspaceTabChromeWidth,
+  computeWorkspaceTabFullWidth,
   computeWorkspaceTabLayout,
+  computeWorkspaceTabMinimumWidth,
   retainWorkspaceTabMeasuredWidth,
 } from "@/screens/workspace/workspace-tab-layout";
 
@@ -188,6 +191,97 @@ describe("computeWorkspaceTabLayout", () => {
     });
 
     expect(result.items.map((item) => item.width)).toEqual([102, 138]);
+  });
+
+  it("lets a full-title tab exceed the automatic maximum and keep its measured width", () => {
+    const result = computeWorkspaceTabLayout({
+      viewportWidth: 900,
+      tabLabelWidths: [360],
+      tabWidthPreferences: ["full"],
+      metrics,
+      compact: false,
+    });
+
+    expect(result.requiresHorizontalScrollFallback).toBe(false);
+    expect(result.items).toEqual([{ width: 394, showLabel: true }]);
+  });
+
+  it("scrolls instead of clipping or shrinking a full-title tab", () => {
+    const result = computeWorkspaceTabLayout({
+      viewportWidth: 320,
+      tabLabelWidths: [360],
+      tabWidthPreferences: ["full"],
+      metrics,
+      compact: false,
+    });
+
+    expect(result.requiresHorizontalScrollFallback).toBe(true);
+    expect(result.items).toEqual([{ width: 394, showLabel: true }]);
+  });
+
+  it("keeps full-title widths past the manual maximum", () => {
+    const result = computeWorkspaceTabLayout({
+      viewportWidth: 900,
+      tabLabelWidths: [600],
+      tabWidthPreferences: ["full"],
+      metrics,
+      compact: false,
+    });
+
+    expect(result.items).toEqual([{ width: 634, showLabel: true }]);
+  });
+
+  it("sizes a full title from the same chrome, minimum, and label formula TabStrip uses", () => {
+    const chrome = computeWorkspaceTabChromeWidth(metrics);
+    expect(chrome).toBe(34);
+    expect(computeWorkspaceTabMinimumWidth(undefined, metrics)).toBe(64);
+    expect(computeWorkspaceTabMinimumWidth(100, metrics)).toBe(100);
+    expect(computeWorkspaceTabFullWidth(360, 64, chrome)).toBe(394);
+    expect(computeWorkspaceTabFullWidth(10, 66, chrome)).toBe(66);
+  });
+
+  it("keeps manual widths fixed while only automatic tabs absorb shrinking", () => {
+    const input = {
+      viewportWidth: 460,
+      tabLabelWidths: [300, 160],
+      tabWidthPreferences: [260, undefined] as const,
+      metrics,
+      compact: false,
+    };
+    const result = computeWorkspaceTabLayout(input);
+
+    expect(result.requiresHorizontalScrollFallback).toBe(true);
+    expect(result.items.map(({ width }) => width)).toEqual([260, 160]);
+
+    const fitting = computeWorkspaceTabLayout({ ...input, viewportWidth: 500 });
+    expect(fitting.requiresHorizontalScrollFallback).toBe(false);
+    expect(fitting.items.map(({ width }) => width)).toEqual([260, 100]);
+  });
+
+  it("clamps manual widths to each tab minimum and the practical manual maximum", () => {
+    const result = computeWorkspaceTabLayout({
+      viewportWidth: 1600,
+      tabLabelWidths: [500, 500],
+      tabMinWidths: [100, 64],
+      tabWidthPreferences: [40, 700],
+      metrics,
+      compact: false,
+    });
+
+    expect(result.items.map(({ width }) => width)).toEqual([100, 420]);
+  });
+
+  it("handles a row made entirely of fixed widths without dividing by zero", () => {
+    const result = computeWorkspaceTabLayout({
+      viewportWidth: 300,
+      tabLabelWidths: [200, 200],
+      tabWidthPreferences: [240, 240],
+      metrics,
+      compact: false,
+    });
+
+    expect(result.requiresHorizontalScrollFallback).toBe(true);
+    expect(result.items.map(({ width }) => width)).toEqual([234, 234]);
   });
 });
 

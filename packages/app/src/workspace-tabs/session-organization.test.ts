@@ -9,6 +9,8 @@ import {
   missingOrganizedTabs,
   moveSessionItem,
   readSessionOrganization,
+  reorderPinnedKeys,
+  reorderSessionTabBlock,
   removeOrganizedAgents,
   renameSessionGroup,
   sessionKey,
@@ -109,5 +111,49 @@ describe("workspace session organization", () => {
       "b",
       "c",
     ]);
+  });
+
+  it("moves an open group as one block around a normal tab", () => {
+    expect(
+      reorderSessionTabBlock(["pinned", "a", "x", "b", "y"], ["a", "b"], ["y"], false),
+    ).toEqual(["pinned", "x", "a", "b", "y"]);
+    expect(reorderSessionTabBlock(["pinned", "a", "x", "b", "y"], ["a", "b"], ["x"], true)).toEqual(
+      ["pinned", "x", "a", "b", "y"],
+    );
+    expect(reorderSessionTabBlock(["pinned", "a", "b", "x"], ["x"], ["a", "b"], true)).toEqual([
+      "pinned",
+      "a",
+      "b",
+      "x",
+    ]);
+  });
+
+  it("inserts after the visible group run without jumping unrelated tabs", () => {
+    expect(
+      reorderSessionTabBlock(["x", "group-a", "y", "group-b"], ["x"], ["group-a", "group-b"], true),
+    ).toEqual(["group-a", "x", "y", "group-b"]);
+    expect(
+      reorderSessionTabBlock(
+        ["group-a", "target-a", "x", "target-b", "group-b"],
+        ["group-a", "group-b"],
+        ["target-a", "target-b"],
+        true,
+      ),
+    ).toEqual(["target-a", "group-a", "group-b", "x", "target-b"]);
+  });
+
+  it("keeps unrelated pins and tab order when a reorder target is invalid", () => {
+    const tabs = ["a", "b", "c"];
+    expect(reorderSessionTabBlock(tabs, ["a"], ["missing"], false)).toEqual(tabs);
+    expect(reorderSessionTabBlock(tabs, ["a"], ["a"], false)).toEqual(tabs);
+    expect(
+      reorderPinnedKeys(["agent:a", "group:g", "agent:b"], "group:g", "agent:a", true),
+    ).toEqual(["agent:a", "group:g", "agent:b"]);
+    expect(
+      reorderPinnedKeys(["agent:a", "group:g", "agent:b"], "group:g", "agent:b", false),
+    ).toEqual(["agent:a", "group:g", "agent:b"]);
+    expect(
+      reorderPinnedKeys(["agent:a", "group:g", "agent:b"], "group:g", "agent:b", true),
+    ).toEqual(["agent:a", "agent:b", "group:g"]);
   });
 });

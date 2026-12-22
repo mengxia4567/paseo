@@ -902,6 +902,12 @@ export const fr: TranslationResources = {
         close: "Fermer",
         renameTerminal: "Renommer le terminal",
         renameAgent: "Renommer l’agent",
+        shorten: "Shorten",
+        lengthen: "Lengthen",
+        showFullTitle: "Show full title",
+        resetWidth: "Reset width",
+        resizeHandle: "Resize {{name}}",
+        dragGroup: "Drag group {{name}}",
       },
       actions: {
         newTab: "Nouvel onglet",

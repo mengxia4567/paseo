@@ -158,6 +158,8 @@ interface WorkspaceTabOptionRowProps {
   active: boolean;
   onPress: () => void;
   trailingAccessory?: ReactNode;
+  /** Compact Android switcher rows wrap the session title onto a second line. */
+  wrapTitle?: boolean;
 }
 
 export function WorkspaceTabOptionRow({
@@ -166,6 +168,7 @@ export function WorkspaceTabOptionRow({
   active,
   onPress,
   trailingAccessory,
+  wrapTitle = false,
 }: WorkspaceTabOptionRowProps): ReactElement {
   const { t } = useTranslation();
   const isOptionActive = useCallback(
@@ -199,7 +202,7 @@ export function WorkspaceTabOptionRow({
                 />
               </View>
               <View style={styles.optionContent}>
-                <Text numberOfLines={1} style={styles.optionLabel}>
+                <Text numberOfLines={wrapTitle ? 2 : 1} style={styles.optionLabel}>
                   {presentation.titleState === "loading"
                     ? t("workspace.tabs.loading")
                     : presentation.label}

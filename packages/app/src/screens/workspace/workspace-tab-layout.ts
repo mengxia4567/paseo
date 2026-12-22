@@ -1,4 +1,8 @@
 import { COMPACT_CONTENT_WIDTH } from "@/constants/layout";
+import {
+  WORKSPACE_TAB_WIDTH_MANUAL_MAX,
+  type WorkspaceTabWidthPreference,
+} from "@/workspace-tabs/tab-widths";
 
 export function shouldUseCompactWorkspaceHeader(width: number): boolean {
   return width < COMPACT_CONTENT_WIDTH;
@@ -23,6 +27,8 @@ export interface WorkspaceTabLayoutInput {
   viewportWidth: number;
   tabLabelWidths: number[];
   tabMinWidths?: number[];
+  /** Device-local per-tab width choices. Missing entries keep the automatic width. */
+  tabWidthPreferences?: readonly (WorkspaceTabWidthPreference | undefined)[];
   metrics: WorkspaceTabLayoutMetrics;
   /**
    * Compact layouts are touch-first. Tabs keep their natural width and the row scrolls as soon as
@@ -63,6 +69,36 @@ function clamp(value: number, min: number, max: number): number {
   return value;
 }
 
+export function computeWorkspaceTabChromeWidth(
+  metrics: Pick<
+    WorkspaceTabLayoutMetrics,
+    "tabIconWidth" | "tabContentGap" | "tabHorizontalPadding" | "closeButtonWidth"
+  >,
+): number {
+  return (
+    metrics.tabIconWidth +
+    metrics.tabContentGap +
+    metrics.tabHorizontalPadding * 2 +
+    metrics.closeButtonWidth
+  );
+}
+
+export function computeWorkspaceTabMinimumWidth(
+  tabMinWidth: number | undefined,
+  metrics: Pick<WorkspaceTabLayoutMetrics, "minTabWidth" | "maxTabWidth">,
+): number {
+  return clamp(tabMinWidth ?? metrics.minTabWidth, metrics.minTabWidth, metrics.maxTabWidth);
+}
+
+/** Unclamped title width: `max(minimumWidth, tabChromeWidth + tabLabelWidth)`. */
+export function computeWorkspaceTabFullWidth(
+  tabLabelWidth: number,
+  minimumWidth: number,
+  tabChromeWidth: number,
+): number {
+  return Math.max(minimumWidth, tabChromeWidth + tabLabelWidth);
+}
+
 export function computeWorkspaceTabLayout(
   input: WorkspaceTabLayoutInput,
 ): WorkspaceTabLayoutResult {
@@ -83,23 +119,46 @@ export function computeWorkspaceTabLayout(
   const rowOverhead =
     input.metrics.rowPaddingHorizontal * 2 + Math.max(tabCount - 1, 0) * input.metrics.tabGap;
   const availableTabsWidth = Math.max(0, availableWidth - rowOverhead);
-  const tabChromeWidth =
-    input.metrics.tabIconWidth +
-    input.metrics.tabContentGap +
-    input.metrics.tabHorizontalPadding * 2 +
-    input.metrics.closeButtonWidth;
+  const tabChromeWidth = computeWorkspaceTabChromeWidth(input.metrics);
   const minimumWidths = input.tabLabelWidths.map((_, index) =>
-    clamp(
-      input.tabMinWidths?.[index] ?? input.metrics.minTabWidth,
-      input.metrics.minTabWidth,
-      input.metrics.maxTabWidth,
-    ),
+    computeWorkspaceTabMinimumWidth(input.tabMinWidths?.[index], input.metrics),
   );
   const naturalWidths = input.tabLabelWidths.map((labelWidth, index) =>
     clamp(tabChromeWidth + labelWidth, minimumWidths[index]!, input.metrics.maxTabWidth),
   );
-  const naturalTotalWidth = naturalWidths.reduce((total, width) => total + width, 0);
-  const minimumTotalWidth = minimumWidths.reduce((total, width) => total + width, 0);
+  const fullWidths = input.tabLabelWidths.map((labelWidth, index) =>
+    computeWorkspaceTabFullWidth(labelWidth, minimumWidths[index]!, tabChromeWidth),
+  );
+  const resolvedMaxWidths = input.tabLabelWidths.map((_, index) => {
+    const preference = input.tabWidthPreferences?.[index];
+    if (preference === "full") return fullWidths[index]!;
+    if (typeof preference === "number") {
+      return Math.max(
+        minimumWidths[index]!,
+        Math.min(fullWidths[index]!, WORKSPACE_TAB_WIDTH_MANUAL_MAX),
+      );
+    }
+    return input.metrics.maxTabWidth;
+  });
+  const fixedWidths = input.tabLabelWidths.map((_, index) => {
+    const preference = input.tabWidthPreferences?.[index];
+    if (preference === "full") return fullWidths[index]!;
+    if (typeof preference === "number") {
+      return clamp(preference, minimumWidths[index]!, resolvedMaxWidths[index]!);
+    }
+    return null;
+  });
+  const fixedTotalWidth = fixedWidths.reduce<number>((total, width) => total + (width ?? 0), 0);
+  const autoNaturalTotalWidth = naturalWidths.reduce(
+    (total, width, index) => total + (fixedWidths[index] === null ? width : 0),
+    0,
+  );
+  const autoMinimumTotalWidth = minimumWidths.reduce(
+    (total, width, index) => total + (fixedWidths[index] === null ? width : 0),
+    0,
+  );
+  const naturalTotalWidth = fixedTotalWidth + autoNaturalTotalWidth;
+  const minimumTotalWidth = fixedTotalWidth + autoMinimumTotalWidth;
   // A row that scrolls has no reason to truncate: the tabs keep their natural widths and the
   // viewport pans over them. Pointer layouts first shrink toward the clickable minimum and scroll
   // only once even that does not fit; compact layouts skip the shrink.
@@ -107,22 +166,26 @@ export function computeWorkspaceTabLayout(
     ? naturalTotalWidth > availableTabsWidth
     : availableTabsWidth < minimumTotalWidth;
 
-  let resolvedWidths = naturalWidths;
+  let resolvedWidths = naturalWidths.map((width, index) => fixedWidths[index] ?? width);
   if (
     !requiresHorizontalScrollFallback &&
     !input.compact &&
     naturalTotalWidth > availableTabsWidth
   ) {
     const widthToRemove = naturalTotalWidth - availableTabsWidth;
-    const shrinkCapacity = naturalTotalWidth - minimumTotalWidth;
-    const shrinkRatio = widthToRemove / shrinkCapacity;
-    resolvedWidths = naturalWidths.map(
-      (width, index) => width - (width - minimumWidths[index]!) * shrinkRatio,
-    );
+    const shrinkCapacity = autoNaturalTotalWidth - autoMinimumTotalWidth;
+    if (shrinkCapacity > 0) {
+      const shrinkRatio = widthToRemove / shrinkCapacity;
+      resolvedWidths = naturalWidths.map((width, index) => {
+        const fixed = fixedWidths[index];
+        if (fixed !== null) return fixed;
+        return width - (width - minimumWidths[index]!) * shrinkRatio;
+      });
+    }
   }
 
   const roundedWidths = resolvedWidths.map((width, index) =>
-    Math.round(clamp(width, minimumWidths[index]!, input.metrics.maxTabWidth)),
+    Math.round(clamp(width, minimumWidths[index]!, resolvedMaxWidths[index]!)),
   );
 
   return {

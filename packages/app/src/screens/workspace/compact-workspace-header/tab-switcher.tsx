@@ -2,8 +2,12 @@ import { workspaceTabSwitcherPopoverLayout } from "../workspace-tab-layout";
 import {
   arrangeSessionTabs,
   groupForAgent,
+  groupKey,
+  reorderPinnedKeys,
+  reorderSessionTabBlock,
   sessionKey,
   toggleSessionPin,
+  type SessionGroup,
 } from "@/workspace-tabs/session-organization";
 import {
   ClosedSessionChip,
@@ -18,7 +22,7 @@ import {
   type SessionOrganizationController,
 } from "@/workspace-tabs/use-session-organization";
 import { memo, useCallback, useMemo, useRef, useState, type ReactElement } from "react";
-import { Keyboard, Pressable, Text, View } from "react-native";
+import { Keyboard, Platform, Pressable, Text, View } from "react-native";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import SquarePen from "lucide-react-native/icons/square-pen";
@@ -202,6 +206,7 @@ interface MobileWorkspaceTabSwitcherProps {
   onCloseTabsAbove: (tabId: string) => Promise<void> | void;
   onCloseTabsBelow: (tabId: string) => Promise<void> | void;
   onCloseOtherTabs: (tabId: string) => Promise<void> | void;
+  onReorderTabs?: (tabIds: string[]) => void;
 }
 
 function MobileWorkspaceTabOptionRow({
@@ -246,7 +251,132 @@ function MobileWorkspaceTabOptionRow({
       active={active}
       onPress={onPress}
       trailingAccessory={trailingAccessory}
+      wrapTitle={Platform.OS === "android"}
     />
+  );
+}
+
+function openGroupMemberTabIds(
+  group: SessionGroup,
+  tabs: readonly WorkspaceTabDescriptor[],
+): string[] {
+  return tabs.flatMap((tab) =>
+    tab.target.kind === "agent" && group.members.includes(tab.target.agentId) ? [tab.tabId] : [],
+  );
+}
+
+function displayedBlockTabIds(
+  entry: { item: WorkspaceTabDescriptor; group?: SessionGroup },
+  tabs: readonly WorkspaceTabDescriptor[],
+): string[] {
+  if (entry.group) return openGroupMemberTabIds(entry.group, tabs);
+  return tabs.some((tab) => tab.tabId === entry.item.tabId) ? [entry.item.tabId] : [];
+}
+
+function displayedOrganizationKey(entry: {
+  item: WorkspaceTabDescriptor;
+  group?: SessionGroup;
+  key: string;
+}): string | null {
+  if (entry.group) return groupKey(entry.group.id);
+  if (entry.item.target.kind === "agent") return sessionKey(entry.item.target.agentId);
+  return null;
+}
+
+interface ArrangedSwitcherEntry {
+  item: WorkspaceTabDescriptor;
+  group?: SessionGroup;
+  key: string;
+  fixed: boolean;
+}
+
+function SwitcherGroupOption({
+  entry,
+  arranged,
+  tabs,
+  tab,
+  activeTabKey,
+  paneId,
+  organization,
+  switcherOrganization,
+  serverId,
+  onReorderTabs,
+}: {
+  entry: ArrangedSwitcherEntry;
+  arranged: readonly ArrangedSwitcherEntry[];
+  tabs: readonly WorkspaceTabDescriptor[];
+  tab: WorkspaceTabDescriptor;
+  activeTabKey: string;
+  paneId?: string;
+  organization: SessionOrganizationController;
+  switcherOrganization: SessionOrganizationController;
+  serverId: string;
+  onReorderTabs?: (tabIds: string[]) => void;
+}) {
+  const group = entry.group;
+  const groupIndex = arranged.findIndex((item) => item.key === entry.key);
+  const earlier = groupIndex > 0 ? arranged[groupIndex - 1] : undefined;
+  const later =
+    groupIndex >= 0 && groupIndex < arranged.length - 1 ? arranged[groupIndex + 1] : undefined;
+  const moveGroup = useCallback(
+    (neighbor: ArrangedSwitcherEntry | undefined, insertAfter: boolean) => {
+      if (!group || !neighbor) return;
+      if (entry.fixed) {
+        const targetKey = displayedOrganizationKey(neighbor);
+        if (!targetKey) return;
+        void organization.save({
+          ...organization.state,
+          pinned: reorderPinnedKeys(
+            organization.state.pinned,
+            groupKey(group.id),
+            targetKey,
+            insertAfter,
+          ),
+        });
+        return;
+      }
+      if (!onReorderTabs) return;
+      onReorderTabs(
+        reorderSessionTabBlock(
+          tabs.map((item) => item.tabId),
+          openGroupMemberTabIds(group, tabs),
+          displayedBlockTabIds(neighbor, tabs),
+          insertAfter,
+        ),
+      );
+    },
+    [entry.fixed, group, onReorderTabs, organization, tabs],
+  );
+  const moveEarlier = useCallback(() => moveGroup(earlier, false), [earlier, moveGroup]);
+  const moveLater = useCallback(() => moveGroup(later, true), [later, moveGroup]);
+  const canMoveTo = useCallback(
+    (neighbor: ArrangedSwitcherEntry | undefined) => {
+      if (!group || !neighbor || entry.fixed !== neighbor.fixed) return false;
+      if (entry.fixed) return displayedOrganizationKey(neighbor) !== null;
+      if (!onReorderTabs || openGroupMemberTabIds(group, tabs).length === 0) return false;
+      return displayedBlockTabIds(neighbor, tabs).length > 0;
+    },
+    [entry.fixed, group, onReorderTabs, tabs],
+  );
+  if (!group) return <View />;
+  return (
+    <View style={styles.organizedRow}>
+      <SessionGroupChip
+        group={group}
+        controller={switcherOrganization}
+        serverId={serverId}
+        paneId={paneId}
+        fixed={entry.fixed}
+        onMoveEarlier={moveEarlier}
+        onMoveLater={moveLater}
+        canMoveEarlier={canMoveTo(earlier)}
+        canMoveLater={canMoveTo(later)}
+        activeAgentId={
+          activeTabKey === tab.key && tab.target.kind === "agent" ? tab.target.agentId : undefined
+        }
+        expandedWidth
+      />
+    </View>
   );
 }
 
@@ -412,6 +542,7 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
   onCloseTabsAbove,
   onCloseTabsBelow,
   onCloseOtherTabs,
+  onReorderTabs,
 }: MobileWorkspaceTabSwitcherProps) {
   const { t } = useTranslation();
   const normalizedServerId = workspace.serverId;
@@ -574,21 +705,18 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
       }
       if (entry?.group) {
         return (
-          <View style={styles.organizedRow}>
-            <SessionGroupChip
-              group={entry.group}
-              controller={switcherOrganization}
-              serverId={normalizedServerId}
-              paneId={paneId}
-              fixed={entry.fixed}
-              activeAgentId={
-                activeTabKey === tab.key && tab.target.kind === "agent"
-                  ? tab.target.agentId
-                  : undefined
-              }
-              expandedWidth
-            />
-          </View>
+          <SwitcherGroupOption
+            entry={entry}
+            arranged={arranged}
+            tabs={tabs}
+            tab={tab}
+            activeTabKey={activeTabKey}
+            paneId={paneId}
+            organization={organization}
+            switcherOrganization={switcherOrganization}
+            serverId={normalizedServerId}
+            onReorderTabs={onReorderTabs}
+          />
         );
       }
       const tabIndex = tabIndexByKey.get(tab.key) ?? -1;
@@ -637,7 +765,6 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
     [
       tabByKey,
       tabIndexByKey,
-      tabs.length,
       workspace,
       normalizedServerId,
       onCopyResumeCommand,
@@ -651,12 +778,15 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
       onCloseOtherTabs,
       dismissSwitcher,
       arrangedById,
+      arranged,
       organization,
       paneId,
       activeTabKey,
       switcherOrganization,
       setJoiningAgentId,
       t,
+      onReorderTabs,
+      tabs,
     ],
   );
 

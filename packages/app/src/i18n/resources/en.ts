@@ -625,6 +625,7 @@ export const en = {
   workspace: {
     sessionOrganization: {
       manage: "Manage sessions",
+      resetTabWidths: "Reset tab widths",
       newGroup: "New session group",
       groupName: "Group name",
       searchGroup: "Search sessions",
@@ -659,6 +660,8 @@ export const en = {
       noProjects: "No matching projects",
       noWorkspaces: "No matching workspaces",
       referenceUnavailable: "Could not read “{{name}}”. Remove the reference or try again.",
+      pinnedDropBlocked: "Pinned items can only be reordered in the pinned zone",
+      unpinnedDropBlocked: "Unpinned items can only be reordered in the unpinned zone",
     },
     route: {
       loading: "Loading workspace",
@@ -929,6 +932,12 @@ export const en = {
         close: "Close",
         renameTerminal: "Rename terminal",
         renameAgent: "Rename agent",
+        shorten: "Shorten",
+        lengthen: "Lengthen",
+        showFullTitle: "Show full title",
+        resetWidth: "Reset width",
+        resizeHandle: "Resize {{name}}",
+        dragGroup: "Drag group {{name}}",
       },
       actions: {
         newTab: "New tab",
@@ -4401,6 +4410,7 @@ type ProjectConfirmationPluralKey =
   `${"workspaceCount" | "agentCount" | "runningAgentCount"}_${PluralCategory}`;
 type DeviceCountPluralKey = `deviceCount_${PluralCategory}`;
 type LabelDeletePluralKey = `deleteMessage_${PluralCategory}`;
+type ArchivedWorkspaceDeletePluralKey = `deleteMessage_${PluralCategory}`;
 type ProjectSuggestionsPluralKey = `addSelected_${PluralCategory}`;
 
 // i18next plural categories differ by locale, so locale catalogs may add the
@@ -4433,6 +4443,8 @@ export type TranslationResources = TranslationResourcesBase & {
     manage: TranslationResourcesBase["workspaceLabels"]["manage"] &
       Partial<Record<LabelDeletePluralKey, string>>;
   };
+  archivedWorkspaces: TranslationResourcesBase["archivedWorkspaces"] &
+    Partial<Record<ArchivedWorkspaceDeletePluralKey, string>>;
   onboarding: TranslationResourcesBase["onboarding"] & {
     setup: TranslationResourcesBase["onboarding"]["setup"] & {
       steps: TranslationResourcesBase["onboarding"]["setup"]["steps"] & {

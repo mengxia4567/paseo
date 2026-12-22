@@ -38,11 +38,17 @@ import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useShortcutKeys } from "@/keyboard";
+import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { WORKSPACE_SECONDARY_HEADER_HEIGHT, useIsCompactFormFactor } from "@/constants/layout";
 import { CONTROL_HEIGHTS } from "@/components/ui/control-geometry";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import { Shortcut } from "@/components/ui/shortcut";
 import { useWorkspaceTabLayout } from "@/screens/workspace/use-workspace-tab-layout";
+import {
+  computeWorkspaceTabChromeWidth,
+  computeWorkspaceTabFullWidth,
+  computeWorkspaceTabMinimumWidth,
+} from "@/screens/workspace/workspace-tab-layout";
 import { usePruneStaleTabKeys } from "./tab-map-pruning";
 import { useWorkspaceTabsScroll } from "@/screens/workspace/workspace-tabs-scroll";
 import {
@@ -73,15 +79,24 @@ import {
 } from "@/components/ui/horizontal-scroll-boundary";
 import { usePostUnarchiveRevealHold } from "@/screens/workspace/post-unarchive-reveal-holds";
 import type { TabLabelMeasurement, TabMeasurements } from "@/workspace/screen-model";
-import { getSessionTabDisplayKey, type SessionGroup } from "@/workspace-tabs/session-organization";
+import {
+  getSessionTabDisplayKey,
+  groupKey,
+  sessionKey,
+  type SessionGroup,
+} from "@/workspace-tabs/session-organization";
 import {
   ClosedSessionChip,
   SessionGroupChip,
   SessionOrganizationButton,
   SessionPinIcon,
+  TabWidthResizeGrip,
   sessionGroupStatusWidth,
 } from "@/workspace-tabs/session-organization-controls";
 import type { SessionOrganizationController } from "@/workspace-tabs/use-session-organization";
+import type { WorkspaceTabWidthPreference } from "@/workspace-tabs/tab-widths";
+import type { WorkspaceTabWidthController } from "@/workspace-tabs/tab-width-store";
+import type { WorkspaceTabDragItemData } from "@/components/workspace-tab-drag-data";
 
 const DEFAULT_INLINE_ADD_BUTTON_RESERVED_WIDTH = 36;
 const PANE_SPLIT_ACTIONS_HORIZONTAL_PADDING = 2;
@@ -105,6 +120,7 @@ const TAB_ICON_WIDTH = 14;
 const TAB_CONTENT_GAP = 4;
 const TAB_DROP_INDICATOR_WIDTH = 4;
 const TAB_MODIFIED_DOT_SIZE = 8;
+const TAB_PIN_ICON_WIDTH = 12;
 // The tab rail only renders in the wide layout, so the device alone picks its glyph size.
 const TAB_RAIL_GLYPH_SIZE = paneContentToolbarIconSize(false);
 const TAB_MIN_WIDTH = 64;
@@ -323,8 +339,17 @@ export interface TabStripItem {
   isActive: boolean;
   isClosing: boolean;
   group?: SessionGroup;
+  groupMemberTabIds?: string[];
   fixed?: boolean;
   closed?: boolean;
+}
+
+export interface TabWidthMenuState {
+  currentWidth: number;
+  minWidth: number;
+  naturalFullWidth: number;
+  preference: WorkspaceTabWidthPreference | undefined;
+  setWidth: (preference: WorkspaceTabWidthPreference | null) => void;
 }
 
 export interface TabMenuContext {
@@ -332,6 +357,91 @@ export interface TabMenuContext {
   tabCount: number;
   /** For a menu row that covers the tab without the pointer leaving it. */
   dismissHover: () => void;
+  width?: TabWidthMenuState;
+}
+
+export function isResizableWorkspaceTab(item: TabStripItem): boolean {
+  if (item.closed) return false;
+  if (item.group) return true;
+  return item.tab.target.kind === "agent";
+}
+
+export function buildWorkspaceTabStripDragData(
+  item: TabStripItem,
+  index: number,
+  paneId: string,
+  displayCount: number,
+): WorkspaceTabDragItemData | Record<string, never> {
+  if (item.closed) return {};
+  if (item.group) {
+    const memberTabIds = item.groupMemberTabIds ?? [];
+    if (memberTabIds.length === 0) return {};
+    return {
+      kind: "workspace-tab-group",
+      paneId,
+      groupId: item.group.id,
+      organizationKey: groupKey(item.group.id),
+      memberTabIds,
+      displayIndex: index,
+      displayCount,
+      pinned: Boolean(item.fixed),
+    };
+  }
+  if (item.tab.target.kind === "agent") {
+    return {
+      kind: "workspace-tab",
+      paneId,
+      tabId: item.tab.tabId,
+      displayIndex: index,
+      displayCount,
+      organizationKey: sessionKey(item.tab.target.agentId),
+      pinned: Boolean(item.fixed),
+    };
+  }
+  return {
+    kind: "workspace-tab",
+    paneId,
+    tabId: item.tab.tabId,
+    displayIndex: index,
+    displayCount,
+    organizationKey: null,
+    pinned: false,
+  };
+}
+
+function resolveDisplayedTabs(
+  trackSnapshot: WorkspaceTabTrackSnapshot | null,
+  tabs: TabStripItem[],
+  tabLabels: WorkspaceTabLabel[],
+): TabStripItem[] {
+  if (!trackSnapshot) {
+    return NO_TABS;
+  }
+  const currentTabs = new Map(
+    tabs.map((tab, index) => [
+      getSessionTabDisplayKey(tab),
+      { tab, label: tabLabels[index]?.label },
+    ]),
+  );
+  return trackSnapshot.tabs.map((snapshotTab, index) => {
+    const current = currentTabs.get(getSessionTabDisplayKey(snapshotTab));
+    return current?.label === trackSnapshot.labels[index]?.label ? current.tab : snapshotTab;
+  });
+}
+
+function resolveTabWidthPreferences(
+  displayedTabs: TabStripItem[],
+  liveWidths: Record<string, number>,
+  tabWidths: WorkspaceTabWidthController | undefined,
+): (WorkspaceTabWidthPreference | undefined)[] {
+  return displayedTabs.map((item) => {
+    if (!isResizableWorkspaceTab(item)) return undefined;
+    const key = getSessionTabDisplayKey(item);
+    const live = liveWidths[key];
+    // Live resize feeds a pixel width so layout treats the chip as a fixed manual size.
+    if (typeof live === "number") return live;
+    return tabWidths?.widths[key];
+  });
 }
 
 function tabKeyExtractor(item: TabStripItem) {
@@ -343,6 +453,7 @@ interface WorkspaceTabLabel {
   label: string;
   modified: boolean;
   groupSize: number;
+  pinned: boolean;
 }
 
 interface WorkspaceTabTrackSnapshot {
@@ -374,7 +485,7 @@ function completeWorkspaceTabLabelWidths(
   measurements: Map<string, TabLabelMeasurement>,
 ): number[] | null {
   const widths: number[] = [];
-  for (const { key, label, modified, groupSize } of labels) {
+  for (const { key, label, modified, groupSize, pinned } of labels) {
     const measurement = measurements.get(key);
     if (!measurement || measurement.label !== label || measurement.width <= 0) {
       return null;
@@ -383,8 +494,13 @@ function completeWorkspaceTabLabelWidths(
     // before its label starts truncating.
     const modifiedAllowance = modified ? TAB_CONTENT_GAP + TAB_MODIFIED_DOT_SIZE : 0;
     const groupAllowance = groupSize ? 40 + sessionGroupStatusWidth(groupSize) : 0;
+    const pinAllowance = pinned ? TAB_PIN_ICON_WIDTH + TAB_CONTENT_GAP : 0;
     widths.push(
-      measurement.width + TAB_LABEL_LAYOUT_ALLOWANCE + modifiedAllowance + groupAllowance,
+      measurement.width +
+        TAB_LABEL_LAYOUT_ALLOWANCE +
+        modifiedAllowance +
+        groupAllowance +
+        pinAllowance,
     );
   }
   return widths;
@@ -433,6 +549,7 @@ export interface TabStripProps {
   };
   /** Reorder callback for arranged tabs; keeps group and pinned slots fixed in place. */
   onReorderItems?: (items: TabStripItem[]) => void;
+  tabWidths?: WorkspaceTabWidthController;
 }
 
 const NO_TAB_KEYS: readonly string[] = [];
@@ -564,6 +681,45 @@ interface TabPointer {
   x: number;
   y: number;
 }
+
+interface TabChipResize {
+  name: string;
+  minWidth: number;
+  naturalFullWidth: number;
+  preference: WorkspaceTabWidthPreference | undefined;
+  testID: string;
+  onLiveWidth: (width: number | null) => void;
+  onCommit: (preference: WorkspaceTabWidthPreference | null) => void;
+}
+
+function resolveTabCloseButtonStyle(resize: TabChipResize | undefined, finePointer: boolean) {
+  return resize && isWeb && finePointer
+    ? [styles.tabCloseButton, styles.tabCloseButtonWithGrip]
+    : styles.tabCloseButton;
+}
+
+function TabChipResizeGrip({
+  resize,
+  resolvedTabWidth,
+}: {
+  resize: TabChipResize | undefined;
+  resolvedTabWidth: number;
+}) {
+  if (!resize) return null;
+  return (
+    <TabWidthResizeGrip
+      name={resize.name}
+      width={resolvedTabWidth}
+      minWidth={resize.minWidth}
+      naturalFullWidth={resize.naturalFullWidth}
+      preference={resize.preference}
+      testID={resize.testID}
+      onLiveWidth={resize.onLiveWidth}
+      onCommit={resize.onCommit}
+    />
+  );
+}
+
 const TabRowHover = createContext<{
   pointer: React.RefObject<TabPointer | null>;
   tabCount: number;
@@ -589,6 +745,8 @@ function TabChip({
   renderTooltip,
   dragHandleProps,
   fixed,
+  resize,
+  widthMenu,
 }: {
   tab: WorkspaceTabDescriptor;
   index: number;
@@ -610,8 +768,11 @@ function TabChip({
   renderTooltip: TabStripProps["renderTooltip"];
   dragHandleProps: DraggableListDragHandleProps | undefined;
   fixed?: boolean;
+  resize?: TabChipResize;
+  widthMenu?: TabWidthMenuState;
 }) {
   const { t } = useTranslation();
+  const { finePointer } = usePointerCapabilities();
   const middleClickRef = useMiddleClickClose(
     useCallback(() => void onClose(tab.tabId), [onClose, tab.tabId]),
   );
@@ -724,7 +885,7 @@ function TabChip({
               accessibilityState={tabAccessibilityState}
               aria-selected={isActive}
             >
-              {fixed ? <SessionPinIcon size={12} /> : null}
+              {fixed ? <SessionPinIcon size={TAB_PIN_ICON_WIDTH} /> : null}
               <TabHandleContent
                 presentation={presentation}
                 isHighlighted={isHighlighted}
@@ -764,7 +925,7 @@ function TabChip({
               disabled={isClosingTab}
               onPressIn={handleCloseButtonPressIn}
               onPress={handleCloseButtonPress}
-              style={styles.tabCloseButton}
+              style={resolveTabCloseButtonStyle(resize, finePointer)}
             >
               {({ hovered: closeHovered, pressed }) => {
                 const highlighted = closeHovered || pressed;
@@ -787,8 +948,9 @@ function TabChip({
           </View>
         ) : null}
 
-        {renderMenu(tab, { index, tabCount, dismissHover })}
+        {renderMenu(tab, { index, tabCount, dismissHover, width: widthMenu })}
       </ContextMenu>
+      <TabChipResizeGrip resize={resize} resolvedTabWidth={resolvedTabWidth} />
     </View>
   );
 }
@@ -923,7 +1085,9 @@ export function TabStrip({
   availableWidth: tabsContainerWidth,
   organization,
   onReorderItems,
+  tabWidths,
 }: TabStripProps) {
+  const [liveWidths, setLiveWidths] = useState<Record<string, number>>({});
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const newTabKeys = useShortcutKeys("paseo/workspace.tab.menu.open");
@@ -985,6 +1149,7 @@ export function TabStrip({
           label,
           modified: !tab.group && tab.presentation.modified,
           groupSize,
+          pinned: !tab.group && Boolean(tab.fixed),
         };
       }),
     [fallbackTabLabels, organizationController, tabs],
@@ -999,26 +1164,20 @@ export function TabStrip({
   });
   usePostUnarchiveRevealHold(tabs.length > 0 && trackSnapshot?.signature !== tabLabelSignature);
 
-  const displayedTabs = useMemo(() => {
-    if (!trackSnapshot) {
-      return NO_TABS;
-    }
-    const currentTabs = new Map(
-      tabs.map((tab, index) => [
-        getSessionTabDisplayKey(tab),
-        { tab, label: tabLabels[index]?.label },
-      ]),
-    );
-    return trackSnapshot.tabs.map((snapshotTab, index) => {
-      const current = currentTabs.get(getSessionTabDisplayKey(snapshotTab));
-      return current?.label === trackSnapshot.labels[index]?.label ? current.tab : snapshotTab;
-    });
-  }, [tabLabels, tabs, trackSnapshot]);
+  const displayedTabs = useMemo(
+    () => resolveDisplayedTabs(trackSnapshot, tabs, tabLabels),
+    [tabLabels, tabs, trackSnapshot],
+  );
 
   const tabMinWidths = useMemo(() => getWorkspaceTabMinWidths(trackSnapshot), [trackSnapshot]);
+  const tabWidthPreferences = useMemo(
+    () => resolveTabWidthPreferences(displayedTabs, liveWidths, tabWidths),
+    [displayedTabs, liveWidths, tabWidths],
+  );
   const { layout } = useWorkspaceTabLayout({
     tabLabelWidths: trackSnapshot?.labelWidths ?? [],
     tabMinWidths,
+    tabWidthPreferences,
     viewportWidthOverride: tabsContainerWidth > 0 ? tabsContainerWidth : null,
     metrics: layoutMetrics,
     compact: isCompact,
@@ -1053,15 +1212,10 @@ export function TabStrip({
 
   const getTabDragData = useMemo(() => {
     if (!paneId) return undefined;
-    return (tab: TabStripItem): Record<string, unknown> =>
-      tab.closed || tab.group || tab.fixed
-        ? {}
-        : {
-            kind: "workspace-tab" as const,
-            paneId,
-            tabId: tab.tab.tabId,
-          };
-  }, [paneId]);
+    return (tab: TabStripItem, index: number): Record<string, unknown> => ({
+      ...buildWorkspaceTabStripDragData(tab, index, paneId, displayedTabs.length),
+    });
+  }, [displayedTabs.length, paneId]);
 
   const onSidebar = rail === "sidebar";
 
@@ -1078,39 +1232,34 @@ export function TabStrip({
         tabDropPreviewIndex === displayedTabs.length &&
         index === displayedTabs.length - 1;
 
-      if (item.group && organization) {
+      const minWidth = computeWorkspaceTabMinimumWidth(tabMinWidths?.[index], layoutMetrics);
+      const naturalFullWidth = computeWorkspaceTabFullWidth(
+        trackSnapshot?.labelWidths[index] ?? 0,
+        minWidth,
+        computeWorkspaceTabChromeWidth(layoutMetrics),
+      );
+
+      if ((item.group || item.closed) && organization) {
         return (
-          <SessionGroupChip
+          <OrganizedTabStripItem
             key={`${getSessionTabDisplayKey(item)}:${item.tab.kind}`}
-            group={item.group}
-            controller={organization.controller}
-            serverId={organization.serverId}
+            item={item}
+            organization={organization}
             paneId={paneId}
-            width={resolvedTabWidth}
-            fixed={Boolean(item.fixed)}
-            activeAgentId={
-              item.isActive && item.tab.target.kind === "agent"
-                ? item.tab.target.agentId
-                : undefined
-            }
-          />
-        );
-      }
-      if (item.closed && item.tab.target.kind === "agent" && organization) {
-        return (
-          <ClosedSessionChip
-            key={`${getSessionTabDisplayKey(item)}:${item.tab.kind}`}
-            title={item.presentation.label}
-            width={resolvedTabWidth}
-            agentId={item.tab.target.agentId}
-            openAgent={organization.controller.openAgent}
-            paneId={paneId}
+            resolvedTabWidth={resolvedTabWidth}
+            minWidth={minWidth}
+            naturalFullWidth={naturalFullWidth}
+            tabWidths={tabWidths}
+            dragHandleProps={item.closed ? undefined : dragHandleProps}
+            showDropIndicatorBefore={showDropIndicatorBefore}
+            showDropIndicatorAfter={showDropIndicatorAfter}
+            setLiveWidths={setLiveWidths}
           />
         );
       }
 
       return (
-        <TabSlot
+        <ResizableTabSlot
           key={`${getSessionTabDisplayKey(item)}:${item.tab.kind}`}
           item={item}
           isFocused={isFocused}
@@ -1125,18 +1274,23 @@ export function TabStrip({
           onClose={onClose}
           renderMenu={renderMenu}
           renderTooltip={renderTooltip}
-          dragHandleProps={item.fixed ? undefined : dragHandleProps}
-          fixed={item.fixed}
+          dragHandleProps={dragHandleProps}
           showDropIndicatorBefore={showDropIndicatorBefore}
           showDropIndicatorAfter={showDropIndicatorAfter}
+          tabWidths={tabWidths}
+          minWidth={minWidth}
+          naturalFullWidth={naturalFullWidth}
+          setLiveWidths={setLiveWidths}
         />
       );
     },
     [
       activeDragTabId,
+      displayedTabs.length,
       isFocused,
       layout.closeButtonPolicy,
       layout.items,
+      layoutMetrics,
       onClose,
       onSelect,
       organization,
@@ -1145,7 +1299,9 @@ export function TabStrip({
       renderMenu,
       renderTooltip,
       tabDropPreviewIndex,
-      displayedTabs.length,
+      tabMinWidths,
+      tabWidths,
+      trackSnapshot?.labelWidths,
     ],
   );
 
@@ -1220,24 +1376,17 @@ export function TabStrip({
           onScroll={tabScrollBoundary.onScroll}
           scrollEventThrottle={16}
         >
-          <SortableInlineList
-            data={displayedTabs}
-            keyExtractor={tabKeyExtractor}
-            useDragHandle
-            disabled={!externalDndContext && displayedTabs.length < 2}
-            onDragEnd={handleDragEnd}
+          <TabStripSortableTrack
+            displayedTabs={displayedTabs}
             externalDndContext={externalDndContext}
-            activeId={activeDragTabId}
-            getItemData={getTabDragData}
-            renderItem={renderTab}
+            handleDragEnd={handleDragEnd}
+            activeDragTabId={activeDragTabId}
+            getTabDragData={getTabDragData}
+            renderTab={renderTab}
+            showInlineNewTab={!layout.requiresHorizontalScrollFallback}
+            renderNewTabMenu={renderNewTabMenu}
+            newTabKeys={newTabKeys}
           />
-          {!layout.requiresHorizontalScrollFallback ? (
-            <WorkspaceNewTabButton
-              renderMenu={renderNewTabMenu}
-              placement="inline"
-              shortcutKeys={newTabKeys}
-            />
-          ) : null}
         </Animated.ScrollView>
         <HorizontalScrollBoundaryShades
           visible={layout.requiresHorizontalScrollFallback}
@@ -1247,7 +1396,12 @@ export function TabStrip({
           rightStyle={tabScrollBoundary.rightShadeStyle}
         />
       </View>
-      {organization ? <SessionOrganizationButton controller={organization.controller} /> : null}
+      {organization ? (
+        <SessionOrganizationButton
+          controller={organization.controller}
+          onResetTabWidths={tabWidths?.resetAll}
+        />
+      ) : null}
       <WorkspacePaneToolbarActions
         renderNewTabMenu={renderNewTabMenu}
         showNewTabButton={layout.requiresHorizontalScrollFallback}
@@ -1268,6 +1422,291 @@ export function TabStrip({
     </RenderProfile>
   );
 }
+function TabStripSortableTrack({
+  displayedTabs,
+  externalDndContext,
+  handleDragEnd,
+  activeDragTabId,
+  getTabDragData,
+  renderTab,
+  showInlineNewTab,
+  renderNewTabMenu,
+  newTabKeys,
+}: {
+  displayedTabs: TabStripItem[];
+  externalDndContext: boolean;
+  handleDragEnd: (nextTabs: TabStripItem[]) => void;
+  activeDragTabId: string | null;
+  getTabDragData: ((tab: TabStripItem, index: number) => Record<string, unknown>) | undefined;
+  renderTab: (info: DraggableRenderItemInfo<TabStripItem>) => React.ReactElement;
+  showInlineNewTab: boolean;
+  renderNewTabMenu: () => ReactNode;
+  newTabKeys: ShortcutKey[][] | null;
+}) {
+  return (
+    <>
+      <SortableInlineList
+        data={displayedTabs}
+        keyExtractor={tabKeyExtractor}
+        useDragHandle
+        disabled={!externalDndContext && displayedTabs.length < 2}
+        onDragEnd={handleDragEnd}
+        externalDndContext={externalDndContext}
+        activeId={activeDragTabId}
+        getItemData={getTabDragData}
+        renderItem={renderTab}
+      />
+      {showInlineNewTab ? (
+        <WorkspaceNewTabButton
+          renderMenu={renderNewTabMenu}
+          placement="inline"
+          shortcutKeys={newTabKeys}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function TabDropFrame({
+  showDropIndicatorBefore,
+  showDropIndicatorAfter,
+  children,
+}: {
+  showDropIndicatorBefore: boolean;
+  showDropIndicatorAfter: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <View style={styles.tabSlot}>
+      {showDropIndicatorBefore ? (
+        <View style={[styles.tabDropIndicator, styles.tabDropIndicatorBefore]} />
+      ) : null}
+      {children}
+      {showDropIndicatorAfter ? (
+        <View style={[styles.tabDropIndicator, styles.tabDropIndicatorAfter]} />
+      ) : null}
+    </View>
+  );
+}
+
+function useTabWidthBindings(input: {
+  displayKey: string;
+  tabWidths?: WorkspaceTabWidthController;
+  setLiveWidths: React.Dispatch<React.SetStateAction<Record<string, number>>>;
+}) {
+  const { displayKey, tabWidths, setLiveWidths } = input;
+  const setItemWidth = useCallback(
+    (next: WorkspaceTabWidthPreference | null) => {
+      tabWidths?.setWidth(displayKey, next);
+    },
+    [displayKey, tabWidths],
+  );
+  const onLiveWidth = useCallback(
+    (next: number | null) => {
+      setLiveWidths((current) => {
+        if (next === null) {
+          if (!(displayKey in current)) return current;
+          const { [displayKey]: _removed, ...remaining } = current;
+          return remaining;
+        }
+        if (current[displayKey] === next) return current;
+        return { ...current, [displayKey]: next };
+      });
+    },
+    [displayKey, setLiveWidths],
+  );
+  return { setItemWidth, onLiveWidth };
+}
+
+function OrganizedTabStripItem({
+  item,
+  organization,
+  paneId,
+  resolvedTabWidth,
+  minWidth,
+  naturalFullWidth,
+  tabWidths,
+  dragHandleProps,
+  showDropIndicatorBefore,
+  showDropIndicatorAfter,
+  setLiveWidths,
+}: {
+  item: TabStripItem;
+  organization: NonNullable<TabStripProps["organization"]>;
+  paneId?: string;
+  resolvedTabWidth: number;
+  minWidth: number;
+  naturalFullWidth: number;
+  tabWidths?: WorkspaceTabWidthController;
+  dragHandleProps: DraggableListDragHandleProps | undefined;
+  showDropIndicatorBefore: boolean;
+  showDropIndicatorAfter: boolean;
+  setLiveWidths: React.Dispatch<React.SetStateAction<Record<string, number>>>;
+}) {
+  const displayKey = getSessionTabDisplayKey(item);
+  const { onLiveWidth } = useTabWidthBindings({
+    displayKey,
+    tabWidths,
+    setLiveWidths,
+  });
+  if (item.group) {
+    const resizable = !item.closed && Boolean(tabWidths);
+    return (
+      <TabDropFrame
+        showDropIndicatorBefore={showDropIndicatorBefore}
+        showDropIndicatorAfter={showDropIndicatorAfter}
+      >
+        <SessionGroupChip
+          group={item.group}
+          controller={organization.controller}
+          serverId={organization.serverId}
+          paneId={paneId}
+          width={resolvedTabWidth}
+          fixed={Boolean(item.fixed)}
+          dragHandleProps={dragHandleProps}
+          widthController={resizable ? tabWidths : undefined}
+          minWidth={minWidth}
+          naturalFullWidth={naturalFullWidth}
+          onLiveWidth={resizable ? onLiveWidth : undefined}
+          activeAgentId={
+            item.isActive && item.tab.target.kind === "agent" ? item.tab.target.agentId : undefined
+          }
+        />
+      </TabDropFrame>
+    );
+  }
+  if (item.closed && item.tab.target.kind === "agent") {
+    return (
+      <TabDropFrame
+        showDropIndicatorBefore={showDropIndicatorBefore}
+        showDropIndicatorAfter={showDropIndicatorAfter}
+      >
+        <ClosedSessionChip
+          title={item.presentation.label}
+          width={resolvedTabWidth}
+          agentId={item.tab.target.agentId}
+          openAgent={organization.controller.openAgent}
+          paneId={paneId}
+        />
+      </TabDropFrame>
+    );
+  }
+  return null;
+}
+
+function ResizableTabSlot({
+  item,
+  isFocused,
+  isDragging,
+  index,
+  tabCount,
+  resolvedTabWidth,
+  showLabel,
+  showCloseButton,
+  rail,
+  onSelect,
+  onClose,
+  renderMenu,
+  renderTooltip,
+  dragHandleProps,
+  showDropIndicatorBefore,
+  showDropIndicatorAfter,
+  tabWidths,
+  minWidth,
+  naturalFullWidth,
+  setLiveWidths,
+}: {
+  item: TabStripItem;
+  isFocused: boolean;
+  isDragging: boolean;
+  index: number;
+  tabCount: number;
+  resolvedTabWidth: number;
+  showLabel: boolean;
+  showCloseButton: boolean;
+  rail: WorkspaceTabRailSurface;
+  onSelect: TabStripProps["onSelect"];
+  onClose: TabStripProps["onClose"];
+  renderMenu: TabStripProps["renderMenu"];
+  renderTooltip: TabStripProps["renderTooltip"];
+  dragHandleProps: DraggableListDragHandleProps | undefined;
+  showDropIndicatorBefore: boolean;
+  showDropIndicatorAfter: boolean;
+  tabWidths?: WorkspaceTabWidthController;
+  minWidth: number;
+  naturalFullWidth: number;
+  setLiveWidths: React.Dispatch<React.SetStateAction<Record<string, number>>>;
+}) {
+  const displayKey = getSessionTabDisplayKey(item);
+  const preference = tabWidths?.widths[displayKey];
+  const { setItemWidth, onLiveWidth } = useTabWidthBindings({
+    displayKey,
+    tabWidths,
+    setLiveWidths,
+  });
+  const resizable = Boolean(tabWidths) && isResizableWorkspaceTab(item);
+  const resize = useMemo(
+    () =>
+      resizable
+        ? {
+            name: item.name,
+            minWidth,
+            naturalFullWidth,
+            preference,
+            testID: `workspace-tab-resize-${item.tab.tabId}`,
+            onLiveWidth,
+            onCommit: setItemWidth,
+          }
+        : undefined,
+    [
+      item.name,
+      item.tab.tabId,
+      minWidth,
+      naturalFullWidth,
+      onLiveWidth,
+      preference,
+      resizable,
+      setItemWidth,
+    ],
+  );
+  const widthMenu = useMemo(
+    () =>
+      resizable
+        ? {
+            currentWidth: resolvedTabWidth,
+            minWidth,
+            naturalFullWidth,
+            preference,
+            setWidth: setItemWidth,
+          }
+        : undefined,
+    [minWidth, naturalFullWidth, preference, resizable, resolvedTabWidth, setItemWidth],
+  );
+  return (
+    <TabSlot
+      item={item}
+      isFocused={isFocused}
+      isDragging={isDragging}
+      index={index}
+      tabCount={tabCount}
+      resolvedTabWidth={resolvedTabWidth}
+      showLabel={showLabel}
+      showCloseButton={showCloseButton}
+      rail={rail}
+      onSelect={onSelect}
+      onClose={onClose}
+      renderMenu={renderMenu}
+      renderTooltip={renderTooltip}
+      dragHandleProps={item.closed ? undefined : dragHandleProps}
+      fixed={item.fixed}
+      showDropIndicatorBefore={showDropIndicatorBefore}
+      showDropIndicatorAfter={showDropIndicatorAfter}
+      resize={resize}
+      widthMenu={widthMenu}
+    />
+  );
+}
+
 function TabSlot({
   item,
   isFocused,
@@ -1286,6 +1725,8 @@ function TabSlot({
   fixed,
   showDropIndicatorBefore,
   showDropIndicatorAfter,
+  resize,
+  widthMenu,
 }: {
   item: TabStripItem;
   isFocused: boolean;
@@ -1304,6 +1745,8 @@ function TabSlot({
   fixed?: boolean;
   showDropIndicatorBefore: boolean;
   showDropIndicatorAfter: boolean;
+  resize?: React.ComponentProps<typeof TabChip>["resize"];
+  widthMenu?: TabWidthMenuState;
 }) {
   return (
     <View style={styles.tabSlot}>
@@ -1330,6 +1773,8 @@ function TabSlot({
         renderTooltip={renderTooltip}
         dragHandleProps={dragHandleProps}
         fixed={fixed}
+        resize={resize}
+        widthMenu={widthMenu}
       />
       {showDropIndicatorAfter ? (
         <View style={[styles.tabDropIndicator, styles.tabDropIndicatorAfter]} />
@@ -1508,6 +1953,9 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     justifyContent: "center",
     zIndex: 1,
+  },
+  tabCloseButtonWithGrip: {
+    right: 12,
   },
   tabModifiedDot: {
     width: TAB_MODIFIED_DOT_SIZE,

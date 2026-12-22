@@ -901,6 +901,12 @@ export const es: TranslationResources = {
         close: "Cerrar",
         renameTerminal: "Cambiar nombre de terminal",
         renameAgent: "Cambiar nombre del agente",
+        shorten: "Shorten",
+        lengthen: "Lengthen",
+        showFullTitle: "Show full title",
+        resetWidth: "Reset width",
+        resizeHandle: "Resize {{name}}",
+        dragGroup: "Drag group {{name}}",
       },
       actions: {
         newTab: "Nueva pestaña",
