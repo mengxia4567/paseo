@@ -104,6 +104,8 @@ jobs:
 
   macos:
     needs: version
+    # If a queued runner is cancelled, a workflow-only change can retry this job;
+    # the version job reuses the latest successful Personal Release.
     strategy:
       fail-fast: false
       matrix:
