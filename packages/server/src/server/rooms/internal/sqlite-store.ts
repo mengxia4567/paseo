@@ -218,7 +218,8 @@ function readMembers(sql: ReadSql, roomId: string): RoomMemberRecord[] {
 
 function readLastMessage(sql: ReadSql, roomId: string): RoomMessageRecord | null {
   const row = sql.get<MessageRow>(
-    `SELECT ${MESSAGE_COLUMNS} FROM room_messages WHERE room_id = ? ORDER BY seq DESC LIMIT 1`,
+    `SELECT ${MESSAGE_COLUMNS} FROM room_messages WHERE room_id = ? ` +
+      "ORDER BY CASE WHEN author_kind = 'system' THEN 1 ELSE 0 END ASC, seq DESC LIMIT 1",
     roomId,
   );
   return row ? rowToMessage(row) : null;

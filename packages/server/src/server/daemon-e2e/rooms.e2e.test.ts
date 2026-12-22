@@ -200,7 +200,7 @@ async function waitForAgentIdle(
     .toBe("idle");
 }
 
-function roomFrom<T extends "room/create.response" | "room/inspect.response">(
+function roomFrom<T extends "room.create.response" | "room.inspect.response">(
   response: Extract<SessionOutboundMessage, { type: T }>,
 ): RoomDetail {
   const room = response.payload.room;
@@ -221,10 +221,10 @@ function summaryFrom(
     SessionOutboundMessage,
     {
       type:
-        | "room/add_member.response"
-        | "room/remove_member.response"
-        | "room/set_paused.response"
-        | "room/mark_seen.response";
+        | "room.add_member.response"
+        | "room.remove_member.response"
+        | "room.set_paused.response"
+        | "room.mark_seen.response";
     }
   >,
 ): RoomSummary {
@@ -292,25 +292,25 @@ describe("native rooms daemon e2e", () => {
       const created = roomFrom(
         await peer.request(
           {
-            type: "room/create.request",
+            type: "room.create.request",
             requestId: "create-human-room",
             name: "Cross-workspace room",
             memberAgentIds: [alpha.id, beta.id],
           },
-          "room/create.response",
+          "room.create.response",
         ),
       );
       expect(created.members.map((member) => member.handle)).toEqual(["alpha", "beta"]);
 
       const humanPost = await peer.request(
         {
-          type: "room/post.request",
+          type: "room.post.request",
           requestId: "human-post",
           roomId: created.id,
           text: "hello from human",
           clientMessageId: "human-post-1",
         },
-        "room/post.response",
+        "room.post.response",
       );
       expect(humanPost.payload.error).toBeNull();
       expect(humanPost.payload.message?.author).toEqual({ kind: "human" });
@@ -344,12 +344,12 @@ describe("native rooms daemon e2e", () => {
       );
       await peer.request(
         {
-          type: "room/post.request",
+          type: "room.post.request",
           requestId: "queued-room-post",
           roomId: created.id,
           text: "queued while alpha works",
         },
-        "room/post.response",
+        "room.post.response",
       );
       await waitForPrompt(
         prompts,
@@ -432,11 +432,11 @@ describe("native rooms daemon e2e", () => {
       const markedSeen = summaryFrom(
         await peer.request(
           {
-            type: "room/mark_seen.request",
+            type: "room.mark_seen.request",
             requestId: "mark-agent-room-seen",
             roomId: agentRoom.id,
           },
-          "room/mark_seen.response",
+          "room.mark_seen.response",
         ),
       );
       expect(markedSeen.unreadMentionCount).toBe(0);
@@ -444,23 +444,23 @@ describe("native rooms daemon e2e", () => {
       const paused = summaryFrom(
         await peer.request(
           {
-            type: "room/set_paused.request",
+            type: "room.set_paused.request",
             requestId: "pause-room",
             roomId: created.id,
             paused: true,
           },
-          "room/set_paused.response",
+          "room.set_paused.response",
         ),
       );
       expect(paused.paused).toBe("manual");
       await peer.request(
         {
-          type: "room/post.request",
+          type: "room.post.request",
           requestId: "paused-room-post",
           roomId: created.id,
           text: "missed during pause",
         },
-        "room/post.response",
+        "room.post.response",
       );
       expect(
         queryCount(
@@ -474,12 +474,12 @@ describe("native rooms daemon e2e", () => {
       const resumed = summaryFrom(
         await peer.request(
           {
-            type: "room/set_paused.request",
+            type: "room.set_paused.request",
             requestId: "resume-room",
             roomId: created.id,
             paused: false,
           },
-          "room/set_paused.response",
+          "room.set_paused.response",
         ),
       );
       expect(resumed.paused).toBe("none");
@@ -503,12 +503,12 @@ describe("native rooms daemon e2e", () => {
       );
       await peer.request(
         {
-          type: "room/post.request",
+          type: "room.post.request",
           requestId: "archive-pending-post",
           roomId: created.id,
           text: "pending archive cleanup",
         },
-        "room/post.response",
+        "room.post.response",
       );
       await expect
         .poll(
@@ -535,8 +535,8 @@ describe("native rooms daemon e2e", () => {
           !roomHasMember(message.payload.room, alpha.id),
       );
       const roomsAfterArchive = await peer.request(
-        { type: "room/list.request", requestId: "list-after-archive" },
-        "room/list.response",
+        { type: "room.list.request", requestId: "list-after-archive" },
+        "room.list.response",
       );
       expect(roomsIncludeMember(roomsAfterArchive.payload.rooms, alpha.id)).toBe(false);
       expect(
@@ -572,8 +572,8 @@ describe("native rooms daemon e2e", () => {
 
       await ctx.client.deleteAgent(beta.id);
       const roomsAfterDelete = await peer.request(
-        { type: "room/list.request", requestId: "list-after-delete" },
-        "room/list.response",
+        { type: "room.list.request", requestId: "list-after-delete" },
+        "room.list.response",
       );
       expect(roomsIncludeMember(roomsAfterDelete.payload.rooms, beta.id)).toBe(false);
       expect(
@@ -627,35 +627,35 @@ describe("native rooms daemon e2e", () => {
       const created = roomFrom(
         await peer.request(
           {
-            type: "room/create.request",
+            type: "room.create.request",
             requestId: "restart-create",
             name: "Restart room",
             purpose: "Survive daemon restart",
             memberAgentIds: [alpha.id, beta.id],
           },
-          "room/create.response",
+          "room.create.response",
         ),
       );
       roomId = created.id;
       summaryFrom(
         await peer.request(
           {
-            type: "room/set_paused.request",
+            type: "room.set_paused.request",
             requestId: "restart-pause",
             roomId,
             paused: true,
           },
-          "room/set_paused.response",
+          "room.set_paused.response",
         ),
       );
       await peer.request(
         {
-          type: "room/post.request",
+          type: "room.post.request",
           requestId: "restart-human-post",
           roomId,
           text: "persisted while paused",
         },
-        "room/post.response",
+        "room.post.response",
       );
       mcp = new McpClient({ name: "rooms-restart-agent", version: "0.0.0" });
       await mcp.connect(
@@ -691,11 +691,11 @@ describe("native rooms daemon e2e", () => {
       const inspected = roomFrom(
         await peer.request(
           {
-            type: "room/inspect.request",
+            type: "room.inspect.request",
             requestId: "restart-inspect",
             roomId,
           },
-          "room/inspect.response",
+          "room.inspect.response",
         ),
       );
       expect(inspected).toMatchObject({
@@ -719,11 +719,11 @@ describe("native rooms daemon e2e", () => {
       const seen = summaryFrom(
         await peer.request(
           {
-            type: "room/mark_seen.request",
+            type: "room.mark_seen.request",
             requestId: "restart-seen",
             roomId,
           },
-          "room/mark_seen.response",
+          "room.mark_seen.response",
         ),
       );
       expect(seen.unreadMentionCount).toBe(0);

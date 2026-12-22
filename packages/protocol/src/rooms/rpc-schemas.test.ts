@@ -1,7 +1,11 @@
 import { describe, expect, test } from "vitest";
 import {
   RoomCreateRequestSchema,
+  RoomDeletedMessageSchema,
   RoomInspectResponseSchema,
+  RoomMembersUpdatedMessageSchema,
+  RoomMentionMessageSchema,
+  RoomMessageMessageSchema,
   RoomPostRequestSchema,
   RoomUpdatedMessageSchema,
 } from "./rpc-schemas.js";
@@ -36,7 +40,7 @@ describe("native room protocol", () => {
     const names = Array.from({ length: 60 }, (_, index) => `agent-${index}`);
     expect(
       RoomCreateRequestSchema.parse({
-        type: "room/create.request",
+        type: "room.create.request",
         requestId: "req-1",
         name: "团队协作",
         purpose: "不限制成员",
@@ -46,7 +50,7 @@ describe("native room protocol", () => {
 
     expect(
       RoomPostRequestSchema.parse({
-        type: "room/post.request",
+        type: "room.post.request",
         requestId: "req-2",
         roomId: "room-1",
         text: "字".repeat(12_000),
@@ -62,7 +66,7 @@ describe("native room protocol", () => {
       joinedAt: "2026-12-22T08:00:00.000Z",
     }));
     const parsed = RoomInspectResponseSchema.parse({
-      type: "room/inspect.response",
+      type: "room.inspect.response",
       payload: {
         requestId: "req-3",
         room: {
@@ -82,6 +86,51 @@ describe("native room protocol", () => {
         payload: { room: { ...room, members } },
       }).payload.room.members,
     ).toHaveLength(80);
+  });
+
+  test("preserves the owned-subscription id on every room event", () => {
+    const message = {
+      id: "msg-1",
+      roomId: "room-1",
+      seq: 1,
+      author: { kind: "human" as const },
+      text: "Hello",
+      createdAt: "2026-12-22T08:00:00.000Z",
+    };
+    const parsed = [
+      RoomUpdatedMessageSchema.parse({
+        type: "room.updated",
+        payload: { subscriptionId: "sub-1", room },
+      }),
+      RoomMessageMessageSchema.parse({
+        type: "room.message",
+        payload: { subscriptionId: "sub-1", roomId: room.id, message, room },
+      }),
+      RoomMembersUpdatedMessageSchema.parse({
+        type: "room.members_updated",
+        payload: {
+          subscriptionId: "sub-1",
+          roomId: room.id,
+          members: room.members,
+          room,
+        },
+      }),
+      RoomMentionMessageSchema.parse({
+        type: "room.mention",
+        payload: { subscriptionId: "sub-1", roomId: room.id, room, message },
+      }),
+      RoomDeletedMessageSchema.parse({
+        type: "room.deleted",
+        payload: { subscriptionId: "sub-1", roomId: room.id },
+      }),
+    ];
+    expect(parsed.map((event) => event.payload.subscriptionId)).toEqual([
+      "sub-1",
+      "sub-1",
+      "sub-1",
+      "sub-1",
+      "sub-1",
+    ]);
   });
 
   test("gates native rooms behind an optional server feature flag", () => {

@@ -109,42 +109,57 @@ function createFakeTransport(features: Record<string, boolean | undefined>): {
       if (typeof requestId !== "string") return;
 
       switch (parsed.message.type) {
-        case "room/list.request":
+        case "session.events.set_subscription.request":
           pushSessionMessage({
-            type: "room/list.response",
+            type: "session.events.set_subscription.response",
+            payload: { requestId, subscriptionId: "sub-rooms" },
+          });
+          return;
+        case "subscription.release.request":
+          pushSessionMessage({
+            type: "subscription.release.response",
+            payload: {
+              requestId,
+              subscriptionId: String(parsed.message.subscriptionId ?? ""),
+            },
+          });
+          return;
+        case "room.list.request":
+          pushSessionMessage({
+            type: "room.list.response",
             payload: { requestId, rooms: [SUMMARY], error: null },
           });
           return;
-        case "room/create.request":
+        case "room.create.request":
           pushSessionMessage({
-            type: "room/create.response",
+            type: "room.create.response",
             payload: { requestId, room: DETAIL, error: null },
           });
           return;
-        case "room/inspect.request":
+        case "room.inspect.request":
           pushSessionMessage({
-            type: "room/inspect.response",
+            type: "room.inspect.response",
             payload: { requestId, room: DETAIL, error: null },
           });
           return;
-        case "room/post.request":
+        case "room.post.request":
           pushSessionMessage({
-            type: "room/post.response",
+            type: "room.post.response",
             payload: { requestId, message: MESSAGE, room: SUMMARY, error: null },
           });
           return;
-        case "room/add_member.request":
-        case "room/remove_member.request":
-        case "room/set_paused.request":
-        case "room/mark_seen.request":
+        case "room.add_member.request":
+        case "room.remove_member.request":
+        case "room.set_paused.request":
+        case "room.mark_seen.request":
           pushSessionMessage({
             type: String(parsed.message.type).replace(/\.request$/, ".response"),
             payload: { requestId, room: SUMMARY, error: null },
           });
           return;
-        case "room/delete.request":
+        case "room.delete.request":
           pushSessionMessage({
-            type: "room/delete.response",
+            type: "room.delete.response",
             payload: { requestId, roomId: "room_1", error: null },
           });
           return;
@@ -212,17 +227,17 @@ describe("DaemonClient rooms", () => {
 
     const roomRequests = sent
       .map((entry) => (entry as { message?: { type?: string } }).message?.type)
-      .filter((type): type is string => typeof type === "string" && type.startsWith("room/"));
+      .filter((type): type is string => typeof type === "string" && type.startsWith("room."));
     expect(roomRequests).toEqual([
-      "room/list.request",
-      "room/create.request",
-      "room/inspect.request",
-      "room/post.request",
-      "room/add_member.request",
-      "room/remove_member.request",
-      "room/set_paused.request",
-      "room/mark_seen.request",
-      "room/delete.request",
+      "room.list.request",
+      "room.create.request",
+      "room.inspect.request",
+      "room.post.request",
+      "room.add_member.request",
+      "room.remove_member.request",
+      "room.set_paused.request",
+      "room.mark_seen.request",
+      "room.delete.request",
     ]);
 
     await client.close();
@@ -262,6 +277,39 @@ describe("DaemonClient rooms", () => {
         "room.deleted",
       ]);
     unsubscribe();
+    await client.close();
+  });
+
+  test("routes room events through owned explicit subscriptions", async () => {
+    const { client, pushSessionMessage } = createClient({
+      rooms: true,
+      ownedSubscriptions: true,
+    });
+    await client.connect();
+    const observation = client.observeEvents(["room.message"]);
+    const updates: unknown[] = [];
+    observation.subscribe({
+      snapshot: () => {},
+      update: (message) => updates.push(message),
+    });
+    await observation.ready;
+
+    pushSessionMessage({
+      type: "room.message",
+      payload: {
+        subscriptionId: "sub-rooms",
+        roomId: "room_1",
+        message: MESSAGE,
+        room: SUMMARY,
+      },
+    });
+
+    await expect.poll(() => updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({
+      type: "room.message",
+      payload: { subscriptionId: "sub-rooms", roomId: "room_1" },
+    });
+    await observation.release();
     await client.close();
   });
 });

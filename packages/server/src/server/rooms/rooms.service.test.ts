@@ -316,6 +316,7 @@ describe("RoomService persistence and mentions", () => {
 
       const resumed = await harness.service.setPaused({ roomId: room.id, paused: false });
       expect(resumed.paused).toBe("none");
+      expect(resumed.lastMessage?.text).toBe("missed while paused");
       expect(harness.delivery.enqueues.map((item) => item.recipientId).sort()).toEqual([
         "a",
         "b",

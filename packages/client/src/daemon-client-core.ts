@@ -3553,8 +3553,8 @@ export class DaemonClientCore {
   async listRooms(): Promise<RoomSummary[]> {
     this.requireRooms();
     const payload = await this.sendCorrelatedSessionRequest({
-      message: { type: "room/list.request" },
-      responseType: "room/list.response",
+      message: { type: "room.list.request" },
+      responseType: "room.list.response",
     });
     this.throwRoomError(payload.error);
     return payload.rooms;
@@ -3568,12 +3568,12 @@ export class DaemonClientCore {
     this.requireRooms();
     const payload = await this.sendCorrelatedSessionRequest({
       message: {
-        type: "room/create.request",
+        type: "room.create.request",
         name: input.name,
         ...(input.purpose !== undefined ? { purpose: input.purpose } : {}),
         ...(input.memberAgentIds !== undefined ? { memberAgentIds: input.memberAgentIds } : {}),
       },
-      responseType: "room/create.response",
+      responseType: "room.create.response",
     });
     this.throwRoomError(payload.error);
     if (!payload.room) throw new Error("The host did not return the created room");
@@ -3588,12 +3588,12 @@ export class DaemonClientCore {
     this.requireRooms();
     const payload = await this.sendCorrelatedSessionRequest({
       message: {
-        type: "room/inspect.request",
+        type: "room.inspect.request",
         roomId: input.roomId,
         ...(input.beforeSeq !== undefined ? { beforeSeq: input.beforeSeq } : {}),
         ...(input.limit !== undefined ? { limit: input.limit } : {}),
       },
-      responseType: "room/inspect.response",
+      responseType: "room.inspect.response",
     });
     this.throwRoomError(payload.error);
     return payload.room;
@@ -3607,12 +3607,12 @@ export class DaemonClientCore {
     this.requireRooms();
     const payload = await this.sendCorrelatedSessionRequest({
       message: {
-        type: "room/post.request",
+        type: "room.post.request",
         roomId: input.roomId,
         text: input.text,
         ...(input.clientMessageId !== undefined ? { clientMessageId: input.clientMessageId } : {}),
       },
-      responseType: "room/post.response",
+      responseType: "room.post.response",
     });
     this.throwRoomError(payload.error);
     if (!payload.message || !payload.room) {
@@ -3625,11 +3625,11 @@ export class DaemonClientCore {
     this.requireRooms();
     const payload = await this.sendCorrelatedSessionRequest({
       message: {
-        type: "room/add_member.request",
+        type: "room.add_member.request",
         roomId: input.roomId,
         agentId: input.agentId,
       },
-      responseType: "room/add_member.response",
+      responseType: "room.add_member.response",
     });
     this.throwRoomError(payload.error);
     if (!payload.room) throw new Error("The host did not return the updated room");
@@ -3640,11 +3640,11 @@ export class DaemonClientCore {
     this.requireRooms();
     const payload = await this.sendCorrelatedSessionRequest({
       message: {
-        type: "room/remove_member.request",
+        type: "room.remove_member.request",
         roomId: input.roomId,
         agentId: input.agentId,
       },
-      responseType: "room/remove_member.response",
+      responseType: "room.remove_member.response",
     });
     this.throwRoomError(payload.error);
     if (!payload.room) throw new Error("The host did not return the updated room");
@@ -3655,11 +3655,11 @@ export class DaemonClientCore {
     this.requireRooms();
     const payload = await this.sendCorrelatedSessionRequest({
       message: {
-        type: "room/set_paused.request",
+        type: "room.set_paused.request",
         roomId: input.roomId,
         paused: input.paused,
       },
-      responseType: "room/set_paused.response",
+      responseType: "room.set_paused.response",
     });
     this.throwRoomError(payload.error);
     if (!payload.room) throw new Error("The host did not return the updated room");
@@ -3670,11 +3670,11 @@ export class DaemonClientCore {
     this.requireRooms();
     const payload = await this.sendCorrelatedSessionRequest({
       message: {
-        type: "room/mark_seen.request",
+        type: "room.mark_seen.request",
         roomId: input.roomId,
         ...(input.seq !== undefined ? { seq: input.seq } : {}),
       },
-      responseType: "room/mark_seen.response",
+      responseType: "room.mark_seen.response",
     });
     this.throwRoomError(payload.error);
     if (!payload.room) throw new Error("The host did not return the updated room");
@@ -3684,8 +3684,8 @@ export class DaemonClientCore {
   async deleteRoom(roomId: string): Promise<string> {
     this.requireRooms();
     const payload = await this.sendCorrelatedSessionRequest({
-      message: { type: "room/delete.request", roomId },
-      responseType: "room/delete.response",
+      message: { type: "room.delete.request", roomId },
+      responseType: "room.delete.response",
     });
     this.throwRoomError(payload.error);
     return payload.roomId;

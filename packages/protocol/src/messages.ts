@@ -208,10 +208,7 @@ import {
   ScheduleRunOnceResponseSchema,
   ScheduleUpdateResponseSchema,
 } from "./schedule/rpc-schemas.js";
-import {
-  RoomInboundRequestSchemas,
-  RoomOutboundMessageSchemas,
-} from "./rooms/rpc-schemas.js";
+import { RoomInboundRequestSchemas, RoomOutboundMessageSchemas } from "./rooms/rpc-schemas.js";
 import {
   SpeechLocalModelsDeleteRequestSchema,
   SpeechLocalModelsDeleteResponseSchema,

@@ -31,23 +31,23 @@ const message: RoomMessage = {
 
 describe("native room authorization", () => {
   test("maps room requests and responses to workspace read/write/manage permissions", () => {
-    expect(requiredPermissionForInbound("room/list.request")).toBe("workspace.read");
-    expect(requiredPermissionForInbound("room/inspect.request")).toBe("workspace.read");
-    expect(requiredPermissionForInbound("room/create.request")).toBe("workspace.write");
-    expect(requiredPermissionForInbound("room/post.request")).toBe("workspace.write");
-    expect(requiredPermissionForInbound("room/add_member.request")).toBe("workspace.write");
-    expect(requiredPermissionForInbound("room/remove_member.request")).toBe("workspace.write");
-    expect(requiredPermissionForInbound("room/set_paused.request")).toBe("workspace.write");
-    expect(requiredPermissionForInbound("room/mark_seen.request")).toBe("workspace.write");
-    expect(requiredPermissionForInbound("room/delete.request")).toBe("workspace.manage");
+    expect(requiredPermissionForInbound("room.list.request")).toBe("workspace.read");
+    expect(requiredPermissionForInbound("room.inspect.request")).toBe("workspace.read");
+    expect(requiredPermissionForInbound("room.create.request")).toBe("workspace.write");
+    expect(requiredPermissionForInbound("room.post.request")).toBe("workspace.write");
+    expect(requiredPermissionForInbound("room.add_member.request")).toBe("workspace.write");
+    expect(requiredPermissionForInbound("room.remove_member.request")).toBe("workspace.write");
+    expect(requiredPermissionForInbound("room.set_paused.request")).toBe("workspace.write");
+    expect(requiredPermissionForInbound("room.mark_seen.request")).toBe("workspace.write");
+    expect(requiredPermissionForInbound("room.delete.request")).toBe("workspace.manage");
   });
 
   test("denies mutations for readers and deletes for writers", () => {
     const reader = new SessionAuthorization(["workspace.read"]);
-    expect(reader.allowsInbound({ type: "room/list.request" })).toBe(true);
-    expect(reader.allowsInbound({ type: "room/inspect.request" })).toBe(true);
-    expect(reader.allowsInbound({ type: "room/post.request" })).toBe(false);
-    expect(reader.allowsInbound({ type: "room/delete.request" })).toBe(false);
+    expect(reader.allowsInbound({ type: "room.list.request" })).toBe(true);
+    expect(reader.allowsInbound({ type: "room.inspect.request" })).toBe(true);
+    expect(reader.allowsInbound({ type: "room.post.request" })).toBe(false);
+    expect(reader.allowsInbound({ type: "room.delete.request" })).toBe(false);
     expect(
       reader.allowsOutbound({
         type: "room.message",
@@ -56,15 +56,15 @@ describe("native room authorization", () => {
     ).toBe(true);
 
     const writer = new SessionAuthorization(["workspace.read", "workspace.write"]);
-    expect(writer.allowsInbound({ type: "room/post.request" })).toBe(true);
-    expect(writer.allowsInbound({ type: "room/delete.request" })).toBe(false);
+    expect(writer.allowsInbound({ type: "room.post.request" })).toBe(true);
+    expect(writer.allowsInbound({ type: "room.delete.request" })).toBe(false);
 
     const manager = new SessionAuthorization([
       "workspace.read",
       "workspace.write",
       "workspace.manage",
     ]);
-    expect(manager.allowsInbound({ type: "room/delete.request" })).toBe(true);
+    expect(manager.allowsInbound({ type: "room.delete.request" })).toBe(true);
   });
 
   test("routes room events with read permission and keeps scope guard entries exhaustive", () => {
@@ -85,15 +85,15 @@ describe("native room authorization", () => {
       expect(requiredPermissionForOutbound(event)).toBe("workspace.read");
     }
     for (const type of [
-      "room/list.request",
-      "room/inspect.request",
-      "room/create.request",
-      "room/post.request",
-      "room/add_member.request",
-      "room/remove_member.request",
-      "room/set_paused.request",
-      "room/mark_seen.request",
-      "room/delete.request",
+      "room.list.request",
+      "room.inspect.request",
+      "room.create.request",
+      "room.post.request",
+      "room.add_member.request",
+      "room.remove_member.request",
+      "room.set_paused.request",
+      "room.mark_seen.request",
+      "room.delete.request",
     ] as const) {
       expect(INBOUND_SCOPE_CHECKERS[type]).toBe("unrestricted");
     }

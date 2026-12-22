@@ -10,12 +10,12 @@ const requestId = z.string();
 const roomId = z.string().min(1);
 
 export const RoomListRequestSchema = z.object({
-  type: z.literal("room/list.request"),
+  type: z.literal("room.list.request"),
   requestId,
 });
 
 export const RoomListResponseSchema = z.object({
-  type: z.literal("room/list.response"),
+  type: z.literal("room.list.response"),
   payload: z.object({
     requestId,
     rooms: z.array(RoomSummarySchema),
@@ -24,7 +24,7 @@ export const RoomListResponseSchema = z.object({
 });
 
 export const RoomCreateRequestSchema = z.object({
-  type: z.literal("room/create.request"),
+  type: z.literal("room.create.request"),
   requestId,
   name: z.string().trim().min(1),
   purpose: z.string().trim().nullable().optional(),
@@ -32,7 +32,7 @@ export const RoomCreateRequestSchema = z.object({
 });
 
 export const RoomCreateResponseSchema = z.object({
-  type: z.literal("room/create.response"),
+  type: z.literal("room.create.response"),
   payload: z.object({
     requestId,
     room: RoomDetailSchema.nullable(),
@@ -41,7 +41,7 @@ export const RoomCreateResponseSchema = z.object({
 });
 
 export const RoomInspectRequestSchema = z.object({
-  type: z.literal("room/inspect.request"),
+  type: z.literal("room.inspect.request"),
   requestId,
   roomId,
   beforeSeq: z.number().int().positive().optional(),
@@ -49,7 +49,7 @@ export const RoomInspectRequestSchema = z.object({
 });
 
 export const RoomInspectResponseSchema = z.object({
-  type: z.literal("room/inspect.response"),
+  type: z.literal("room.inspect.response"),
   payload: z.object({
     requestId,
     room: RoomDetailSchema.nullable(),
@@ -58,7 +58,7 @@ export const RoomInspectResponseSchema = z.object({
 });
 
 export const RoomPostRequestSchema = z.object({
-  type: z.literal("room/post.request"),
+  type: z.literal("room.post.request"),
   requestId,
   roomId,
   text: z.string().trim().min(1),
@@ -66,7 +66,7 @@ export const RoomPostRequestSchema = z.object({
 });
 
 export const RoomPostResponseSchema = z.object({
-  type: z.literal("room/post.response"),
+  type: z.literal("room.post.response"),
   payload: z.object({
     requestId,
     message: RoomMessageSchema.nullable(),
@@ -76,14 +76,14 @@ export const RoomPostResponseSchema = z.object({
 });
 
 export const RoomAddMemberRequestSchema = z.object({
-  type: z.literal("room/add_member.request"),
+  type: z.literal("room.add_member.request"),
   requestId,
   roomId,
   agentId: z.string().min(1),
 });
 
 export const RoomAddMemberResponseSchema = z.object({
-  type: z.literal("room/add_member.response"),
+  type: z.literal("room.add_member.response"),
   payload: z.object({
     requestId,
     room: RoomSummarySchema.nullable(),
@@ -92,14 +92,14 @@ export const RoomAddMemberResponseSchema = z.object({
 });
 
 export const RoomRemoveMemberRequestSchema = z.object({
-  type: z.literal("room/remove_member.request"),
+  type: z.literal("room.remove_member.request"),
   requestId,
   roomId,
   agentId: z.string().min(1),
 });
 
 export const RoomRemoveMemberResponseSchema = z.object({
-  type: z.literal("room/remove_member.response"),
+  type: z.literal("room.remove_member.response"),
   payload: z.object({
     requestId,
     room: RoomSummarySchema.nullable(),
@@ -108,14 +108,14 @@ export const RoomRemoveMemberResponseSchema = z.object({
 });
 
 export const RoomSetPausedRequestSchema = z.object({
-  type: z.literal("room/set_paused.request"),
+  type: z.literal("room.set_paused.request"),
   requestId,
   roomId,
   paused: z.boolean(),
 });
 
 export const RoomSetPausedResponseSchema = z.object({
-  type: z.literal("room/set_paused.response"),
+  type: z.literal("room.set_paused.response"),
   payload: z.object({
     requestId,
     room: RoomSummarySchema.nullable(),
@@ -124,14 +124,14 @@ export const RoomSetPausedResponseSchema = z.object({
 });
 
 export const RoomMarkSeenRequestSchema = z.object({
-  type: z.literal("room/mark_seen.request"),
+  type: z.literal("room.mark_seen.request"),
   requestId,
   roomId,
   seq: z.number().int().positive().optional(),
 });
 
 export const RoomMarkSeenResponseSchema = z.object({
-  type: z.literal("room/mark_seen.response"),
+  type: z.literal("room.mark_seen.response"),
   payload: z.object({
     requestId,
     room: RoomSummarySchema.nullable(),
@@ -140,13 +140,13 @@ export const RoomMarkSeenResponseSchema = z.object({
 });
 
 export const RoomDeleteRequestSchema = z.object({
-  type: z.literal("room/delete.request"),
+  type: z.literal("room.delete.request"),
   requestId,
   roomId,
 });
 
 export const RoomDeleteResponseSchema = z.object({
-  type: z.literal("room/delete.response"),
+  type: z.literal("room.delete.response"),
   payload: z.object({
     requestId,
     roomId,
@@ -157,6 +157,7 @@ export const RoomDeleteResponseSchema = z.object({
 export const RoomUpdatedMessageSchema = z.object({
   type: z.literal("room.updated"),
   payload: z.object({
+    subscriptionId: z.string().optional(),
     room: RoomSummarySchema,
   }),
 });
@@ -164,6 +165,7 @@ export const RoomUpdatedMessageSchema = z.object({
 export const RoomMessageMessageSchema = z.object({
   type: z.literal("room.message"),
   payload: z.object({
+    subscriptionId: z.string().optional(),
     roomId,
     message: RoomMessageSchema,
     room: RoomSummarySchema,
@@ -173,6 +175,7 @@ export const RoomMessageMessageSchema = z.object({
 export const RoomMembersUpdatedMessageSchema = z.object({
   type: z.literal("room.members_updated"),
   payload: z.object({
+    subscriptionId: z.string().optional(),
     roomId,
     members: z.array(RoomMemberSchema),
     room: RoomSummarySchema,
@@ -182,6 +185,7 @@ export const RoomMembersUpdatedMessageSchema = z.object({
 export const RoomMentionMessageSchema = z.object({
   type: z.literal("room.mention"),
   payload: z.object({
+    subscriptionId: z.string().optional(),
     roomId,
     room: RoomSummarySchema,
     message: RoomMessageSchema,
@@ -191,6 +195,7 @@ export const RoomMentionMessageSchema = z.object({
 export const RoomDeletedMessageSchema = z.object({
   type: z.literal("room.deleted"),
   payload: z.object({
+    subscriptionId: z.string().optional(),
     roomId,
   }),
 });

@@ -3780,23 +3780,23 @@ export class Session {
 
   private dispatchRoomMessage(msg: SessionInboundMessage): Promise<void> | undefined {
     switch (msg.type) {
-      case "room/list.request":
+      case "room.list.request":
         return this.handleRoomListRequest(msg);
-      case "room/create.request":
+      case "room.create.request":
         return this.handleRoomCreateRequest(msg);
-      case "room/inspect.request":
+      case "room.inspect.request":
         return this.handleRoomInspectRequest(msg);
-      case "room/post.request":
+      case "room.post.request":
         return this.handleRoomPostRequest(msg);
-      case "room/add_member.request":
+      case "room.add_member.request":
         return this.handleRoomAddMemberRequest(msg);
-      case "room/remove_member.request":
+      case "room.remove_member.request":
         return this.handleRoomRemoveMemberRequest(msg);
-      case "room/set_paused.request":
+      case "room.set_paused.request":
         return this.handleRoomSetPausedRequest(msg);
-      case "room/mark_seen.request":
+      case "room.mark_seen.request":
         return this.handleRoomMarkSeenRequest(msg);
-      case "room/delete.request":
+      case "room.delete.request":
         return this.handleRoomDeleteRequest(msg);
       default:
         return undefined;
@@ -3813,17 +3813,17 @@ export class Session {
   }
 
   private async handleRoomListRequest(
-    msg: Extract<SessionInboundMessage, { type: "room/list.request" }>,
+    msg: Extract<SessionInboundMessage, { type: "room.list.request" }>,
   ): Promise<void> {
     try {
       const rooms = this.requireRooms().listRooms();
       this.emit({
-        type: "room/list.response",
+        type: "room.list.response",
         payload: { requestId: msg.requestId, rooms, error: null },
       });
     } catch (error) {
       this.emit({
-        type: "room/list.response",
+        type: "room.list.response",
         payload: {
           requestId: msg.requestId,
           rooms: [],
@@ -3834,7 +3834,7 @@ export class Session {
   }
 
   private async handleRoomCreateRequest(
-    msg: Extract<SessionInboundMessage, { type: "room/create.request" }>,
+    msg: Extract<SessionInboundMessage, { type: "room.create.request" }>,
   ): Promise<void> {
     try {
       const room = await this.requireRooms().createRoom({
@@ -3843,19 +3843,19 @@ export class Session {
         memberAgentIds: msg.memberAgentIds,
       });
       this.emit({
-        type: "room/create.response",
+        type: "room.create.response",
         payload: { requestId: msg.requestId, room, error: null },
       });
     } catch (error) {
       this.emit({
-        type: "room/create.response",
+        type: "room.create.response",
         payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
       });
     }
   }
 
   private async handleRoomInspectRequest(
-    msg: Extract<SessionInboundMessage, { type: "room/inspect.request" }>,
+    msg: Extract<SessionInboundMessage, { type: "room.inspect.request" }>,
   ): Promise<void> {
     try {
       const room = this.requireRooms().inspectRoom({
@@ -3864,19 +3864,19 @@ export class Session {
         limit: msg.limit,
       });
       this.emit({
-        type: "room/inspect.response",
+        type: "room.inspect.response",
         payload: { requestId: msg.requestId, room, error: null },
       });
     } catch (error) {
       this.emit({
-        type: "room/inspect.response",
+        type: "room.inspect.response",
         payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
       });
     }
   }
 
   private async handleRoomPostRequest(
-    msg: Extract<SessionInboundMessage, { type: "room/post.request" }>,
+    msg: Extract<SessionInboundMessage, { type: "room.post.request" }>,
   ): Promise<void> {
     try {
       const identity = this.promptIdentity(this.accessSession?.promptAuthor());
@@ -3887,7 +3887,7 @@ export class Session {
         poster: { kind: "human", identity },
       });
       this.emit({
-        type: "room/post.response",
+        type: "room.post.response",
         payload: {
           requestId: msg.requestId,
           message: result.message,
@@ -3897,7 +3897,7 @@ export class Session {
       });
     } catch (error) {
       this.emit({
-        type: "room/post.response",
+        type: "room.post.response",
         payload: {
           requestId: msg.requestId,
           message: null,
@@ -3909,7 +3909,7 @@ export class Session {
   }
 
   private async handleRoomAddMemberRequest(
-    msg: Extract<SessionInboundMessage, { type: "room/add_member.request" }>,
+    msg: Extract<SessionInboundMessage, { type: "room.add_member.request" }>,
   ): Promise<void> {
     try {
       const room = await this.requireRooms().addMember({
@@ -3917,19 +3917,19 @@ export class Session {
         agentId: msg.agentId,
       });
       this.emit({
-        type: "room/add_member.response",
+        type: "room.add_member.response",
         payload: { requestId: msg.requestId, room, error: null },
       });
     } catch (error) {
       this.emit({
-        type: "room/add_member.response",
+        type: "room.add_member.response",
         payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
       });
     }
   }
 
   private async handleRoomRemoveMemberRequest(
-    msg: Extract<SessionInboundMessage, { type: "room/remove_member.request" }>,
+    msg: Extract<SessionInboundMessage, { type: "room.remove_member.request" }>,
   ): Promise<void> {
     try {
       const room = await this.requireRooms().removeMember({
@@ -3937,19 +3937,19 @@ export class Session {
         agentId: msg.agentId,
       });
       this.emit({
-        type: "room/remove_member.response",
+        type: "room.remove_member.response",
         payload: { requestId: msg.requestId, room, error: null },
       });
     } catch (error) {
       this.emit({
-        type: "room/remove_member.response",
+        type: "room.remove_member.response",
         payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
       });
     }
   }
 
   private async handleRoomSetPausedRequest(
-    msg: Extract<SessionInboundMessage, { type: "room/set_paused.request" }>,
+    msg: Extract<SessionInboundMessage, { type: "room.set_paused.request" }>,
   ): Promise<void> {
     try {
       const room = await this.requireRooms().setPaused({
@@ -3958,46 +3958,46 @@ export class Session {
         identity: this.promptIdentity(this.accessSession?.promptAuthor()),
       });
       this.emit({
-        type: "room/set_paused.response",
+        type: "room.set_paused.response",
         payload: { requestId: msg.requestId, room, error: null },
       });
     } catch (error) {
       this.emit({
-        type: "room/set_paused.response",
+        type: "room.set_paused.response",
         payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
       });
     }
   }
 
   private async handleRoomMarkSeenRequest(
-    msg: Extract<SessionInboundMessage, { type: "room/mark_seen.request" }>,
+    msg: Extract<SessionInboundMessage, { type: "room.mark_seen.request" }>,
   ): Promise<void> {
     try {
       const room = this.requireRooms().markSeen({ roomId: msg.roomId, seq: msg.seq });
       this.emit({
-        type: "room/mark_seen.response",
+        type: "room.mark_seen.response",
         payload: { requestId: msg.requestId, room, error: null },
       });
     } catch (error) {
       this.emit({
-        type: "room/mark_seen.response",
+        type: "room.mark_seen.response",
         payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
       });
     }
   }
 
   private async handleRoomDeleteRequest(
-    msg: Extract<SessionInboundMessage, { type: "room/delete.request" }>,
+    msg: Extract<SessionInboundMessage, { type: "room.delete.request" }>,
   ): Promise<void> {
     try {
       await this.requireRooms().deleteRoom(msg.roomId);
       this.emit({
-        type: "room/delete.response",
+        type: "room.delete.response",
         payload: { requestId: msg.requestId, roomId: msg.roomId, error: null },
       });
     } catch (error) {
       this.emit({
-        type: "room/delete.response",
+        type: "room.delete.response",
         payload: {
           requestId: msg.requestId,
           roomId: msg.roomId,
