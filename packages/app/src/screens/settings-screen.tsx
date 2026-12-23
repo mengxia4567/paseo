@@ -395,6 +395,7 @@ function GeneralSection({ settings, handleLanguageChange }: GeneralSectionProps)
 }
 
 function PersonalSignOutRow() {
+  const { t } = useTranslation();
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState(false);
   const handleSignOut = useCallback(() => {
@@ -405,9 +406,12 @@ function PersonalSignOutRow() {
       .finally(() => setWorking(false));
   }, []);
   return (
-    <SettingsRow label="Paseo" error={failed ? "暂时无法退出登录，请重试。" : undefined}>
+    <SettingsRow
+      label="Paseo"
+      error={failed ? t("settings.general.personalAccess.signOutFailed") : undefined}
+    >
       <Button variant="secondary" disabled={working} onPress={handleSignOut}>
-        退出登录
+        {t("settings.general.personalAccess.signOut")}
       </Button>
     </SettingsRow>
   );

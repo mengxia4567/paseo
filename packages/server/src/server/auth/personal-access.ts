@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { isIP } from "node:net";
 import { join } from "node:path";
+import type { Logger } from "pino";
 import express, { type Request, type Response } from "express";
 import { compare } from "bcryptjs";
 import { z } from "zod";
@@ -45,6 +46,18 @@ const settingsSchema = z.object({
   }),
 });
 type Settings = z.infer<typeof settingsSchema>;
+
+export type PersonalAccessProxyReview =
+  | "multi_hop"
+  | "ambiguous_forwarded_for"
+  | "invalid_forwarded_for";
+
+export interface PersonalAccessSourceResolution {
+  bucket: string;
+  selectedAddress: string | null;
+  forwardedHops: number;
+  review: PersonalAccessProxyReview | null;
+}
 
 export const personalAccessSchema: SchemaModule = {
   name: "personal_access",
@@ -95,25 +108,161 @@ function safeEqual(left: string, right: string): boolean {
   return leftBytes.length === rightBytes.length && timingSafeEqual(leftBytes, rightBytes);
 }
 
-function sourceBucket(value: string | undefined): string {
-  if (!value) return "unknown";
-  const address = value.split("%")[0];
-  if (isIP(address) === 4) return address;
-  if (isIP(address) !== 6) return "unknown";
-  const host = new URL(`http://[${address}]`).hostname.slice(1, -1);
-  const [start, end] = host.split("::");
+interface ParsedAddress {
+  raw: string;
+  address: string;
+  family: 4 | 6;
+}
+
+function parseAddress(value: string | undefined): ParsedAddress | null {
+  const candidate = value?.trim();
+  if (!candidate || candidate.includes("%")) return null;
+  const family = isIP(candidate);
+  if (family === 4) return { raw: candidate, address: candidate, family: 4 };
+  if (family !== 6) return null;
+  try {
+    // URL canonicalizes IPv6 compression and lower-casing without accepting brackets or ports.
+    const hostname = new URL(`http://[${candidate}]`).hostname;
+    return { raw: candidate, address: hostname.slice(1, -1), family: 6 };
+  } catch {
+    return null;
+  }
+}
+
+function expandIPv6(address: string): number[] | null {
+  const compressed = address.includes("::");
+  const [start = "", end = ""] = address.split("::");
   const left = start ? start.split(":") : [];
   const right = end ? end.split(":") : [];
-  const parts =
-    end === undefined
-      ? left
-      : [...left, ...Array<string>(8 - left.length - right.length).fill("0"), ...right];
-  if (parts.slice(0, 5).every((item) => item === "0") && parts[5] === "ffff") {
-    const high = Number.parseInt(parts[6], 16);
-    const low = Number.parseInt(parts[7], 16);
-    return [high >> 8, high & 255, low >> 8, low & 255].join(".");
+  if (compressed) {
+    if (left.length + right.length >= 8) return null;
+  } else if (left.length !== 8) {
+    return null;
   }
-  return `${parts.slice(0, 4).join(":")}::/64`;
+  const parts = compressed
+    ? [...left, ...Array<string>(8 - left.length - right.length).fill("0"), ...right]
+    : left;
+  const values = parts.map((part) => Number.parseInt(part, 16));
+  return values.every((value) => Number.isInteger(value) && value >= 0 && value <= 0xffff)
+    ? values
+    : null;
+}
+
+function sourceBucket(parsed: ParsedAddress): string {
+  if (parsed.family === 4) return parsed.address;
+  const parts = expandIPv6(parsed.address);
+  if (!parts) return "unknown";
+  if (parts.slice(0, 5).every((part) => part === 0) && parts[5] === 0xffff) {
+    return [parts[6]! >> 8, parts[6]! & 255, parts[7]! >> 8, parts[7]! & 255].join(".");
+  }
+  return `${parts
+    .slice(0, 4)
+    .map((part) => part.toString(16))
+    .join(":")}::/64`;
+}
+
+function forwardedHopCount(forwarded: string | string[] | undefined): number {
+  if (forwarded === undefined) return 0;
+  const value = Array.isArray(forwarded) ? forwarded.join(",") : forwarded;
+  return value
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean).length;
+}
+
+function parseForwardedAddresses(
+  forwarded: string | string[] | undefined,
+):
+  | { addresses: ParsedAddress[] }
+  | { invalid: "ambiguous_forwarded_for" | "invalid_forwarded_for" } {
+  if (forwarded === undefined) return { addresses: [] };
+  let value: string | null;
+  if (Array.isArray(forwarded)) {
+    if (forwarded.length !== 1) return { invalid: "ambiguous_forwarded_for" };
+    value = forwarded[0]!;
+  } else {
+    value = forwarded;
+  }
+  if (value === null || !value.trim()) return { invalid: "ambiguous_forwarded_for" };
+  const addresses: ParsedAddress[] = [];
+  for (const part of value.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) return { invalid: "ambiguous_forwarded_for" };
+    const parsed = parseAddress(trimmed);
+    if (!parsed) return { invalid: "invalid_forwarded_for" };
+    addresses.push(parsed);
+  }
+  return { addresses };
+}
+
+/**
+ * Resolve the rate-limit source for a personal-access request. Forwarded headers are only read
+ * from a trusted immediate peer. Walking from the right skips trusted proxies and selects the
+ * first untrusted address, so a client-supplied left prefix cannot change the real source.
+ */
+export function resolvePersonalAccessSource(input: {
+  peerAddress?: string;
+  forwardedFor?: string | string[];
+  trustProxy: (address: string, index: number) => boolean;
+}): PersonalAccessSourceResolution {
+  const peer = parseAddress(input.peerAddress);
+  if (!peer) {
+    return { bucket: "unknown", selectedAddress: null, forwardedHops: 0, review: null };
+  }
+  const peerBucket = sourceBucket(peer);
+  if (!input.trustProxy(peer.raw, 0)) {
+    return {
+      bucket: peerBucket,
+      selectedAddress: peer.address,
+      forwardedHops: 0,
+      review: null,
+    };
+  }
+
+  const forwarded = parseForwardedAddresses(input.forwardedFor);
+  if ("invalid" in forwarded) {
+    return {
+      bucket: peerBucket,
+      selectedAddress: peer.address,
+      forwardedHops: forwardedHopCount(input.forwardedFor),
+      review: forwarded.invalid,
+    };
+  }
+  if (forwarded.addresses.length === 0) {
+    return {
+      bucket: peerBucket,
+      selectedAddress: peer.address,
+      forwardedHops: 0,
+      review: null,
+    };
+  }
+
+  let candidateIndex = forwarded.addresses.length - 1;
+  let trustIndex = 1;
+  while (
+    candidateIndex >= 0 &&
+    input.trustProxy(forwarded.addresses[candidateIndex]!.raw, trustIndex)
+  ) {
+    candidateIndex -= 1;
+    trustIndex += 1;
+  }
+  if (candidateIndex < 0) {
+    return {
+      bucket: peerBucket,
+      selectedAddress: peer.address,
+      forwardedHops: forwarded.addresses.length,
+      review: "ambiguous_forwarded_for",
+    };
+  }
+
+  const selected = forwarded.addresses[candidateIndex]!;
+  return {
+    bucket: sourceBucket(selected),
+    selectedAddress: selected.address,
+    forwardedHops: forwarded.addresses.length,
+    review:
+      isLoopbackRemoteAddress(peer.address) && forwarded.addresses.length > 1 ? "multi_hop" : null,
+  };
 }
 
 type UpgradeAccess =
@@ -140,6 +289,7 @@ export function createPersonalAccess(input: {
   database: DaemonDatabase;
   passwordStore: DaemonPasswordStore;
   trustProxy: (address: string, index: number) => boolean;
+  logger?: Pick<Logger, "warn">;
 }) {
   const { settings, database } = input;
   const { publicOrigin, web } = settings;
@@ -150,6 +300,7 @@ export function createPersonalAccess(input: {
   if (!publicUrl.port) clientOrigins.add(`${publicOrigin}:443`);
   const version = digest(JSON.stringify([publicOrigin, web.username, web.passwordHash]));
   const watchers = new Map<() => void, string>();
+  const warnedProxyReviews = new Set<PersonalAccessProxyReview>();
   let activeWebChecks = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
 
@@ -164,13 +315,27 @@ export function createPersonalAccess(input: {
   }
 
   function getSource(req: IncomingMessage): string {
-    const peer = req.socket.remoteAddress;
-    const forwarded = req.headers["x-forwarded-for"];
-    // The trusted immediate proxy overwrites this with one verified client address.
-    if (peer && input.trustProxy(peer, 0) && typeof forwarded === "string" && isIP(forwarded)) {
-      return sourceBucket(forwarded);
+    const resolution = resolvePersonalAccessSource({
+      peerAddress: req.socket.remoteAddress,
+      forwardedFor: req.headers["x-forwarded-for"],
+      trustProxy: input.trustProxy,
+    });
+    if (
+      resolution.review &&
+      isLoopbackRemoteAddress(req.socket.remoteAddress) &&
+      !warnedProxyReviews.has(resolution.review)
+    ) {
+      warnedProxyReviews.add(resolution.review);
+      input.logger?.warn(
+        {
+          peer: "loopback",
+          reason: resolution.review,
+          forwardedHops: resolution.forwardedHops,
+        },
+        "Personal access received a multi-hop or ambiguous X-Forwarded-For chain; verify the reverse proxy overwrites it",
+      );
     }
-    return sourceBucket(peer);
+    return resolution.bucket;
   }
 
   function isActivated(): boolean {
@@ -240,7 +405,7 @@ export function createPersonalAccess(input: {
         source,
       );
       const retry = (existing[0]?.attempted_at ?? now) + HOUR - now;
-      if (existing.length >= 3) return { retry };
+      if (existing.length >= 3) return { retry, source };
       const row = sql.get<{ id: number }>(
         "INSERT INTO personal_login_attempts(scope, source, attempted_at) VALUES(?, ?, ?) RETURNING id",
         scope,
@@ -248,12 +413,18 @@ export function createPersonalAccess(input: {
         now,
       );
       if (!row) throw new Error("Could not reserve login attempt");
-      return { id: row.id, remaining: 2 - existing.length, window: retry };
+      return { id: row.id, remaining: 2 - existing.length, window: retry, source };
     });
   }
 
   function release(id: number): void {
     database.write((sql) => sql.run("DELETE FROM personal_login_attempts WHERE id = ?", id));
+  }
+
+  function clearAttempts(scope: "web" | "client", source: string): void {
+    database.write((sql) =>
+      sql.run("DELETE FROM personal_login_attempts WHERE scope = ? AND source = ?", scope, source),
+    );
   }
 
   function rejectWithRetry(res: Response, milliseconds: number): void {
@@ -294,7 +465,11 @@ export function createPersonalAccess(input: {
     const token = randomBytes(32).toString("base64url");
     const now = Date.now();
     database.write((sql) => {
-      sql.run("DELETE FROM personal_login_attempts WHERE id = ?", reservation.id);
+      sql.run(
+        "DELETE FROM personal_login_attempts WHERE scope = ? AND source = ?",
+        "web",
+        reservation.source,
+      );
       sql.run(
         "DELETE FROM personal_login_sessions WHERE expires <= ? OR version <> ?",
         now,
@@ -322,7 +497,11 @@ export function createPersonalAccess(input: {
     if (reservation.id === undefined)
       return { ok: false, throttled: true, retry: reservation.retry };
     const result = await input.passwordStore.verify(password);
-    if (result.ok || result.throttled) release(reservation.id);
+    if (result.ok) clearAttempts("client", reservation.source);
+    else if (result.throttled) release(reservation.id);
+    else if (reservation.remaining === 0) {
+      return { ok: false, throttled: true, retry: reservation.window };
+    }
     return result;
   }
 

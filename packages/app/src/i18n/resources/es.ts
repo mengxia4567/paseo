@@ -518,30 +518,59 @@ export const es: TranslationResources = {
     loading: "Cargando...",
     loadFailed: "No se pudieron cargar los agentes archivados: {{message}}",
     deleteTitle: "Eliminar permanentemente",
-    deleteOne:
+    deleteMessage_one:
       "Eliminar «{{name}}» de este daemon. Se quitan el registro de archivo y el historial, incluidas las sesiones ocultas y los registros de subagentes. Los subagentes separados quedan fuera de esta cascada. Los registros del proyecto, el repositorio Git y las ramas remotas no se modifican. No se puede restaurar.",
-    deleteMany:
+    deleteMessage_other:
       "Eliminar estas {{count}} sesiones archivadas de este daemon. Se quitan los registros de archivo y el historial, incluidas las sesiones ocultas y los registros de subagentes. Los subagentes separados quedan fuera de esta cascada. Los registros del proyecto, el repositorio Git y las ramas remotas no se modifican. No se puede restaurar.",
     deleteConfirm: "Eliminar permanentemente",
     deleteAction: "Eliminar",
     select: "Seleccionar",
     cancelSelect: "Cancelar",
-    selectedCount: "{{count}} seleccionadas",
+    selectedCount_one: "{{count}} seleccionada",
+    selectedCount_other: "{{count}} seleccionadas",
     deleteFailed: "No se pudo eliminar: {{reason}}",
+    cleanupFailed:
+      "Las sesiones archivadas se eliminaron, pero falló la limpieza local: {{reason}}",
   },
   archivedWorkspaces: {
-    deleteMenu: "Delete permanently…",
-    deleteTitle: "Delete “{{name}}” permanently?",
+    deleteMenu: "Eliminar permanentemente…",
+    deleteTitle: "¿Eliminar «{{name}}» permanentemente?",
     deleteMessage_one:
       "Esto solo elimina de este daemon el registro de archivo de «{{name}}» y {{count}} registro de sesión, incluido el historial, las sesiones ocultas y los registros de subagentes. Los registros del proyecto, el repositorio Git y las ramas remotas no se modifican. Los directorios de checkout de worktrees gestionados por Paseo pueden haberse eliminado ya al archivar. Los subagentes separados quedan fuera de esta cascada. Esta acción no se puede deshacer.",
     deleteMessage_other:
       "Esto solo elimina de este daemon el registro de archivo de «{{name}}» y {{count}} registros de sesión, incluido el historial, las sesiones ocultas y los registros de subagentes. Los registros del proyecto, el repositorio Git y las ramas remotas no se modifican. Los directorios de checkout de worktrees gestionados por Paseo pueden haberse eliminado ya al archivar. Los subagentes separados quedan fuera de esta cascada. Esta acción no se puede deshacer.",
     deleteMessageWithoutCount:
       "Esto solo elimina de este daemon el registro de archivo de «{{name}}» y las sesiones archivadas que devuelve el servidor, incluido el historial. El servidor no devolvió un recuento completo; una lista de archivo acotada no es un total exacto. Se incluyen las sesiones ocultas y los registros de subagentes. Los registros del proyecto, el repositorio Git y las ramas remotas no se modifican. Los directorios de checkout de worktrees gestionados por Paseo pueden haberse eliminado ya al archivar. Los subagentes separados quedan fuera de esta cascada. Esta acción no se puede deshacer.",
-    deleteConfirm: "Delete permanently",
-    deleteAction: "Delete",
-    deleteFailed: "Could not delete: {{reason}}",
-    hostUnavailable: "Host is not connected.",
+    deleteConfirm: "Eliminar permanentemente",
+    deleteAction: "Eliminar",
+    deleteFailed: "No se pudo eliminar: {{reason}}",
+    hostUnavailable: "El host no está conectado.",
+    cleanupFailed:
+      "El espacio de trabajo se eliminó, pero falló la limpieza de la vista local: {{reason}}",
+    deleteErrors: {
+      activeAgents_one:
+        "Este espacio de trabajo aún tiene {{count}} sesión activa. Vuelve a archivarla y luego inténtalo de nuevo.",
+      activeAgents_other:
+        "Este espacio de trabajo aún tiene {{count}} sesiones activas. Vuelve a archivarlas y luego inténtalo de nuevo.",
+      activeAgentsUnknown:
+        "Este espacio de trabajo aún tiene sesiones activas. Vuelve a archivarlas y luego inténtalo de nuevo.",
+      partialFailure:
+        "Algunos pasos de la eliminación terminaron, pero la limpieza no se completó. Continúa la limpieza para finalizar de forma segura.",
+      notArchived: "Este espacio de trabajo ya no está archivado. Actualiza la lista.",
+      archiveChanged:
+        "Este espacio de trabajo se restauró o se archivó de nuevo. Actualiza la lista y vuelve a intentarlo.",
+      workspaceNotFound: "Este espacio de trabajo ya no existe en este host.",
+      deletionFailed: "El host no pudo iniciar la eliminación. Inténtalo de nuevo.",
+      generic: "El host no pudo eliminar este espacio de trabajo. Inténtalo de nuevo.",
+      timeout:
+        "El host no confirmó la eliminación a tiempo. Actualiza la lista para comprobar el resultado.",
+      disconnected:
+        "El host se desconectó antes de confirmar la eliminación. Actualiza la lista para comprobar el resultado.",
+      rearchiveAndRetry: "Volver a archivar y reintentar",
+      openActiveSession: "Abrir sesión activa",
+      continueCleanup: "Continuar limpieza",
+      rearchiveUnavailable: "Actualiza el host para volver a archivar sesiones activas.",
+    },
   },
   agentList: {
     fallbackTitle: "Nueva sesión",
@@ -3361,6 +3390,10 @@ export const es: TranslationResources = {
         label: "Configuración",
         description: "Volver a abrir la guía de bienvenida",
         action: "Mostrar",
+      },
+      personalAccess: {
+        signOut: "Cerrar sesión",
+        signOutFailed: "No se pudo cerrar sesión. Inténtalo de nuevo.",
       },
       pluginExecutionBypass: {
         label: "Ejecutar plugins sin preguntar",

@@ -534,6 +534,40 @@ describe("WorkspaceArchiveOperations", () => {
     expect(runs).toBe(1);
   });
 
+  test("deletes different workspaces in parallel while each workspace stays single-flight", async () => {
+    const operations = new WorkspaceArchiveOperations();
+    const gateA = deferred();
+    const startedA = deferred();
+    const gateB = deferred();
+    const startedB = deferred();
+    let runsA = 0;
+    let runsB = 0;
+
+    const firstA = operations.deleteArchived("ws-a", "2026-12-09T00:00:00.000Z", async () => {
+      runsA += 1;
+      startedA.resolve();
+      await gateA.promise;
+    });
+    const firstB = operations.deleteArchived("ws-b", "2026-12-09T00:00:00.000Z", async () => {
+      runsB += 1;
+      startedB.resolve();
+      await gateB.promise;
+    });
+    await Promise.all([startedA.promise, startedB.promise]);
+
+    const duplicateA = operations.deleteArchived("ws-a", "2026-12-09T00:00:00.000Z", async () => {
+      runsA += 1;
+    });
+
+    gateA.resolve();
+    await Promise.all([firstA, duplicateA]);
+    expect(runsA).toBe(1);
+    expect(runsB).toBe(1);
+
+    gateB.resolve();
+    await firstB;
+  });
+
   test("a delete with a different archive stamp runs after the earlier delete", async () => {
     const operations = new WorkspaceArchiveOperations();
     const order: string[] = [];

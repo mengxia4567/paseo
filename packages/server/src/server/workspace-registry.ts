@@ -56,6 +56,14 @@ const PersistedProjectRecordSchema = z.object({
   archivedAt: z.string().nullable(),
 });
 
+export const PersistedWorkspaceDeletionProgressSchema = z.object({
+  requestedArchivedAt: z.string(),
+  startedAt: z.string(),
+  updatedAt: z.string(),
+  phase: z.enum(["deleting_agents", "removing_record"]),
+  remainingAgentIds: z.array(z.string()),
+});
+
 const PersistedWorkspaceRecordSchema = z.object({
   parentWorkspaceId: z.string().optional(),
   workspaceId: z.string(),
@@ -100,6 +108,9 @@ const PersistedWorkspaceRecordSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   archivedAt: z.string().nullable(),
+  // Durable progress for an interrupted permanent delete. Older records omit it; an
+  // unarchived record never keeps it.
+  archivedDeletion: PersistedWorkspaceDeletionProgressSchema.optional(),
   // COMPAT(autoArchivedChangeRequestUrl): added in v0.2.6, remove optional parsing after 2027-01-31.
   // Records the merged change request whose automatic archive was consumed.
   autoArchivedChangeRequestUrl: z
@@ -122,6 +133,9 @@ const PersistedWorkspaceRecordSchema = z.object({
 
 export type PersistedProjectRecord = z.infer<typeof PersistedProjectRecordSchema>;
 export type PersistedWorkspaceRecord = z.infer<typeof PersistedWorkspaceRecordSchema>;
+export type PersistedWorkspaceDeletionProgress = z.infer<
+  typeof PersistedWorkspaceDeletionProgressSchema
+>;
 
 export interface WorkspaceMutation {
   kind: "upsert" | "archive" | "remove";
@@ -208,6 +222,14 @@ export interface WorkspaceRegistry {
     archivedAt: string,
     context?: WorkspaceArchiveContext,
   ): Promise<boolean>;
+  /**
+   * Persist or clear permanent-delete progress without broadcasting an active-workspace update.
+   * The archived workspace record remains the recovery anchor until removal succeeds.
+   */
+  markArchivedDeletion?(
+    workspaceId: string,
+    progress: PersistedWorkspaceDeletionProgress | null,
+  ): Promise<PersistedWorkspaceRecord | null>;
   remove(workspaceId: string): Promise<void>;
   /** Central lifecycle seam for daemon-global workspace observers. */
   subscribeToMutations?(
@@ -718,7 +740,9 @@ export class FileBackedWorkspaceRegistry
     workspaceId: string,
     updater: (record: PersistedWorkspaceRecord) => PersistedWorkspaceRecord,
   ): Promise<PersistedWorkspaceRecord | null> {
-    const workspace = await super.update(workspaceId, updater);
+    const workspace = await super.update(workspaceId, (record) =>
+      normalizeWorkspaceDeletionProgress(updater(record)),
+    );
     if (!workspace) return null;
     if (workspace.archivedAt) {
       this.clearAllDeferredHolds(workspaceId);
@@ -734,6 +758,7 @@ export class FileBackedWorkspaceRegistry
     record: PersistedWorkspaceRecord,
     context?: WorkspaceMutationContext,
   ): Promise<void> {
+    record = normalizeWorkspaceDeletionProgress(record);
     if (context?.publish === false) {
       const token = context.deferToken ?? Symbol("workspace-defer");
       this.acquireDeferredPublication(record.workspaceId, token);
@@ -851,9 +876,10 @@ export class FileBackedWorkspaceRegistry
     const [workspace] = await this.mutateMany((records) => {
       const existing = records.get(workspaceId);
       if (!existing || existing.archivedAt) return [];
+      const { archivedDeletion: _staleDeletion, ...withoutDeletion } = existing;
       return [
         {
-          ...existing,
+          ...withoutDeletion,
           updatedAt: archivedAt,
           archivedAt,
           head: context?.head,
@@ -876,6 +902,23 @@ export class FileBackedWorkspaceRegistry
       this.resolveDeferredWaitersIfSettled(workspaceId);
     }
     return true;
+  }
+
+  async markArchivedDeletion(
+    workspaceId: string,
+    progress: PersistedWorkspaceDeletionProgress | null,
+  ): Promise<PersistedWorkspaceRecord | null> {
+    return this.mutateCache((records) => {
+      const existing = records.get(workspaceId);
+      if (!existing) return null;
+      if (!existing.archivedAt) return existing;
+      const { archivedDeletion: _previous, ...withoutDeletion } = existing;
+      const next = PersistedWorkspaceRecordSchema.parse(
+        progress ? { ...withoutDeletion, archivedDeletion: progress } : withoutDeletion,
+      );
+      records.set(workspaceId, next);
+      return next;
+    });
   }
 
   override async remove(workspaceId: string): Promise<void> {
@@ -1043,4 +1086,12 @@ export function resolveWorkspaceName(input: {
 
 export function resolveWorkspaceDisplayName(record: PersistedWorkspaceRecord): string {
   return resolveWorkspaceName({ title: record.title, derivedDisplayName: record.displayName });
+}
+
+function normalizeWorkspaceDeletionProgress(
+  record: PersistedWorkspaceRecord,
+): PersistedWorkspaceRecord {
+  if (record.archivedAt || record.archivedDeletion === undefined) return record;
+  const { archivedDeletion: _stale, ...withoutDeletion } = record;
+  return withoutDeletion;
 }

@@ -14,6 +14,7 @@ import {
   readSessionOrganization,
   removeOrganizedAgents,
   SESSION_ORGANIZATION_KEY,
+  type SessionOrganization,
 } from "@/workspace-tabs/session-organization";
 import type { WorkspaceRef } from "./use-archived-agents";
 
@@ -41,16 +42,88 @@ function closeDeletedTabs(workspace: WorkspaceRef, deleted: readonly string[]) {
   }
 }
 
-async function removeDeletedMembership(
-  client: DaemonClient,
+export type ArchivedAgentDeleteClient = Pick<
+  DaemonClient,
+  "deleteAgent" | "fetchAgent" | "fetchWorkspace" | "setWorkspaceMetadata"
+> & {
+  fetchAgents?: (options: {
+    includeBackground?: boolean;
+    filter?: {
+      workspaceId?: string;
+      includeArchived?: boolean;
+      includeBackground?: boolean;
+      includeInternal?: boolean;
+    };
+    page?: { limit: number; cursor?: string };
+  }) => Promise<{
+    entries: Array<{ agent: { id: string } }>;
+    pageInfo: { hasMore: boolean; nextCursor: string | null };
+  }>;
+};
+
+function organizedAgentIds(state: SessionOrganization): string[] {
+  const ids = new Set<string>();
+  for (const group of state.groups) {
+    for (const agentId of group.members) ids.add(agentId);
+  }
+  for (const key of state.pinned) {
+    if (key.startsWith("agent:")) ids.add(key.slice("agent:".length));
+  }
+  return [...ids];
+}
+
+async function authoritativeWorkspaceAgentIds(
+  client: ArchivedAgentDeleteClient,
+  workspaceId: string,
+): Promise<Set<string> | null> {
+  if (!client.fetchAgents) return null;
+  try {
+    const ids = new Set<string>();
+    const seenCursors = new Set<string>();
+    let cursor: string | null = null;
+    do {
+      const reply = await client.fetchAgents({
+        includeBackground: true,
+        filter: {
+          workspaceId,
+          includeArchived: true,
+          includeBackground: true,
+          includeInternal: true,
+        },
+        page: { limit: 200, ...(cursor ? { cursor } : {}) },
+      });
+      for (const entry of reply.entries) ids.add(entry.agent.id);
+      const next = reply.pageInfo.hasMore ? reply.pageInfo.nextCursor : null;
+      if (!next || seenCursors.has(next)) break;
+      seenCursors.add(next);
+      cursor = next;
+    } while (cursor);
+    return ids;
+  } catch {
+    return null;
+  }
+}
+
+export async function removeDeletedMembership(
+  client: ArchivedAgentDeleteClient,
   workspaceId: string,
   deleted: readonly string[],
+  options: { scanForGhosts?: boolean } = {},
 ) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const latest = await client.fetchWorkspace(workspaceId);
     const raw = latest?.metadata?.[SESSION_ORGANIZATION_KEY] ?? null;
     const current = readSessionOrganization(raw);
-    const next = removeOrganizedAgents(current, deleted);
+    const authoritative = options.scanForGhosts
+      ? await authoritativeWorkspaceAgentIds(client, workspaceId)
+      : null;
+    const drop = new Set(deleted);
+    if (authoritative) {
+      for (const agentId of organizedAgentIds(current)) {
+        if (!authoritative.has(agentId)) drop.add(agentId);
+      }
+    }
+    const next = removeOrganizedAgents(current, [...drop]);
     if (equal(current, next)) return;
     try {
       await client.setWorkspaceMetadata(
@@ -72,6 +145,90 @@ async function removeDeletedMembership(
   }
 }
 
+export async function deleteArchivedAgentOrConfirmGone(
+  client: Pick<DaemonClient, "deleteAgent" | "fetchAgent">,
+  workspaceId: string,
+  agent: ArchivedAgentDeleteTarget,
+): Promise<void> {
+  try {
+    await client.deleteAgent(agent.id, {
+      expectedArchive: { workspaceId, archivedAt: agent.archivedAt },
+    });
+  } catch (error) {
+    try {
+      if (!(await client.fetchAgent(agent.id))) return;
+    } catch {
+      // Preserve the original delete failure when the confirmation lookup also fails.
+    }
+    throw error;
+  }
+}
+
+function errorMessageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function deleteSelectedArchivedAgents(input: {
+  client: ArchivedAgentDeleteClient;
+  serverId: string;
+  workspaceId: string;
+  agents: readonly ArchivedAgentDeleteTarget[];
+}): Promise<{ deleted: string[]; failures: string[] }> {
+  const deleted: string[] = [];
+  const failures: string[] = [];
+  for (const agent of new Map(input.agents.map((target) => [target.id, target])).values()) {
+    try {
+      await deleteArchivedAgentOrConfirmGone(input.client, input.workspaceId, agent);
+      deleted.push(agent.id);
+      reportArchiveDeletion(`archived-agent:${input.serverId}:${agent.id}`);
+    } catch (error) {
+      failures.push(`${agent.name} — ${errorMessageOf(error)}`);
+    }
+  }
+  return { deleted, failures };
+}
+
+async function cleanupAfterArchivedAgentDeletes(input: {
+  client: ArchivedAgentDeleteClient;
+  serverId: string;
+  workspaceId: string;
+  deleted: readonly string[];
+  organized: boolean;
+  canScanGhosts: boolean;
+  invalidate: () => Promise<unknown>;
+}): Promise<string[]> {
+  const warnings: string[] = [];
+  if (input.deleted.length > 0) {
+    try {
+      closeDeletedTabs({ serverId: input.serverId, workspaceId: input.workspaceId }, input.deleted);
+    } catch (error) {
+      warnings.push(errorMessageOf(error));
+    }
+    try {
+      for (const agentId of input.deleted) {
+        getHostRuntimeStore().forgetDeletedAgent(input.serverId, agentId);
+      }
+    } catch (error) {
+      warnings.push(errorMessageOf(error));
+    }
+  }
+  try {
+    await input.invalidate();
+  } catch (error) {
+    warnings.push(errorMessageOf(error));
+  }
+  if (input.organized && input.deleted.length > 0) {
+    try {
+      await removeDeletedMembership(input.client, input.workspaceId, input.deleted, {
+        scanForGhosts: input.canScanGhosts,
+      });
+    } catch (error) {
+      warnings.push(errorMessageOf(error));
+    }
+  }
+  return warnings;
+}
+
 export function useDeleteArchivedAgents(workspace: WorkspaceRef | null) {
   const { t } = useTranslation();
   const serverId = workspace?.serverId;
@@ -79,6 +236,7 @@ export function useDeleteArchivedAgents(workspace: WorkspaceRef | null) {
   const client = useHostRuntimeClient(serverId ?? "");
   const supported = useHostFeature(serverId, "archivedAgentDeletion");
   const organized = useHostFeature(serverId, "workspaceSessionOrganization");
+  const canScanGhosts = useHostFeature(serverId, "archivedAgentsFilter");
   const queryClient = useQueryClient();
   const toast = useOptionalToast();
   const inFlight = useRef(false);
@@ -101,50 +259,48 @@ export function useDeleteArchivedAgents(workspace: WorkspaceRef | null) {
       const showError = (error: unknown) =>
         toast?.show(
           t("archivedAgents.deleteFailed", {
-            reason: error instanceof Error ? error.message : String(error),
+            reason: errorMessageOf(error),
           }),
           { variant: "error" },
         );
       try {
         const confirmed = await confirmDialog({
           title: t("archivedAgents.deleteTitle"),
-          message:
-            agents.length === 1
-              ? t("archivedAgents.deleteOne", { name: first.name })
-              : t("archivedAgents.deleteMany", { count: agents.length }),
+          message: t("archivedAgents.deleteMessage", {
+            count: agents.length,
+            name: first.name,
+          }),
           confirmLabel: t("archivedAgents.deleteConfirm"),
           cancelLabel: t("common.actions.cancel"),
           destructive: true,
         });
         if (!confirmed) return deleted;
 
-        const failures: string[] = [];
-        for (const agent of new Map(agents.map((target) => [target.id, target])).values()) {
-          try {
-            await client.deleteAgent(agent.id, {
-              expectedArchive: { workspaceId, archivedAt: agent.archivedAt },
-            });
-            deleted.push(agent.id);
-            reportArchiveDeletion(`archived-agent:${serverId}:${agent.id}`);
-          } catch (error) {
-            failures.push(
-              `${agent.name} — ${error instanceof Error ? error.message : String(error)}`,
-            );
-          }
-        }
-
-        if (failures.length > 0) showError(failures.join("\n"));
-        if (deleted.length > 0) {
-          closeDeletedTabs({ serverId, workspaceId }, deleted);
-          for (const agentId of deleted) {
-            getHostRuntimeStore().forgetDeletedAgent(serverId, agentId);
-          }
-        }
-        await queryClient.invalidateQueries({
-          queryKey: ["latestArchivedAgents", serverId, workspaceId],
+        const result = await deleteSelectedArchivedAgents({
+          client,
+          serverId,
+          workspaceId,
+          agents,
         });
-        if (organized && deleted.length > 0) {
-          await removeDeletedMembership(client, workspaceId, deleted);
+        deleted.push(...result.deleted);
+        const { failures } = result;
+        if (failures.length > 0) showError(failures.join("\n"));
+        const cleanupWarnings = await cleanupAfterArchivedAgentDeletes({
+          client,
+          serverId,
+          workspaceId,
+          deleted,
+          organized,
+          canScanGhosts,
+          invalidate: () =>
+            queryClient.invalidateQueries({
+              queryKey: ["latestArchivedAgents", serverId, workspaceId],
+            }),
+        });
+        if (cleanupWarnings.length > 0) {
+          toast?.show(t("archivedAgents.cleanupFailed", { reason: cleanupWarnings.join("; ") }), {
+            variant: "warning",
+          });
         }
       } catch (error) {
         showError(error);
@@ -154,7 +310,7 @@ export function useDeleteArchivedAgents(workspace: WorkspaceRef | null) {
       }
       return deleted;
     },
-    [client, organized, queryClient, serverId, supported, t, toast, workspaceId],
+    [canScanGhosts, client, organized, queryClient, serverId, supported, t, toast, workspaceId],
   );
   return { supported, pending, remove };
 }

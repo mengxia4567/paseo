@@ -510,16 +510,18 @@ export const en = {
     loading: "Loading...",
     loadFailed: "Could not load archived agents: {{message}}",
     deleteTitle: "Delete permanently",
-    deleteOne:
+    deleteMessage_one:
       "Delete “{{name}}” from this daemon. This removes the archive record and conversation history, including hidden sessions and subagent records. Detached subagents are outside this cascade. Project records, the Git repository, and remote branches are unaffected. This cannot be restored.",
-    deleteMany:
+    deleteMessage_other:
       "Delete these {{count}} archived sessions from this daemon. This removes the archive records and conversation history, including hidden sessions and subagent records. Detached subagents are outside this cascade. Project records, the Git repository, and remote branches are unaffected. This cannot be restored.",
     deleteConfirm: "Delete permanently",
     deleteAction: "Delete",
     select: "Select",
     cancelSelect: "Cancel",
-    selectedCount: "{{count}} selected",
+    selectedCount_one: "{{count}} selected",
+    selectedCount_other: "{{count}} selected",
     deleteFailed: "Could not delete: {{reason}}",
+    cleanupFailed: "The archived sessions were deleted, but local cleanup failed: {{reason}}",
   },
   archivedWorkspaces: {
     deleteMenu: "Delete permanently…",
@@ -534,6 +536,31 @@ export const en = {
     deleteAction: "Delete",
     deleteFailed: "Could not delete: {{reason}}",
     hostUnavailable: "Host is not connected.",
+    cleanupFailed: "The workspace was deleted, but local view cleanup failed: {{reason}}",
+    deleteErrors: {
+      activeAgents_one:
+        "This workspace still has {{count}} active session. Re-archive it, then try again.",
+      activeAgents_other:
+        "This workspace still has {{count}} active sessions. Re-archive them, then try again.",
+      activeAgentsUnknown:
+        "This workspace still has active sessions. Re-archive them, then try again.",
+      partialFailure:
+        "Some deletion steps finished, but cleanup did not complete. Continue cleanup to finish safely.",
+      notArchived: "This workspace is no longer archived. Refresh the list.",
+      archiveChanged:
+        "This workspace was restored or archived again. Refresh the list, then try again.",
+      workspaceNotFound: "This workspace is already gone from this host.",
+      deletionFailed: "The host could not start the deletion. Try again.",
+      generic: "The host could not delete this workspace. Try again.",
+      timeout:
+        "The host did not confirm the deletion in time. Refresh the list to check the result.",
+      disconnected:
+        "The host disconnected before confirming the deletion. Refresh the list to check the result.",
+      rearchiveAndRetry: "Re-archive and retry",
+      openActiveSession: "Open active session",
+      continueCleanup: "Continue cleanup",
+      rearchiveUnavailable: "Update the host to re-archive active sessions.",
+    },
   },
   agentList: {
     fallbackTitle: "New session",
@@ -3489,6 +3516,10 @@ export const en = {
         description: "Run the welcome guide again",
         action: "Show",
       },
+      personalAccess: {
+        signOut: "Sign out",
+        signOutFailed: "Couldn't sign out. Try again.",
+      },
       pluginExecutionBypass: {
         label: "Run plugins without asking",
         description:
@@ -4510,6 +4541,9 @@ type ProjectConfirmationPluralKey =
 type DeviceCountPluralKey = `deviceCount_${PluralCategory}`;
 type LabelDeletePluralKey = `deleteMessage_${PluralCategory}`;
 type ArchivedWorkspaceDeletePluralKey = `deleteMessage_${PluralCategory}`;
+type ArchivedWorkspaceDeleteErrorPluralKey = `activeAgents_${PluralCategory}`;
+type ArchivedAgentDeletePluralKey = `deleteMessage_${PluralCategory}`;
+type ArchivedAgentSelectedPluralKey = `selectedCount_${PluralCategory}`;
 type ProjectSuggestionsPluralKey = `addSelected_${PluralCategory}`;
 
 // i18next plural categories differ by locale, so locale catalogs may add the
@@ -4542,8 +4576,14 @@ export type TranslationResources = TranslationResourcesBase & {
     manage: TranslationResourcesBase["workspaceLabels"]["manage"] &
       Partial<Record<LabelDeletePluralKey, string>>;
   };
+  archivedAgents: TranslationResourcesBase["archivedAgents"] &
+    Partial<Record<ArchivedAgentDeletePluralKey, string>> &
+    Partial<Record<ArchivedAgentSelectedPluralKey, string>>;
   archivedWorkspaces: TranslationResourcesBase["archivedWorkspaces"] &
-    Partial<Record<ArchivedWorkspaceDeletePluralKey, string>>;
+    Partial<Record<ArchivedWorkspaceDeletePluralKey, string>> & {
+      deleteErrors: TranslationResourcesBase["archivedWorkspaces"]["deleteErrors"] &
+        Partial<Record<ArchivedWorkspaceDeleteErrorPluralKey, string>>;
+    };
   onboarding: TranslationResourcesBase["onboarding"] & {
     setup: TranslationResourcesBase["onboarding"]["setup"] & {
       steps: TranslationResourcesBase["onboarding"]["setup"]["steps"] & {

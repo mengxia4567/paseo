@@ -519,30 +519,59 @@ export const fr: TranslationResources = {
     loading: "Chargement...",
     loadFailed: "Impossible de charger les agents archivés : {{message}}",
     deleteTitle: "Supprimer définitivement",
-    deleteOne:
+    deleteMessage_one:
       "Supprimer « {{name}} » de ce daemon. L’enregistrement d’archive et l’historique sont retirés, y compris les sessions masquées et les enregistrements de sous-agents. Les sous-agents détachés sont hors de cette cascade. Les enregistrements de projet, le dépôt Git et les branches distantes ne sont pas modifiés. Cette action est irréversible.",
-    deleteMany:
+    deleteMessage_other:
       "Supprimer ces {{count}} sessions archivées de ce daemon. Les enregistrements d’archive et l’historique sont retirés, y compris les sessions masquées et les enregistrements de sous-agents. Les sous-agents détachés sont hors de cette cascade. Les enregistrements de projet, le dépôt Git et les branches distantes ne sont pas modifiés. Cette action est irréversible.",
     deleteConfirm: "Supprimer définitivement",
     deleteAction: "Supprimer",
     select: "Sélectionner",
     cancelSelect: "Annuler",
-    selectedCount: "{{count}} sélectionnées",
+    selectedCount_one: "{{count}} sélectionnée",
+    selectedCount_other: "{{count}} sélectionnées",
     deleteFailed: "Impossible de supprimer : {{reason}}",
+    cleanupFailed:
+      "Les sessions archivées ont été supprimées, mais le nettoyage local a échoué : {{reason}}",
   },
   archivedWorkspaces: {
-    deleteMenu: "Delete permanently…",
-    deleteTitle: "Delete “{{name}}” permanently?",
+    deleteMenu: "Supprimer définitivement…",
+    deleteTitle: "Supprimer définitivement « {{name}} » ?",
     deleteMessage_one:
       "Cette action supprime uniquement de ce daemon l’enregistrement d’archive de « {{name}} » et {{count}} enregistrement de session, y compris l’historique, les sessions masquées et les enregistrements de sous-agents. Les enregistrements de projet, le dépôt Git et les branches distantes ne sont pas modifiés. Les répertoires de checkout des worktrees gérés par Paseo peuvent déjà avoir été supprimés à l’archivage. Les sous-agents détachés sont hors de cette cascade. Cette action est irréversible.",
     deleteMessage_other:
       "Cette action supprime uniquement de ce daemon l’enregistrement d’archive de « {{name}} » et {{count}} enregistrements de session, y compris l’historique, les sessions masquées et les enregistrements de sous-agents. Les enregistrements de projet, le dépôt Git et les branches distantes ne sont pas modifiés. Les répertoires de checkout des worktrees gérés par Paseo peuvent déjà avoir été supprimés à l’archivage. Les sous-agents détachés sont hors de cette cascade. Cette action est irréversible.",
     deleteMessageWithoutCount:
       "Cette action supprime uniquement de ce daemon l’enregistrement d’archive de « {{name}} » et les sessions archivées renvoyées par le serveur, y compris l’historique. Le serveur n’a pas renvoyé de décompte complet ; une liste d’archive bornée n’est pas un total exact. Les sessions masquées et les enregistrements de sous-agents sont inclus. Les enregistrements de projet, le dépôt Git et les branches distantes ne sont pas modifiés. Les répertoires de checkout des worktrees gérés par Paseo peuvent déjà avoir été supprimés à l’archivage. Les sous-agents détachés sont hors de cette cascade. Cette action est irréversible.",
-    deleteConfirm: "Delete permanently",
-    deleteAction: "Delete",
-    deleteFailed: "Could not delete: {{reason}}",
-    hostUnavailable: "Host is not connected.",
+    deleteConfirm: "Supprimer définitivement",
+    deleteAction: "Supprimer",
+    deleteFailed: "Impossible de supprimer : {{reason}}",
+    hostUnavailable: "L’hôte n’est pas connecté.",
+    cleanupFailed:
+      "L’espace de travail a été supprimé, mais le nettoyage de l’affichage local a échoué : {{reason}}",
+    deleteErrors: {
+      activeAgents_one:
+        "Cet espace de travail contient encore {{count}} session active. Réarchivez-la, puis réessayez.",
+      activeAgents_other:
+        "Cet espace de travail contient encore {{count}} sessions actives. Réarchivez-les, puis réessayez.",
+      activeAgentsUnknown:
+        "Cet espace de travail contient encore des sessions actives. Réarchivez-les, puis réessayez.",
+      partialFailure:
+        "Certaines étapes de suppression sont terminées, mais le nettoyage n’est pas achevé. Continuez le nettoyage pour terminer en toute sécurité.",
+      notArchived: "Cet espace de travail n’est plus archivé. Actualisez la liste.",
+      archiveChanged:
+        "Cet espace de travail a été restauré ou archivé de nouveau. Actualisez la liste, puis réessayez.",
+      workspaceNotFound: "Cet espace de travail n’existe plus sur cet hôte.",
+      deletionFailed: "L’hôte n’a pas pu démarrer la suppression. Réessayez.",
+      generic: "L’hôte n’a pas pu supprimer cet espace de travail. Réessayez.",
+      timeout:
+        "L’hôte n’a pas confirmé la suppression à temps. Actualisez la liste pour vérifier le résultat.",
+      disconnected:
+        "L’hôte s’est déconnecté avant de confirmer la suppression. Actualisez la liste pour vérifier le résultat.",
+      rearchiveAndRetry: "Réarchiver et réessayer",
+      openActiveSession: "Ouvrir la session active",
+      continueCleanup: "Continuer le nettoyage",
+      rearchiveUnavailable: "Mettez à jour l’hôte pour réarchiver les sessions actives.",
+    },
   },
   agentList: {
     fallbackTitle: "Nouvelle session",
@@ -3427,6 +3456,10 @@ export const fr: TranslationResources = {
         label: "Configuration",
         description: "Rouvrir le guide de bienvenue",
         action: "Afficher",
+      },
+      personalAccess: {
+        signOut: "Se déconnecter",
+        signOutFailed: "Impossible de se déconnecter. Réessayez.",
       },
       pluginExecutionBypass: {
         label: "Exécuter les plugins sans demander",
