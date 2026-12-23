@@ -22,6 +22,7 @@ import {
   selectExplorerSidebarPaneId,
 } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
+import { closeWorkspaceAgentSession } from "@/workspace-tabs/close";
 import {
   addAgentToSessionGroup,
   dissolveSessionGroup,
@@ -173,6 +174,13 @@ export function useSessionOrganization(serverId: string, workspaceId: string) {
     },
     [client],
   );
+  const closeAgent = useCallback(
+    (agentId: string) => {
+      if (!workspaceKey) return Promise.resolve(false);
+      return closeWorkspaceAgentSession(workspaceKey, agentId);
+    },
+    [workspaceKey],
+  );
 
   const openAgent = useCallback(
     (agentId: string, paneId?: string) => {
@@ -270,6 +278,7 @@ export function useSessionOrganization(serverId: string, workspaceId: string) {
     dissolveGroup,
     addToGroup,
     renameAgent,
+    closeAgent,
   };
 }
 

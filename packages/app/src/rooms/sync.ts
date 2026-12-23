@@ -19,19 +19,28 @@ import {
   storeRoomDetail,
   storeRoomMembers,
   storeRoomMessage,
+  storeRoomActivity,
   storeRoomSummary,
 } from "./store";
 import { isRemovedRoomError, localizeRoomError } from "./errors";
 import { deliverRoomMentionNotification } from "./notifications";
 import { isActivelyViewingRoom } from "./viewing";
 
-const ROOM_EVENTS: SessionEventSubscription[] = [
+const BASE_ROOM_EVENTS: SessionEventSubscription[] = [
   "room.updated",
   "room.message",
   "room.members_updated",
   "room.mention",
   "room.deleted",
 ];
+
+function roomEventSubscriptions(client: DaemonClient): SessionEventSubscription[] {
+  // COMPAT(roomsStreaming): old daemons reject unknown subscription names; only ask when the
+  // host advertises streaming.
+  return client.supportsRoomsStreaming()
+    ? [...BASE_ROOM_EVENTS, "room.activity"]
+    : [...BASE_ROOM_EVENTS];
+}
 
 export const ROOM_MESSAGE_PAGE_SIZE = 40;
 export const ROOM_LIST_PAGE_SIZE = 25;
@@ -113,7 +122,7 @@ export function mountRoomsSync(input: {
     eventRelease?.();
     eventRelease = null;
     if (!client.supportsRooms()) return;
-    const observation = client.observeEvents(ROOM_EVENTS);
+    const observation = client.observeEvents(roomEventSubscriptions(client));
     observation.subscribe({
       snapshot: () => {},
       update: (message) => {
@@ -135,6 +144,10 @@ export function mountRoomsSync(input: {
                 return room;
               });
           }
+          return;
+        }
+        if (message.type === "room.activity") {
+          storeRoomActivity(serverId, message.payload);
           return;
         }
         if (message.type === "room.members_updated") {

@@ -837,13 +837,26 @@ export interface PaseoRoomActions {
   create(input: {
     name: string;
     purpose?: string | null;
+    description?: string | null;
     memberAgentIds?: string[];
+    dispatch?: {
+      profileId?: string;
+      workspaceId?: string;
+      cwd?: string;
+      title?: string;
+    };
   }): Promise<RoomDetail>;
   inspect(input: {
     roomId: string;
     beforeSeq?: number;
     limit?: number;
   }): Promise<RoomDetail | null>;
+  update(input: {
+    roomId: string;
+    name?: string;
+    description?: string | null;
+    expectedRevision?: number;
+  }): Promise<RoomSummary>;
   post(input: {
     roomId: string;
     text: string;
@@ -1090,6 +1103,7 @@ export function createPaseoApi(
       list: () => daemonClient.listRooms(),
       create: (input) => daemonClient.createRoom(input),
       inspect: (input) => daemonClient.inspectRoom(input),
+      update: (input) => daemonClient.updateRoom(input),
       post: (input) => daemonClient.postRoomMessage(input),
       addMember: (input) => daemonClient.addRoomMember(input),
       removeMember: (input) => daemonClient.removeRoomMember(input),

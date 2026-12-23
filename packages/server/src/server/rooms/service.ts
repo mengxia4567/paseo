@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
-import type { RoomDetail, RoomMessage, RoomSummary } from "@getpaseo/protocol/rooms/types";
+import type {
+  RoomActivity,
+  RoomDetail,
+  RoomMember,
+  RoomMessage,
+  RoomSummary,
+} from "@getpaseo/protocol/rooms/types";
 import type { Logger } from "pino";
-import type { AgentManager } from "../agent/agent-manager.js";
+import type { AgentManager, AgentManagerEvent } from "../agent/agent-manager.js";
 import {
   toQueuedSenderFromIdentity,
   type AgentMessageDelivery,
@@ -12,12 +18,13 @@ import type { DaemonDatabase } from "../database/index.js";
 import { evaluateRoomAgentEligibility } from "./eligibility.js";
 import { isRoomAgentRemovalError, RoomError } from "./errors.js";
 import { createSqliteRoomStore } from "./internal/sqlite-store.js";
-import { parseRoomMentions } from "./mentions.js";
+import { parseRoomMentions, type ParsedRoomMentions } from "./mentions.js";
 import type { RoomListPage, RoomStore } from "./store.js";
 import type {
   RoomDeliveryProvenance,
   RoomDeliveryRecord,
   RoomEvent,
+  RoomMemberRecord,
   RoomPoster,
   RoomRecord,
   RoomUnreadBatch,
@@ -33,9 +40,18 @@ const IDEMPOTENCY_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 export interface RoomServiceOptions {
   store: RoomStore;
-  agentManager: Pick<AgentManager, "getAgent">;
+  agentManager: Pick<AgentManager, "getAgent"> & Partial<Pick<AgentManager, "subscribe">>;
   agentStorage: Pick<AgentStorage, "get">;
   delivery: () => Pick<AgentMessageDelivery, "enqueue" | "withdraw">;
+  createRoomDispatcher?: (input: {
+    roomId: string;
+    roomName: string;
+    workspaceId: string;
+    cwd?: string;
+    profileId?: string;
+    title?: string;
+  }) => Promise<{ agentId: string; title: string } | null>;
+  archiveRoomDispatcher?: (agentId: string) => Promise<void>;
   logger: Logger;
   now?: () => string;
   createRoomId?: () => string;
@@ -54,6 +70,29 @@ export interface CreateRoomServiceOptions extends Omit<RoomServiceOptions, "stor
 interface RoomActor {
   readonly agentId: string;
   readonly title: string;
+  readonly workspaceId?: string;
+  readonly cwd?: string;
+  readonly role?: string;
+}
+
+interface ActiveRoomTurn {
+  roomId: string;
+  agentId: string;
+  handle: string;
+  title: string;
+  deliveryId: string;
+  replyToSeq: number;
+  turnId?: string;
+  text: string;
+  committed: boolean;
+  updatedAt: string;
+}
+
+interface PendingRoomDeliveryRef {
+  roomId: string;
+  agentId: string;
+  deliveryId: string;
+  replyToSeq: number;
 }
 
 interface DeliveryLaneOutcome {
@@ -81,6 +120,8 @@ export class RoomService {
   private readonly agentManager: RoomServiceOptions["agentManager"];
   private readonly agentStorage: RoomServiceOptions["agentStorage"];
   private readonly getDelivery: RoomServiceOptions["delivery"];
+  private readonly createRoomDispatcher: RoomServiceOptions["createRoomDispatcher"];
+  private readonly archiveRoomDispatcher: RoomServiceOptions["archiveRoomDispatcher"];
   private readonly logger: Logger;
   private readonly now: () => string;
   private readonly createRoomId: () => string;
@@ -94,6 +135,11 @@ export class RoomService {
   private readonly roomLanes = new Map<string, Promise<void>>();
   private readonly deliveryAttempts = new Map<string, number>();
   private readonly withdrawalRetries = new Map<string, WithdrawalRetry>();
+  private readonly pendingDeliveryRefs = new Map<string, PendingRoomDeliveryRef>();
+  private readonly activeTurns = new Map<string, ActiveRoomTurn>();
+  private readonly activeTurnsByRoom = new Map<string, Map<string, ActiveRoomTurn>>();
+  private unsubscribeAgentEvents: (() => void) | null = null;
+  private dispatchFlushTimer: ReturnType<typeof setTimeout> | null = null;
   private retrySweep: Promise<void> | null = null;
   private retryTimer: ReturnType<typeof setInterval> | null = null;
   private maintenanceTimer: ReturnType<typeof setInterval> | null = null;
@@ -104,6 +150,8 @@ export class RoomService {
     this.agentManager = options.agentManager;
     this.agentStorage = options.agentStorage;
     this.getDelivery = options.delivery;
+    this.createRoomDispatcher = options.createRoomDispatcher;
+    this.archiveRoomDispatcher = options.archiveRoomDispatcher;
     this.logger = options.logger;
     this.now = options.now ?? (() => new Date().toISOString());
     this.createRoomId = options.createRoomId ?? (() => `room_${randomUUID()}`);
@@ -113,6 +161,11 @@ export class RoomService {
     this.retryMaxDelayMs = options.retryMaxDelayMs ?? DEFAULT_RETRY_MAX_DELAY_MS;
     this.retryPollIntervalMs = options.retryPollIntervalMs ?? DEFAULT_RETRY_POLL_INTERVAL_MS;
     this.maintenanceIntervalMs = options.maintenanceIntervalMs ?? DEFAULT_MAINTENANCE_INTERVAL_MS;
+    if (this.agentManager.subscribe) {
+      this.unsubscribeAgentEvents = this.agentManager.subscribe((event) => {
+        this.handleAgentManagerEvent(event);
+      });
+    }
   }
 
   subscribe(listener: (event: RoomEvent) => void): () => void {
@@ -137,24 +190,72 @@ export class RoomService {
   async createRoom(input: {
     name: string;
     purpose?: string | null;
+    description?: string | null;
     memberAgentIds?: readonly string[];
+    dispatch?: {
+      profileId?: string;
+      workspaceId?: string;
+      cwd?: string;
+      title?: string;
+    };
   }): Promise<RoomDetail> {
     const name = input.name.trim();
     if (!name) throw new RoomError("invalid_input", "Room name cannot be empty");
-    const purpose = input.purpose?.trim() ? input.purpose.trim() : null;
+    if (this.store.listRooms().some((room) => room.name === name)) {
+      throw new RoomError("room_name_conflict", `Room name already exists: ${name}`);
+    }
+    const description =
+      input.description?.trim() || (input.purpose?.trim() ? input.purpose.trim() : null);
+    const purpose = input.purpose?.trim() || description;
     const uniqueAgentIds = [...new Set(input.memberAgentIds ?? [])];
     const actors = await Promise.all(
       uniqueAgentIds.map((agentId) => this.resolveEligibleAgent(agentId)),
     );
     const createdAt = this.now();
-    const created = this.store.createRoom({
-      id: this.createRoomId(),
-      name,
-      purpose,
-      members: actors.map((actor) => ({ agentId: actor.agentId, title: actor.title })),
-      createdAt,
-      creationMessageId: this.createMessageId(),
-    });
+    const roomId = this.createRoomId();
+    let dispatchActor: RoomActor | null = null;
+    if (input.dispatch) {
+      dispatchActor = await this.createDispatcherForRoom({
+        roomId,
+        roomName: name,
+        preferredWorkspaceId: input.dispatch.workspaceId,
+        preferredCwd: input.dispatch.cwd,
+        profileId: input.dispatch.profileId,
+        title: input.dispatch.title,
+        fallbackActors: actors,
+      });
+    }
+    const members = dispatchActor ? [dispatchActor, ...actors] : actors;
+    let created: ReturnType<RoomStore["createRoom"]>;
+    try {
+      created = this.store.createRoom({
+        id: roomId,
+        name,
+        purpose,
+        description,
+        descriptionUpdatedAt: description ? createdAt : null,
+        descriptionUpdatedBy: description ? "human" : null,
+        members: members.map((actor) => ({
+          agentId: actor.agentId,
+          title: actor.title,
+          role: actor.role ?? "member",
+        })),
+        dispatchAnalysisAgentIds:
+          dispatchActor && actors.length > 0 ? actors.map((actor) => actor.agentId) : [],
+        createdAt,
+        creationMessageId: this.createMessageId(),
+      });
+    } catch (error) {
+      if (dispatchActor && this.archiveRoomDispatcher) {
+        await this.archiveRoomDispatcher(dispatchActor.agentId).catch((archiveError) =>
+          this.logger.warn(
+            { err: archiveError, roomId, agentId: dispatchActor?.agentId },
+            "Failed to archive orphan room dispatcher",
+          ),
+        );
+      }
+      throw error;
+    }
     this.emit({ type: "room.updated", payload: { room: detailSummary(created.detail) } });
     this.emit({
       type: "room.message",
@@ -164,13 +265,17 @@ export class RoomService {
         room: detailSummary(created.detail),
       },
     });
+    if (created.detail.members.some((member) => member.role === "dispatch")) {
+      this.scheduleDispatchFlush();
+    }
     return created.detail;
   }
 
   inspectRoom(input: { roomId: string; beforeSeq?: number; limit?: number }): RoomDetail {
     const detail = this.store.inspectRoom(input);
     if (!detail) throw new RoomError("room_not_found", `Room not found: ${input.roomId}`);
-    return detail;
+    const activities = this.listRoomActivities(input.roomId);
+    return activities.length > 0 ? { ...detail, activities } : detail;
   }
 
   async postRoomMessage(input: {
@@ -189,41 +294,13 @@ export class RoomService {
         throw new RoomError("room_not_found", `Room not found: ${input.roomId}`);
       }
 
-      let author: Parameters<RoomStore["postRoomMessage"]>[0]["author"];
-      if (input.poster.kind === "agent") {
-        const posterAgentId = input.poster.agentId;
-        const member = members.find((candidate) => candidate.agentId === posterAgentId);
-        if (!member) {
-          throw new RoomError(
-            "not_member",
-            `Agent ${posterAgentId} is not a member of room ${input.roomId}`,
-          );
-        }
-        await this.resolveEligibleAgent(posterAgentId);
-        author = {
-          kind: "agent",
-          agentId: member.agentId,
-          handle: member.handle,
-          title: member.title,
-        };
-      } else {
-        author = { kind: "human" };
-      }
-
+      const { author, activeTurn } = await this.resolveRoomPoster(
+        input.roomId,
+        input.poster,
+        members,
+      );
       const mentions = parseRoomMentions(input.text, members);
-      const mentionedAgentIds = new Set(mentions.memberAgentIds);
-      if (mentions.all) {
-        for (const member of members) mentionedAgentIds.add(member.agentId);
-      }
-      let targetAgentIds: string[];
-      if (input.poster.kind === "human") {
-        targetAgentIds = mentions.explicit
-          ? [...mentionedAgentIds]
-          : members.map((member) => member.agentId);
-      } else {
-        mentionedAgentIds.delete(input.poster.agentId);
-        targetAgentIds = [...mentionedAgentIds];
-      }
+      const targetAgentIds = resolveRoomTargetAgentIds(members, input.poster, mentions);
 
       const posted = this.store.postRoomMessage({
         roomId: input.roomId,
@@ -233,6 +310,9 @@ export class RoomService {
         ...(input.clientMessageId !== undefined ? { clientMessageId: input.clientMessageId } : {}),
         humanMentioned: input.poster.kind === "agent" && mentions.human,
         targetAgentIds,
+        ...(activeTurn
+          ? { replyToSeq: activeTurn.replyToSeq, deliveryId: activeTurn.deliveryId }
+          : {}),
         createdAt: this.now(),
       });
       if (!posted) {
@@ -246,6 +326,11 @@ export class RoomService {
         type: "room.message",
         payload: { roomId: input.roomId, message: posted.message, room: posted.room },
       });
+      if (activeTurn) {
+        activeTurn.committed = true;
+        this.emitRoomActivity(activeTurn, "done", { messageId: posted.message.id });
+        this.clearActiveTurn(activeTurn.agentId, activeTurn);
+      }
       if (input.poster.kind === "agent" && mentions.human) {
         this.emit({
           type: "room.mention",
@@ -269,31 +354,90 @@ export class RoomService {
     return { message: committed.posted.message, room: committed.posted.room };
   }
 
+  private async resolveRoomPoster(
+    roomId: string,
+    poster: RoomPoster,
+    members: readonly RoomMemberRecord[],
+  ): Promise<{
+    author: Parameters<RoomStore["postRoomMessage"]>[0]["author"];
+    activeTurn?: ActiveRoomTurn;
+  }> {
+    if (poster.kind === "human") {
+      return { author: { kind: "human" } };
+    }
+    const member = members.find((candidate) => candidate.agentId === poster.agentId);
+    if (!member) {
+      throw new RoomError(
+        "not_member",
+        `Agent ${poster.agentId} is not a member of room ${roomId}`,
+      );
+    }
+    await this.resolveEligibleAgent(poster.agentId);
+    const candidate = this.activeTurns.get(poster.agentId);
+    return {
+      author: {
+        kind: "agent",
+        agentId: member.agentId,
+        handle: member.handle,
+        title: member.title,
+      },
+      ...(candidate?.roomId === roomId ? { activeTurn: candidate } : {}),
+    };
+  }
+
   async addMember(input: { roomId: string; agentId: string }): Promise<RoomSummary> {
     return this.runInRoomLane(input.roomId, async () => {
-      if (this.store.listMembers(input.roomId) === null) {
+      const room = this.store.getRoom(input.roomId);
+      const members = this.store.listMembers(input.roomId);
+      if (!room || members === null) {
         throw new RoomError("room_not_found", `Room not found: ${input.roomId}`);
       }
+      if (members.some((member) => member.agentId === input.agentId)) {
+        const existing = this.store.getRoomSummary(input.roomId);
+        if (!existing) throw new RoomError("room_not_found", `Room not found: ${input.roomId}`);
+        return existing;
+      }
       const actor = await this.resolveEligibleAgent(input.agentId);
+      if (!members.some((member) => member.role === "dispatch")) {
+        try {
+          const dispatchActor = await this.createDispatcherForRoom({
+            roomId: input.roomId,
+            roomName: room.name,
+            fallbackActors: [actor],
+          });
+          if (dispatchActor) {
+            const dispatchResult = this.store.addMember({
+              roomId: input.roomId,
+              agentId: dispatchActor.agentId,
+              title: dispatchActor.title,
+              role: "dispatch",
+              messageId: this.createMessageId(),
+              createdAt: this.now(),
+            });
+            if (dispatchResult?.changed) this.emitMemberChange(input.roomId, dispatchResult);
+          }
+        } catch (error) {
+          this.logger.warn(
+            { err: error, roomId: input.roomId, agentId: input.agentId },
+            "Failed to create room dispatcher while adding member",
+          );
+        }
+      }
+      const hasDispatch = (this.store.listMembers(input.roomId) ?? []).some(
+        (member) => member.role === "dispatch",
+      );
       const result = this.store.addMember({
         roomId: input.roomId,
         agentId: actor.agentId,
         title: actor.title,
+        enqueueDispatchAnalysis: hasDispatch,
         messageId: this.createMessageId(),
         createdAt: this.now(),
       });
       if (!result) throw new RoomError("room_not_found", `Room not found: ${input.roomId}`);
       if (result.changed) {
-        this.emit({
-          type: "room.members_updated",
-          payload: { roomId: input.roomId, members: result.members, room: result.room },
-        });
-        if (result.message) {
-          this.emit({
-            type: "room.message",
-            payload: { roomId: input.roomId, message: result.message, room: result.room },
-          });
-        }
+        this.emitMemberChange(input.roomId, result);
+        if (result.addedAgentIds?.length) this.scheduleDispatchFlush();
       }
       return result.room;
     });
@@ -316,18 +460,21 @@ export class RoomService {
         createdAt: this.now(),
       });
       if (!result) throw new RoomError("room_not_found", `Room not found: ${input.roomId}`);
-      await this.withdrawPendingDeliveries(result.pendingDeliveries);
+      const withdrawn = await this.withdrawPendingDeliveries(result.pendingDeliveries);
+      this.store.clearPendingWithdrawals(
+        withdrawn.map((delivery) => ({
+          roomId: input.roomId,
+          agentId: delivery.agentId,
+          deliveryId: delivery.deliveryId,
+        })),
+      );
+      const active = this.activeTurns.get(input.agentId);
+      if (active?.roomId === input.roomId) {
+        this.emitRoomActivity(active, "done");
+        this.clearActiveTurn(input.agentId, active);
+      }
       if (result.changed) {
-        this.emit({
-          type: "room.members_updated",
-          payload: { roomId: input.roomId, members: result.members, room: result.room },
-        });
-        if (result.message) {
-          this.emit({
-            type: "room.message",
-            payload: { roomId: input.roomId, message: result.message, room: result.room },
-          });
-        }
+        this.emitMemberChange(input.roomId, result);
       }
       return result.room;
     });
@@ -370,6 +517,7 @@ export class RoomService {
         input.identity ? { identity: input.identity } : {},
       );
     }
+    if (!input.paused) this.scheduleDispatchFlush();
     return committed.room;
   }
 
@@ -382,15 +530,98 @@ export class RoomService {
     });
   }
 
+  async updateRoom(input: {
+    roomId: string;
+    name?: string;
+    description?: string | null;
+    expectedRevision?: number;
+    updatedBy?: string;
+  }): Promise<RoomSummary> {
+    return this.runInRoomLane(input.roomId, () => this.applyRoomUpdate(input));
+  }
+
+  async updateRoomDescriptionAsAgent(input: {
+    roomId: string;
+    agentId: string;
+    description: string;
+    expectedRevision?: number;
+  }): Promise<RoomSummary> {
+    return this.runInRoomLane(input.roomId, () => {
+      const member = this.store.getMember(input.roomId, input.agentId);
+      if (!member) {
+        throw new RoomError(
+          "not_member",
+          `Agent ${input.agentId} is not a member of room ${input.roomId}`,
+        );
+      }
+      if (member.role !== "dispatch") {
+        throw new RoomError(
+          "invalid_input",
+          "Only the room dispatch agent can update the maintained room description",
+        );
+      }
+      return this.applyRoomUpdate({
+        roomId: input.roomId,
+        description: input.description,
+        expectedRevision: input.expectedRevision,
+        updatedBy: `agent:${input.agentId}`,
+      });
+    });
+  }
+
+  private applyRoomUpdate(input: {
+    roomId: string;
+    name?: string;
+    description?: string | null;
+    expectedRevision?: number;
+    updatedBy?: string;
+  }): RoomSummary {
+    const room = this.store.updateRoom({
+      roomId: input.roomId,
+      ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.description !== undefined ? { description: input.description } : {}),
+      ...(input.expectedRevision !== undefined ? { expectedRevision: input.expectedRevision } : {}),
+      ...(input.updatedBy !== undefined ? { updatedBy: input.updatedBy } : {}),
+      updatedAt: this.now(),
+    });
+    if (!room) throw new RoomError("room_not_found", `Room not found: ${input.roomId}`);
+    if (input.description !== undefined && !input.updatedBy?.startsWith("agent:")) {
+      this.store.markDispatchJobDelivered(input.roomId);
+    }
+    this.emit({ type: "room.updated", payload: { room } });
+    return room;
+  }
+
   async deleteRoom(roomId: string): Promise<string> {
     return this.runInRoomLane(roomId, async () => {
+      const dispatchAgentIds = (this.store.listMembers(roomId) ?? [])
+        .filter((member) => member.role === "dispatch")
+        .map((member) => member.agentId);
       const result = this.store.deleteRoom(roomId);
       if (!result) throw new RoomError("room_not_found", `Room not found: ${roomId}`);
-      await this.withdrawPendingDeliveries(result.pendingDeliveries);
+      const withdrawn = await this.withdrawPendingDeliveries(result.pendingDeliveries);
+      this.store.clearPendingWithdrawals(
+        withdrawn.map((delivery) => ({
+          roomId,
+          agentId: delivery.agentId,
+          deliveryId: delivery.deliveryId,
+        })),
+      );
+      this.clearActiveTurnsForRoom(roomId);
       this.emit({
         type: "room.deleted",
         payload: { roomId, memberAgentIds: result.memberAgentIds },
       });
+      if (this.archiveRoomDispatcher) {
+        for (const agentId of dispatchAgentIds) {
+          await this.archiveRoomDispatcher(agentId).catch((error) =>
+            this.logger.warn(
+              { err: error, roomId, agentId },
+              "Failed to archive room dispatcher after room deletion",
+            ),
+          );
+        }
+      }
       return roomId;
     });
   }
@@ -473,17 +704,20 @@ export class RoomService {
           createdAt: this.now(),
         });
         if (!result?.changed) return;
-        await this.withdrawPendingDeliveries(result.pendingDeliveries);
-        this.emit({
-          type: "room.members_updated",
-          payload: { roomId, members: result.members, room: result.room },
-        });
-        if (result.message) {
-          this.emit({
-            type: "room.message",
-            payload: { roomId, message: result.message, room: result.room },
-          });
+        const withdrawn = await this.withdrawPendingDeliveries(result.pendingDeliveries);
+        this.store.clearPendingWithdrawals(
+          withdrawn.map((delivery) => ({
+            roomId,
+            agentId: delivery.agentId,
+            deliveryId: delivery.deliveryId,
+          })),
+        );
+        const active = this.activeTurns.get(agentId);
+        if (active?.roomId === roomId) {
+          this.emitRoomActivity(active, "done");
+          this.clearActiveTurn(agentId, active);
         }
+        this.emitMemberChange(roomId, result);
       });
     }
   }
@@ -493,11 +727,13 @@ export class RoomService {
     this.cleanupExpiredMetadata();
     this.ensureTimers();
     await this.trackRetrySweep(async () => {
+      await this.recoverPendingWithdrawals();
       const retryable = this.store.listRetryableDeliveries();
       await this.withdrawPausedDeliveries(retryable);
       await this.deliverRetryRecords(retryable, { ignoreBackoff: true });
       await this.deliverOrphanWakes();
       await this.retryDueWithdrawals({ ignoreBackoff: true });
+      await this.flushDispatchJobs();
     });
   }
 
@@ -511,6 +747,7 @@ export class RoomService {
     const member = this.store.getMember(parsed.roomId, parsed.agentId);
     if (!room || !member) return;
     if (room.paused === "manual") {
+      this.pendingDeliveryRefs.delete(this.pendingRefKey(parsed.agentId, parsed.deliveryId));
       this.store.markDeliveryFailed({
         roomId: parsed.roomId,
         agentId: parsed.agentId,
@@ -527,6 +764,7 @@ export class RoomService {
     } catch (error) {
       const isDomain = error instanceof RoomError;
       const attempt = Math.max(1, delivery.attempt);
+      this.pendingDeliveryRefs.delete(this.pendingRefKey(parsed.agentId, parsed.deliveryId));
       this.store.markDeliveryFailed({
         roomId: parsed.roomId,
         agentId: parsed.agentId,
@@ -555,6 +793,7 @@ export class RoomService {
     const currentRoom = this.store.getRoom(parsed.roomId);
     const currentMember = this.store.getMember(parsed.roomId, parsed.agentId);
     if (!currentRoom || !currentMember || currentRoom.paused === "manual") {
+      this.pendingDeliveryRefs.delete(this.pendingRefKey(parsed.agentId, parsed.deliveryId));
       this.store.markDeliveryFailed({
         roomId: parsed.roomId,
         agentId: parsed.agentId,
@@ -600,6 +839,7 @@ export class RoomService {
       await this.deliverRetryRecords(due, { ignoreBackoff: false });
       await this.deliverOrphanWakes();
       await this.retryDueWithdrawals({ ignoreBackoff: false });
+      await this.flushDispatchJobs();
     });
   }
 
@@ -619,12 +859,19 @@ export class RoomService {
   async close(): Promise<void> {
     this.closed = true;
     this.clearTimers();
+    if (this.dispatchFlushTimer) clearTimeout(this.dispatchFlushTimer);
+    this.dispatchFlushTimer = null;
+    this.unsubscribeAgentEvents?.();
+    this.unsubscribeAgentEvents = null;
     const pending: Promise<unknown>[] = [...this.roomLanes.values()];
     if (this.retrySweep) pending.push(this.retrySweep);
     await Promise.allSettled(pending);
     this.listeners.clear();
     this.deliveryAttempts.clear();
     this.withdrawalRetries.clear();
+    this.pendingDeliveryRefs.clear();
+    this.activeTurns.clear();
+    this.activeTurnsByRoom.clear();
   }
 
   private async resolveEligibleAgent(agentId: string): Promise<RoomActor> {
@@ -636,7 +883,303 @@ export class RoomService {
       live: live ?? null,
     });
     if (!result.eligible) throw new RoomError(result.code, result.message);
-    return { agentId, title: result.title };
+    return {
+      agentId,
+      title: result.title,
+      workspaceId: stored?.workspaceId ?? live?.workspaceId,
+      cwd: stored?.cwd ?? live?.cwd,
+    };
+  }
+
+  private async createDispatcherForRoom(input: {
+    roomId: string;
+    roomName: string;
+    preferredWorkspaceId?: string;
+    preferredCwd?: string;
+    profileId?: string;
+    title?: string;
+    fallbackActors?: readonly RoomActor[];
+  }): Promise<RoomActor | null> {
+    if (!this.createRoomDispatcher) return null;
+    const fallback = input.fallbackActors?.find((actor) => actor.workspaceId && actor.cwd);
+    const workspaceId = input.preferredWorkspaceId ?? fallback?.workspaceId;
+    const cwd = input.preferredCwd ?? fallback?.cwd;
+    if (!workspaceId) return null;
+    const created = await this.createRoomDispatcher({
+      roomId: input.roomId,
+      roomName: input.roomName,
+      workspaceId,
+      ...(cwd ? { cwd } : {}),
+      ...(input.profileId ? { profileId: input.profileId } : {}),
+      ...(input.title ? { title: input.title } : {}),
+    });
+    if (!created) return null;
+    return {
+      agentId: created.agentId,
+      title: created.title,
+      workspaceId,
+      ...(cwd ? { cwd } : {}),
+      role: "dispatch",
+    };
+  }
+
+  private scheduleDispatchFlush(): void {
+    if (this.closed || this.dispatchFlushTimer) return;
+    this.dispatchFlushTimer = setTimeout(() => {
+      this.dispatchFlushTimer = null;
+      void this.flushDispatchJobs().catch((error) =>
+        this.logger.warn({ err: error }, "Failed to schedule room dispatch analysis"),
+      );
+    }, 50);
+    this.dispatchFlushTimer.unref?.();
+  }
+
+  private async flushDispatchJobs(): Promise<void> {
+    if (this.closed) return;
+    for (const job of this.store.listPendingDispatchJobs()) {
+      const room = this.store.getRoom(job.roomId);
+      if (!room || room.paused === "manual") continue;
+      const members = this.store.listMembers(job.roomId) ?? [];
+      const dispatcher = members.find((member) => member.role === "dispatch");
+      if (!dispatcher) continue;
+      try {
+        await this.resolveEligibleAgent(dispatcher.agentId);
+      } catch (error) {
+        if (error instanceof RoomError && error.code !== "agent_not_found") {
+          this.store.markDispatchJobDelivered(room.id);
+        }
+        this.logger.warn(
+          { err: error, roomId: room.id, dispatcherAgentId: dispatcher.agentId },
+          "Room dispatcher is unavailable",
+        );
+        continue;
+      }
+      const added = job.addedAgentIds
+        .map((agentId) => members.find((member) => member.agentId === agentId))
+        .filter((member): member is NonNullable<typeof member> => Boolean(member));
+      if (added.length === 0) {
+        this.store.markDispatchJobDelivered(job.roomId);
+        continue;
+      }
+      const prompt = formatRoomDispatchPrompt({ room, addedMembers: added });
+      const messageId = `room-dispatch:${room.id}:${job.targetRevision}`;
+      const fingerprint = JSON.stringify({
+        kind: "room-dispatch",
+        roomId: room.id,
+        targetRevision: job.targetRevision,
+      });
+      try {
+        await this.getDelivery().enqueue({
+          recipientId: dispatcher.agentId,
+          messageId,
+          fingerprint,
+          text: prompt,
+          activeTurnBehavior: "queue",
+          clearPendingPermissions: false,
+          unarchive: false,
+        });
+        this.store.markDispatchJobDelivered(room.id);
+      } catch (error) {
+        this.logger.warn(
+          { err: error, roomId: room.id, dispatcherAgentId: dispatcher.agentId },
+          "Failed to enqueue room dispatch analysis",
+        );
+      }
+    }
+  }
+
+  private handleAgentManagerEvent(event: AgentManagerEvent): void {
+    if (event.type !== "agent_stream") return;
+    if (event.event.type === "timeline") {
+      const item = event.event.item;
+      if (item.type === "user_message") {
+        this.matchRoomDelivery(event.agentId, item.text, event.event.turnId);
+        return;
+      }
+      if (item.type === "assistant_message") {
+        this.handleAssistantChunk(event.agentId, item.text, event.event.turnId);
+      }
+      return;
+    }
+    if (event.event.type === "turn_started") {
+      const active = this.activeTurns.get(event.agentId);
+      if (active && event.event.turnId) active.turnId = event.event.turnId;
+      return;
+    }
+    if (event.event.type === "turn_completed") {
+      this.finishActiveTurn(event.agentId, "done");
+      return;
+    }
+    if (event.event.type === "turn_failed") {
+      this.finishActiveTurn(event.agentId, "error", event.event.error);
+      return;
+    }
+    if (event.event.type === "turn_canceled") {
+      this.finishActiveTurn(event.agentId, "error", event.event.reason);
+    }
+  }
+
+  private matchRoomDelivery(agentId: string, text: string, turnId?: string): void {
+    const markers = [...text.matchAll(/\[paseo-room-ref ([^\s\]]+) ([^\s\]]+)\]/g)];
+    const marker = markers[0];
+    if (!marker) return;
+    const deliveryId = marker[2]!;
+    const key = this.pendingRefKey(agentId, deliveryId);
+    const ref = this.pendingDeliveryRefs.get(key);
+    if (!ref) return;
+    this.pendingDeliveryRefs.delete(key);
+    const member = this.store.getMember(ref.roomId, agentId);
+    if (!member || member.role === "dispatch") return;
+    const previous = this.activeTurns.get(agentId);
+    if (previous) {
+      this.emitRoomActivity(previous, "done");
+      this.clearActiveTurn(agentId, previous);
+    }
+    const active: ActiveRoomTurn = {
+      roomId: ref.roomId,
+      agentId,
+      handle: member.handle,
+      title: member.title,
+      deliveryId: ref.deliveryId,
+      replyToSeq: ref.replyToSeq,
+      ...(turnId ? { turnId } : {}),
+      text: "",
+      committed: false,
+      updatedAt: this.now(),
+    };
+    this.activeTurns.set(agentId, active);
+    this.activeTurnsByRoom.set(
+      ref.roomId,
+      new Map([...(this.activeTurnsByRoom.get(ref.roomId)?.entries() ?? []), [agentId, active]]),
+    );
+    this.emitRoomActivity(active, "thinking");
+  }
+
+  private handleAssistantChunk(agentId: string, text: string, turnId?: string): void {
+    const active = this.activeTurns.get(agentId);
+    if (!active || active.committed || !text) return;
+    if (active.turnId && turnId && active.turnId !== turnId) return;
+    if (!active.turnId && turnId) active.turnId = turnId;
+    if (text.startsWith(active.text)) {
+      active.text = text;
+    } else if (text !== active.text) {
+      active.text += text;
+    }
+    active.updatedAt = this.now();
+    this.emitRoomActivity(active, "streaming");
+  }
+
+  private finishActiveTurn(agentId: string, phase: "done" | "error", error?: string): void {
+    const active = this.activeTurns.get(agentId);
+    if (!active) return;
+    if (phase === "error") {
+      if (!active.committed) this.emitRoomActivity(active, "error", { error });
+      this.clearActiveTurn(agentId, active);
+      return;
+    }
+    if (!active.committed && active.text.trim()) {
+      active.committed = true;
+      void this.postRoomMessage({
+        roomId: active.roomId,
+        text: active.text.trim(),
+        poster: { kind: "agent", agentId },
+      })
+        .catch((postError) => {
+          if (this.activeTurns.get(agentId) !== active) return;
+          this.logger.warn(
+            { err: postError, roomId: active.roomId, agentId },
+            "Failed to auto-post final room reply",
+          );
+          this.emitRoomActivity(active, "error", {
+            error: postError instanceof Error ? postError.message : String(postError),
+          });
+        })
+        .finally(() => this.clearActiveTurn(agentId, active));
+      return;
+    }
+    if (!active.committed) this.emitRoomActivity(active, "done");
+    this.clearActiveTurn(agentId, active);
+  }
+
+  private emitRoomActivity(
+    active: ActiveRoomTurn,
+    phase: RoomActivity["phase"],
+    extra: { error?: string; messageId?: string } = {},
+  ): void {
+    const room = this.store.getRoomSummary(active.roomId);
+    if (!room) return;
+    const activity: RoomActivity = {
+      roomId: active.roomId,
+      agentId: active.agentId,
+      handle: active.handle,
+      title: active.title,
+      deliveryId: active.deliveryId,
+      replyToSeq: active.replyToSeq,
+      ...(active.turnId ? { turnId: active.turnId } : {}),
+      phase,
+      ...(active.text ? { text: active.text } : {}),
+      ...(extra.error ? { error: extra.error } : {}),
+      ...(extra.messageId ? { messageId: extra.messageId } : {}),
+      updatedAt: this.now(),
+    };
+    this.emit({ type: "room.activity", payload: { roomId: active.roomId, room, activity } });
+  }
+
+  private clearActiveTurn(agentId: string, expected?: ActiveRoomTurn): void {
+    const active = this.activeTurns.get(agentId);
+    if (!active || (expected && active !== expected)) return;
+    this.activeTurns.delete(agentId);
+    const roomTurns = this.activeTurnsByRoom.get(active.roomId);
+    if (!roomTurns) return;
+    roomTurns.delete(agentId);
+    if (roomTurns.size === 0) this.activeTurnsByRoom.delete(active.roomId);
+  }
+
+  private clearActiveTurnsForRoom(roomId: string): void {
+    const turns = this.activeTurnsByRoom.get(roomId);
+    if (!turns) return;
+    for (const agentId of turns.keys()) this.activeTurns.delete(agentId);
+    this.activeTurnsByRoom.delete(roomId);
+  }
+
+  private listRoomActivities(roomId: string): RoomActivity[] {
+    const turns = this.activeTurnsByRoom.get(roomId);
+    if (!turns) return [];
+    return [...turns.values()]
+      .filter((turn) => !turn.committed)
+      .map((turn) => {
+        const activity: RoomActivity = {
+          roomId: turn.roomId,
+          agentId: turn.agentId,
+          handle: turn.handle,
+          title: turn.title,
+          deliveryId: turn.deliveryId,
+          replyToSeq: turn.replyToSeq,
+          phase: turn.text ? "streaming" : "thinking",
+          updatedAt: turn.updatedAt,
+        };
+        if (turn.turnId) activity.turnId = turn.turnId;
+        if (turn.text) activity.text = turn.text;
+        return activity;
+      });
+  }
+
+  private pendingRefKey(agentId: string, deliveryId: string): string {
+    return `${agentId}\u0000${deliveryId}`;
+  }
+
+  private async recoverPendingWithdrawals(): Promise<void> {
+    for (const entry of this.store.listPendingWithdrawals()) {
+      try {
+        await this.getDelivery().withdraw(entry.agentId, entry.deliveryId);
+        this.store.clearPendingWithdrawals([entry]);
+      } catch (error) {
+        this.logger.warn(
+          { err: error, ...entry },
+          "Failed to recover pending room delivery withdrawal",
+        );
+      }
+    }
   }
 
   private runInRoomLane<T>(roomId: string, operation: () => Promise<T> | T): Promise<T> {
@@ -827,9 +1370,9 @@ export class RoomService {
     const hasMoreUnread = unread.hasMore || (unread.messages.at(-1)?.seq ?? 0) > throughSeq;
     const prompt = formatRoomDeliveryPrompt({
       room,
-      members: this.store.listMembers(room.id) ?? [],
       messages: promptMessages,
       hasMoreUnread,
+      deliveryId: delivery.deliveryId,
     });
     const fingerprint = roomDeliveryFingerprint({
       roomId: room.id,
@@ -847,6 +1390,12 @@ export class RoomService {
       );
       return NO_FOLLOW_UP;
     }
+    this.pendingDeliveryRefs.set(this.pendingRefKey(delivery.agentId, delivery.deliveryId), {
+      roomId: room.id,
+      agentId: delivery.agentId,
+      deliveryId: delivery.deliveryId,
+      replyToSeq: delivery.fromSeq,
+    });
     try {
       const receipt = await this.getDelivery().enqueue({
         recipientId: delivery.agentId,
@@ -862,6 +1411,7 @@ export class RoomService {
 
       if (!this.currentRoomForDelivery(room.id, delivery.agentId, expectedRevision)) {
         this.deliveryAttempts.delete(delivery.deliveryId);
+        this.pendingDeliveryRefs.delete(this.pendingRefKey(delivery.agentId, delivery.deliveryId));
         await this.withdrawDelivery(delivery.agentId, delivery.deliveryId, true);
         this.markDeliveryBoundaryFailure(
           delivery,
@@ -883,6 +1433,7 @@ export class RoomService {
       });
       return NO_FOLLOW_UP;
     } catch (error) {
+      this.pendingDeliveryRefs.delete(this.pendingRefKey(delivery.agentId, delivery.deliveryId));
       this.failDeliveryAttempt({
         roomId: room.id,
         agentId: delivery.agentId,
@@ -948,6 +1499,7 @@ export class RoomService {
   }): void {
     if (this.deliveryAttempts.get(input.deliveryId) !== input.attempt) return;
     this.deliveryAttempts.delete(input.deliveryId);
+    this.pendingDeliveryRefs.delete(this.pendingRefKey(input.agentId, input.deliveryId));
     this.store.markDeliveryFailed({
       roomId: input.roomId,
       agentId: input.agentId,
@@ -992,10 +1544,14 @@ export class RoomService {
 
   private async withdrawPendingDeliveries(
     deliveries: ReadonlyArray<{ agentId: string; deliveryId: string }>,
-  ): Promise<void> {
+  ): Promise<Array<{ agentId: string; deliveryId: string }>> {
+    const withdrawn: Array<{ agentId: string; deliveryId: string }> = [];
     for (const pending of deliveries) {
-      await this.withdrawDelivery(pending.agentId, pending.deliveryId, true);
+      if (await this.withdrawDelivery(pending.agentId, pending.deliveryId, true)) {
+        withdrawn.push(pending);
+      }
     }
+    return withdrawn;
   }
 
   private async withdrawPausedDeliveries(deliveries: readonly RoomDeliveryRecord[]): Promise<void> {
@@ -1020,6 +1576,8 @@ export class RoomService {
           { agentId, deliveryId },
           "Room delivery was already dispatching and could not be withdrawn",
         );
+      } else {
+        this.pendingDeliveryRefs.delete(this.pendingRefKey(agentId, deliveryId));
       }
       this.withdrawalRetries.delete(key);
       return result.status !== "already_dispatching";
@@ -1146,6 +1704,34 @@ export class RoomService {
       }
     }
   }
+
+  private emitMemberChange(
+    roomId: string,
+    result: {
+      members: RoomMember[];
+      room: RoomSummary;
+      message: RoomMessage | null;
+      addedAgentIds?: string[];
+      removedAgentIds?: string[];
+    },
+  ): void {
+    this.emit({
+      type: "room.members_updated",
+      payload: {
+        roomId,
+        members: result.members,
+        room: result.room,
+        ...(result.addedAgentIds ? { addedAgentIds: result.addedAgentIds } : {}),
+        ...(result.removedAgentIds ? { removedAgentIds: result.removedAgentIds } : {}),
+      },
+    });
+    if (result.message) {
+      this.emit({
+        type: "room.message",
+        payload: { roomId, message: result.message, room: result.room },
+      });
+    }
+  }
 }
 
 export function createRoomService(options: CreateRoomServiceOptions): RoomService {
@@ -1160,6 +1746,13 @@ function detailSummary(detail: RoomDetail): RoomSummary {
     id: detail.id,
     name: detail.name,
     purpose: detail.purpose,
+    ...(detail.description !== undefined ? { description: detail.description } : {}),
+    ...(detail.descriptionUpdatedAt !== undefined
+      ? { descriptionUpdatedAt: detail.descriptionUpdatedAt }
+      : {}),
+    ...(detail.descriptionUpdatedBy !== undefined
+      ? { descriptionUpdatedBy: detail.descriptionUpdatedBy }
+      : {}),
     paused: detail.paused,
     members: detail.members,
     unreadMentionCount: detail.unreadMentionCount,
@@ -1217,40 +1810,98 @@ function parseRoomDeliveryFingerprint(
   }
 }
 
+function resolveRoomTargetAgentIds(
+  members: readonly RoomMemberRecord[],
+  poster: RoomPoster,
+  mentions: ParsedRoomMentions,
+): string[] {
+  const dispatchAgentIds = new Set(
+    members.filter((member) => member.role === "dispatch").map((member) => member.agentId),
+  );
+  const targets = new Set(mentions.memberAgentIds);
+  if (mentions.all) {
+    for (const member of members) {
+      if (!dispatchAgentIds.has(member.agentId)) targets.add(member.agentId);
+    }
+  }
+  if (poster.kind === "human") {
+    return mentions.explicit
+      ? [...targets]
+      : members
+          .filter((member) => !dispatchAgentIds.has(member.agentId))
+          .map((member) => member.agentId);
+  }
+  targets.delete(poster.agentId);
+  return [...targets];
+}
+
 function formatRoomDeliveryPrompt(input: {
-  room: { id: string; name: string; purpose: string | null };
-  members: Array<{ handle: string; title: string }>;
+  room: {
+    id: string;
+    name: string;
+    purpose: string | null;
+    description: string | null;
+  };
   messages: RoomMessage[];
   hasMoreUnread: boolean;
+  deliveryId: string;
 }): string {
+  const firstSeq = input.messages[0]?.seq;
+  const lastSeq = input.messages.at(-1)?.seq;
   const lines: string[] = [
-    `You have unread messages in Paseo Room "${input.room.name}" (roomId: ${input.room.id}).`,
+    `[paseo-room-ref ${input.room.id} ${input.deliveryId}]`,
+    `Room "${input.room.name}" (${input.room.id})` +
+      (firstSeq !== undefined && lastSeq !== undefined ? ` · #${firstSeq}-${lastSeq}` : ""),
   ];
-  if (input.room.purpose) {
-    lines.push(`Purpose: ${input.room.purpose}`);
+  const description = input.room.description ?? input.room.purpose;
+  if (description) {
+    lines.push(`Room description: ${truncatePromptText(description, 300)}`);
   }
-  if (input.members.length > 0) {
-    lines.push(
-      `Members: ${input.members
-        .map((member) => `@${member.handle}${member.title ? ` (${member.title})` : ""}`)
-        .join(", ")}`,
-    );
-  }
-  lines.push("", "Unread messages:");
+  lines.push("");
   for (const message of input.messages) {
-    lines.push(`[#${message.seq}] ${formatMessageAuthor(message)}: ${message.text}`);
+    const truncated = message.text.length > 2000;
+    lines.push(
+      `[#${message.seq}] ${formatMessageAuthor(message)}: ${truncatePromptText(message.text, 2000)}` +
+        (truncated ? " (truncated; use room_read for the full message)" : ""),
+    );
   }
   if (input.hasMoreUnread) {
-    lines.push(
-      "",
-      "More unread messages remain after this batch. Use room_read without beforeSeq to read the next contiguous unread page.",
-    );
+    lines.push("", "More unread remain; use room_read for the next batch.");
   }
   lines.push(
     "",
-    `Reply in this room with the room_post tool using roomId "${input.room.id}" instead of a normal reply here. Mention members with @handle, @all, or @human. Use room_read to inspect earlier room history.`,
+    `Reply with room_post(roomId="${input.room.id}"). Mention only members who need to act.`,
   );
   return lines.join("\n");
+}
+
+function formatRoomDispatchPrompt(input: {
+  room: RoomRecord;
+  addedMembers: ReadonlyArray<{ agentId: string; handle: string; title: string }>;
+}): string {
+  const lines: string[] = [
+    `[paseo-room-dispatch ${input.room.id}]`,
+    `Room "${input.room.name}" (${input.room.id})`,
+    "",
+    "Current description:",
+    truncatePromptText(input.room.description ?? "(empty)", 1200),
+    "",
+    "Newly added sessions:",
+    ...input.addedMembers.map(
+      (member) => `- @${member.handle} · ${member.title} · agentId=${member.agentId}`,
+    ),
+    "",
+    "Use list_agents and get_agent_activity for these agents. Before writing, call room_read " +
+      `(roomId="${input.room.id}") to inspect the latest description and revision, preserving ` +
+      "valid human-written content. Then call room_update_description with " +
+      `roomId="${input.room.id}", expectedRevision from that read, and a concise description of ` +
+      "what each session is working on and how they relate. Do not post a room message.",
+  ];
+  return lines.join("\n");
+}
+
+function truncatePromptText(value: string, max: number): string {
+  return value.length <= max ? value : `${value.slice(0, max - 3)}...`;
 }
 
 function formatMessageAuthor(message: RoomMessage): string {
@@ -1260,6 +1911,6 @@ function formatMessageAuthor(message: RoomMessage): string {
     case "system":
       return "System";
     case "agent":
-      return `@${message.author.handle}${message.author.title ? ` (${message.author.title})` : ""}`;
+      return `@${message.author.handle}`;
   }
 }

@@ -525,6 +525,21 @@ describe("room session scope", () => {
     await expect(
       checkInboundScope(
         {
+          type: "room.create.request",
+          requestId: "create-dispatch-outside",
+          name: "Scoped dispatch",
+          memberAgentIds: ["a"],
+          dispatch: { workspaceId: "ws-out" },
+        },
+        resolver,
+      ),
+    ).resolves.toEqual({
+      allowed: false,
+      reason: "Workspace ws-out is outside session scope",
+    });
+    await expect(
+      checkInboundScope(
+        {
           type: "room.add_member.request",
           requestId: "add-bad",
           roomId: "in",
@@ -547,6 +562,12 @@ describe("room session scope", () => {
 
     for (const msg of [
       { type: "room.post.request" as const, requestId: "post", roomId: "mixed", text: "x" },
+      {
+        type: "room.update.request" as const,
+        requestId: "update",
+        roomId: "mixed",
+        description: "x",
+      },
       {
         type: "room.remove_member.request" as const,
         requestId: "remove",
@@ -635,6 +656,22 @@ describe("room session scope", () => {
           roomId: "mixed",
           members: mixedRoom.members,
           room: mixedRoom,
+        },
+      },
+      {
+        type: "room.activity" as const,
+        payload: {
+          roomId: "mixed",
+          room: mixedRoom,
+          activity: {
+            roomId: "mixed",
+            agentId: "a",
+            handle: "a",
+            title: "A",
+            phase: "streaming" as const,
+            text: "Working",
+            updatedAt: now,
+          },
         },
       },
       {

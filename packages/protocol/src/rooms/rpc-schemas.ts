@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  RoomActivitySchema,
   RoomDetailSchema,
   RoomMemberSchema,
   RoomMessageSchema,
@@ -41,7 +42,17 @@ export const RoomCreateRequestSchema = z.object({
   requestId,
   name: z.string().trim().min(1),
   purpose: z.string().trim().nullable().optional(),
+  description: z.string().trim().nullable().optional(),
   memberAgentIds: z.array(z.string().min(1)).optional(),
+  // COMPAT(roomsDispatch): optional launch settings for the auto-created dispatcher.
+  dispatch: z
+    .object({
+      profileId: z.string().min(1).optional(),
+      workspaceId: z.string().min(1).optional(),
+      cwd: z.string().min(1).optional(),
+      title: z.string().min(1).optional(),
+    })
+    .optional(),
 });
 
 export const RoomCreateResponseSchema = z.object({
@@ -66,6 +77,24 @@ export const RoomInspectResponseSchema = z.object({
   payload: z.object({
     requestId,
     room: RoomDetailSchema.nullable(),
+    ...responseErrorFields,
+  }),
+});
+
+export const RoomUpdateRequestSchema = z.object({
+  type: z.literal("room.update.request"),
+  requestId,
+  roomId,
+  name: z.string().trim().min(1).optional(),
+  description: z.string().trim().nullable().optional(),
+  expectedRevision: z.number().int().nonnegative().optional(),
+});
+
+export const RoomUpdateResponseSchema = z.object({
+  type: z.literal("room.update.response"),
+  payload: z.object({
+    requestId,
+    room: RoomSummarySchema.nullable(),
     ...responseErrorFields,
   }),
 });
@@ -192,6 +221,18 @@ export const RoomMembersUpdatedMessageSchema = z.object({
     roomId,
     members: z.array(RoomMemberSchema),
     room: RoomSummarySchema,
+    addedAgentIds: z.array(z.string().min(1)).optional(),
+    removedAgentIds: z.array(z.string().min(1)).optional(),
+  }),
+});
+
+export const RoomActivityMessageSchema = z.object({
+  type: z.literal("room.activity"),
+  payload: z.object({
+    subscriptionId: z.string().optional(),
+    roomId,
+    room: RoomSummarySchema,
+    activity: RoomActivitySchema,
   }),
 });
 
@@ -219,6 +260,7 @@ export const RoomOutboundMessageSchemas = [
   RoomListResponseSchema,
   RoomCreateResponseSchema,
   RoomInspectResponseSchema,
+  RoomUpdateResponseSchema,
   RoomPostResponseSchema,
   RoomAddMemberResponseSchema,
   RoomRemoveMemberResponseSchema,
@@ -228,6 +270,7 @@ export const RoomOutboundMessageSchemas = [
   RoomUpdatedMessageSchema,
   RoomMessageMessageSchema,
   RoomMembersUpdatedMessageSchema,
+  RoomActivityMessageSchema,
   RoomMentionMessageSchema,
   RoomDeletedMessageSchema,
 ] as const;
@@ -236,6 +279,7 @@ export const RoomInboundRequestSchemas = [
   RoomListRequestSchema,
   RoomCreateRequestSchema,
   RoomInspectRequestSchema,
+  RoomUpdateRequestSchema,
   RoomPostRequestSchema,
   RoomAddMemberRequestSchema,
   RoomRemoveMemberRequestSchema,

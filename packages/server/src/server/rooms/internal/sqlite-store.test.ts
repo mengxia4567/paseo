@@ -153,4 +153,116 @@ describe("SQLite room store query plans and scale", () => {
       database.close();
     }
   });
+
+  test("stores room descriptions, dispatch roles, coalesced dispatch jobs, and withdrawal tombstones", () => {
+    const database = openDaemonDatabase({
+      path: ":memory:",
+      modules: [roomsSchema],
+      logger,
+    });
+    try {
+      const store = createSqliteRoomStore(database);
+      const created = store.createRoom({
+        id: "room-dispatch",
+        name: "Dispatch room",
+        purpose: null,
+        description: "Initial notes",
+        members: [
+          { agentId: "dispatch-1", title: "dispatch", role: "dispatch" },
+          { agentId: "agent-a", title: "Agent A" },
+        ],
+        dispatchAnalysisAgentIds: ["agent-a"],
+        createdAt: "2026-12-22T08:00:00.000Z",
+        creationMessageId: "creation-1",
+      });
+      expect(created.detail).toMatchObject({
+        description: "Initial notes",
+        purpose: "Initial notes",
+        members: [
+          expect.objectContaining({
+            agentId: "dispatch-1",
+            handle: "dispatch",
+            role: "dispatch",
+          }),
+          expect.objectContaining({ agentId: "agent-a" }),
+        ],
+      });
+      expect(store.listPendingDispatchJobs()).toEqual([
+        expect.objectContaining({
+          roomId: "room-dispatch",
+          addedAgentIds: ["agent-a"],
+          targetRevision: 1,
+        }),
+      ]);
+
+      const added = store.addMember({
+        roomId: "room-dispatch",
+        agentId: "agent-b",
+        title: "Agent B",
+        enqueueDispatchAnalysis: true,
+        messageId: "join-b",
+        createdAt: "2026-12-22T08:00:01.000Z",
+      });
+      expect(added?.addedAgentIds).toEqual(["agent-b"]);
+      expect(store.listPendingDispatchJobs()).toEqual([
+        expect.objectContaining({
+          roomId: "room-dispatch",
+          addedAgentIds: ["agent-a", "agent-b"],
+          targetRevision: 2,
+        }),
+      ]);
+
+      const updated = store.updateRoom({
+        roomId: "room-dispatch",
+        description: "Updated notes",
+        expectedRevision: 2,
+        updatedBy: "human",
+        updatedAt: "2026-12-22T08:00:02.000Z",
+      });
+      expect(updated).toMatchObject({
+        description: "Updated notes",
+        purpose: "Updated notes",
+        descriptionUpdatedBy: "human",
+        revision: 3,
+      });
+      expect(() =>
+        store.updateRoom({
+          roomId: "room-dispatch",
+          description: "Stale",
+          expectedRevision: 2,
+          updatedAt: "2026-12-22T08:00:03.000Z",
+        }),
+      ).toThrow("changed before this edit was saved");
+
+      store.saveDelivery({
+        roomId: "room-dispatch",
+        agentId: "agent-b",
+        deliveryId: "delivery-b",
+        fromSeq: 2,
+        throughSeq: 2,
+        provenance: { source: null },
+        createdAt: "2026-12-22T08:00:03.000Z",
+      });
+      const removed = store.removeMember({
+        roomId: "room-dispatch",
+        agentId: "agent-b",
+        messageId: "leave-b",
+        createdAt: "2026-12-22T08:00:04.000Z",
+      });
+      expect(removed?.removedAgentIds).toEqual(["agent-b"]);
+      expect(store.listPendingWithdrawals()).toEqual([
+        {
+          roomId: "room-dispatch",
+          agentId: "agent-b",
+          deliveryId: "delivery-b",
+        },
+      ]);
+      store.clearPendingWithdrawals(store.listPendingWithdrawals());
+      expect(store.listPendingWithdrawals()).toEqual([]);
+      store.markDispatchJobDelivered("room-dispatch");
+      expect(store.listPendingDispatchJobs()).toEqual([]);
+    } finally {
+      database.close();
+    }
+  });
 });

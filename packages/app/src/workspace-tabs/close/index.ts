@@ -40,6 +40,7 @@ const workspaceTabClose = createWorkspaceTabClose({
  * prompts, then the teardown of what the tab owns. Callable from anywhere in the app.
  */
 export const closeWorkspaceTab = workspaceTabClose.closeTab;
+export const closeWorkspaceAgentSession = workspaceTabClose.closeAgentSession;
 export const closeWorkspaceTabs = workspaceTabClose.closeTabs;
 export const closeWorkspacePane = workspaceTabClose.closePane;
 export const reopenClosedWorkspaceTab = workspaceTabClose.reopenClosedTab;

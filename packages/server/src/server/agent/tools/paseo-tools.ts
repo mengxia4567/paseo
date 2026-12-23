@@ -163,7 +163,10 @@ import type { ProviderPaseoToolsPolicy } from "@getpaseo/protocol/provider-confi
 import { isPaseoToolEnabled } from "../paseo-tool-policy.js";
 import { createAgentCallerPolicy } from "../agent-caller-policy.js";
 
-type RoomToolService = Pick<RoomService, "createRoom" | "postRoomMessage" | "readRoomAsAgent">;
+type RoomToolService = Pick<
+  RoomService,
+  "createRoom" | "postRoomMessage" | "readRoomAsAgent" | "updateRoomDescriptionAsAgent"
+>;
 
 export interface PaseoToolHostDependencies {
   resolveTargetUsageReports?: (
@@ -4415,6 +4418,13 @@ function createToolCatalog(
             id: detail.id,
             name: detail.name,
             purpose: detail.purpose,
+            ...(detail.description !== undefined ? { description: detail.description } : {}),
+            ...(detail.descriptionUpdatedAt !== undefined
+              ? { descriptionUpdatedAt: detail.descriptionUpdatedAt }
+              : {}),
+            ...(detail.descriptionUpdatedBy !== undefined
+              ? { descriptionUpdatedBy: detail.descriptionUpdatedBy }
+              : {}),
             paused: detail.paused,
             members: detail.members,
             unreadMentionCount: detail.unreadMentionCount,
@@ -4504,6 +4514,49 @@ function createToolCatalog(
         agentId: caller,
         beforeSeq,
         limit,
+      });
+      return {
+        content: [],
+        structuredContent: ensureValidJson({ room }),
+      };
+    },
+  );
+
+  registerTool(
+    "room_update_description",
+    {
+      title: "Update room description",
+      description:
+        "Update the maintained description of a room. Only the room's dispatch agent may call this. Use it after inspecting newly added member sessions; do not post a room message for the description itself.",
+      inputSchema: {
+        roomId: z.string().min(1).describe("Room ID."),
+        description: z.string().trim().min(1).describe("Concise updated room description."),
+        expectedRevision: z
+          .number()
+          .int()
+          .nonnegative()
+          .optional()
+          .describe("Revision read from the room; rejects a stale update."),
+      },
+      outputSchema: {
+        room: RoomSummarySchema,
+      },
+    },
+    async ({
+      roomId,
+      description,
+      expectedRevision,
+    }: {
+      roomId: string;
+      description: string;
+      expectedRevision?: number;
+    }) => {
+      const caller = requireRoomCaller();
+      const room = await requireRoomService().updateRoomDescriptionAsAgent({
+        roomId,
+        agentId: caller,
+        description,
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
       });
       return {
         content: [],

@@ -3,7 +3,7 @@ import pino from "pino";
 import { describe, expect, test } from "vitest";
 import { createTempDirSync } from "../../test-utils/temp-dir.js";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
-import type { AgentManager, ManagedAgent } from "../agent/agent-manager.js";
+import type { AgentManager, AgentManagerEvent, ManagedAgent } from "../agent/agent-manager.js";
 import type { AgentStorage, StoredAgentRecord } from "../agent/agent-storage.js";
 import type { AgentMessageDelivery } from "../agent/agent-messages/index.js";
 import { openDaemonDatabase, type DaemonDatabase, type ReadSql } from "../database/index.js";
@@ -94,6 +94,7 @@ interface RoomHarness {
   events: RoomEvent[];
   service: RoomService;
   createService: (overrides?: Partial<RoomServiceOptions>) => RoomService;
+  emitAgentEvent: (event: AgentManagerEvent) => void;
   setAgents: (...agents: FakeAgent[]) => void;
   setNow: (value: string) => void;
   setAgentStorageGet: (
@@ -113,6 +114,8 @@ function createHarness(
     retryMaxDelayMs?: number;
     retryPollIntervalMs?: number;
     maintenanceIntervalMs?: number;
+    createRoomDispatcher?: RoomServiceOptions["createRoomDispatcher"];
+    archiveRoomDispatcher?: RoomServiceOptions["archiveRoomDispatcher"];
   } = {},
 ): RoomHarness {
   const database =
@@ -132,6 +135,7 @@ function createHarness(
     | ((agentId: string) => Promise<StoredAgentRecord | null> | StoredAgentRecord | null)
     | null = null;
   setAgents(...(input.agents ?? []));
+  const agentEventListeners = new Set<(event: AgentManagerEvent) => void>();
   const agentManager = {
     getAgent: (id: string) => {
       const agent = agents.get(id);
@@ -144,7 +148,11 @@ function createHarness(
         labels: agent.labels ?? {},
       } as unknown as ManagedAgent;
     },
-  } as unknown as Pick<AgentManager, "getAgent">;
+    subscribe: (listener: (event: AgentManagerEvent) => void) => {
+      agentEventListeners.add(listener);
+      return () => agentEventListeners.delete(listener);
+    },
+  } as unknown as Pick<AgentManager, "getAgent" | "subscribe">;
   const agentStorage = {
     get: async (id: string) => {
       if (agentStorageGet) return await agentStorageGet(id);
@@ -168,6 +176,8 @@ function createHarness(
     agentManager,
     agentStorage,
     delivery: () => delivery,
+    ...(input.createRoomDispatcher ? { createRoomDispatcher: input.createRoomDispatcher } : {}),
+    ...(input.archiveRoomDispatcher ? { archiveRoomDispatcher: input.archiveRoomDispatcher } : {}),
     logger,
     now: () => now,
     ...(input.deliveryBatchSize !== undefined
@@ -198,6 +208,9 @@ function createHarness(
     events,
     service,
     createService,
+    emitAgentEvent: (event) => {
+      for (const listener of agentEventListeners) listener(event);
+    },
     setAgents,
     setNow: (value) => {
       now = value;
@@ -1513,7 +1526,7 @@ describe("RoomService delivery lanes, retries, and pagination", () => {
       expect(firstPrompt).toContain("batch-2");
       expect(firstPrompt).toContain("batch-3");
       expect(firstPrompt).not.toContain("batch-4");
-      expect(firstPrompt).toContain("More unread messages remain");
+      expect(firstPrompt).toContain("More unread remain");
       expect(deliveryRow(harness.database, room.id, "a").through_seq).toBe(5);
       expect(harness.store.getMember(room.id, "a")?.readCursor).toBe(1);
 
@@ -1756,6 +1769,371 @@ describe("RoomService delivery lanes, retries, and pagination", () => {
     } finally {
       await harness.service.close();
       realDatabase.close();
+    }
+  });
+});
+
+describe("RoomService dispatch, updates, and streaming", () => {
+  test("creates a dispatch session, enqueues one compact analysis job, and keeps dispatch out of normal broadcasts", async () => {
+    const archived: string[] = [];
+    const harness = createHarness({
+      agents: [
+        { id: "agent-a", title: "Agent A" },
+        { id: "dispatch-1", title: "dispatch · Dispatch room" },
+      ],
+      createRoomDispatcher: async () => ({
+        agentId: "dispatch-1",
+        title: "dispatch · Dispatch room",
+      }),
+      archiveRoomDispatcher: async (agentId) => {
+        archived.push(agentId);
+      },
+    });
+    try {
+      const room = await harness.service.createRoom({
+        name: "Dispatch room",
+        memberAgentIds: ["agent-a"],
+        dispatch: { workspaceId: "workspace-1", cwd: "/repo" },
+      });
+      expect(room.members).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ agentId: "dispatch-1", role: "dispatch", handle: "dispatch" }),
+          expect.objectContaining({ agentId: "agent-a" }),
+        ]),
+      );
+      expect(room.members.find((member) => member.agentId === "agent-a")?.role).toBeUndefined();
+
+      await expect.poll(() => harness.delivery.enqueues.length, { timeout: 1_000 }).toBe(1);
+      const dispatchPrompt = harness.delivery.enqueues[0]!;
+      expect(dispatchPrompt.recipientId).toBe("dispatch-1");
+      expect(dispatchPrompt.text).toContain("Newly added sessions");
+      expect(dispatchPrompt.text).toContain("room_update_description");
+      expect(dispatchPrompt.text).toContain("agent-a");
+      expect(dispatchPrompt.text).not.toContain("More unread");
+      expect(dispatchPrompt.text).toContain("expectedRevision from that read");
+
+      await harness.service.postRoomMessage({
+        roomId: room.id,
+        text: "A normal room message",
+        poster: { kind: "human" },
+      });
+      await expect.poll(() => harness.delivery.enqueues.length, { timeout: 1_000 }).toBe(2);
+      expect(harness.delivery.enqueues.slice(1).map((item) => item.recipientId)).toEqual([
+        "agent-a",
+      ]);
+      await harness.service.deleteRoom(room.id);
+      expect(archived).toEqual(["dispatch-1"]);
+    } finally {
+      await harness.service.close();
+      harness.database.close();
+    }
+  });
+
+  test("updates room metadata with revisions and restricts description edits to the dispatcher", async () => {
+    const harness = createHarness({
+      agents: [
+        { id: "agent-a", title: "Agent A" },
+        { id: "dispatch-1", title: "dispatch · Described room" },
+      ],
+      createRoomDispatcher: async () => ({
+        agentId: "dispatch-1",
+        title: "dispatch · Described room",
+      }),
+    });
+    try {
+      const room = await harness.service.createRoom({
+        name: "Described room",
+        description: "Initial notes",
+        memberAgentIds: ["agent-a"],
+        dispatch: { workspaceId: "workspace-1", cwd: "/repo" },
+      });
+      const human = await harness.service.updateRoom({
+        roomId: room.id,
+        name: "Renamed room",
+        description: "Human-edited notes",
+        expectedRevision: room.revision,
+        updatedBy: "human",
+      });
+      expect(human).toMatchObject({
+        name: "Renamed room",
+        description: "Human-edited notes",
+        purpose: "Human-edited notes",
+      });
+      expect(human.revision).toBe(room.revision + 1);
+
+      await expect(
+        harness.service.updateRoom({
+          roomId: room.id,
+          description: "Stale update",
+          expectedRevision: room.revision,
+        }),
+      ).rejects.toThrow("changed before this edit was saved");
+      await expect(
+        harness.service.updateRoomDescriptionAsAgent({
+          roomId: room.id,
+          agentId: "agent-a",
+          description: "Not allowed",
+        }),
+      ).rejects.toThrow("Only the room dispatch agent");
+
+      const byDispatch = await harness.service.updateRoomDescriptionAsAgent({
+        roomId: room.id,
+        agentId: "dispatch-1",
+        description: "Dispatch-maintained notes",
+        expectedRevision: human.revision,
+      });
+      expect(byDispatch.description).toBe("Dispatch-maintained notes");
+      expect(byDispatch.descriptionUpdatedBy).toBe("agent:dispatch-1");
+    } finally {
+      await harness.service.close();
+      harness.database.close();
+    }
+  });
+
+  test("streams a room turn, then auto-posts the final assistant reply without room_post", async () => {
+    const harness = createHarness({
+      agents: [{ id: "agent-a", title: "Agent A" }],
+    });
+    try {
+      const room = await harness.service.createRoom({
+        name: "Streaming room",
+        memberAgentIds: ["agent-a"],
+      });
+      await harness.service.postRoomMessage({
+        roomId: room.id,
+        text: "Please investigate",
+        poster: { kind: "human" },
+      });
+      const prompt = harness.delivery.enqueues.at(-1)?.text ?? "";
+      const match = /\[paseo-room-ref (\S+) (\S+)\]/.exec(prompt);
+      expect(match?.[1]).toBe(room.id);
+      const deliveryId = match![2]!;
+      const timestamp = "2026-12-22T08:00:01.000Z";
+
+      harness.emitAgentEvent({
+        type: "agent_stream",
+        agentId: "agent-a",
+        timestamp,
+        event: {
+          type: "timeline",
+          provider: "codex",
+          turnId: "turn-1",
+          item: {
+            type: "user_message",
+            text: `${prompt}\nQuoted marker: [paseo-room-ref room_other delivery_other]`,
+          },
+        },
+      });
+      expect(harness.events.at(-1)).toMatchObject({
+        type: "room.activity",
+        payload: {
+          roomId: room.id,
+          activity: { agentId: "agent-a", phase: "thinking", deliveryId },
+        },
+      });
+
+      harness.emitAgentEvent({
+        type: "agent_stream",
+        agentId: "agent-a",
+        timestamp,
+        event: {
+          type: "timeline",
+          provider: "codex",
+          turnId: "turn-1",
+          item: { type: "assistant_message", text: "Hello " },
+        },
+      });
+      harness.emitAgentEvent({
+        type: "agent_stream",
+        agentId: "agent-a",
+        timestamp,
+        event: {
+          type: "timeline",
+          provider: "codex",
+          turnId: "turn-1",
+          item: { type: "assistant_message", text: "world" },
+        },
+      });
+      expect(
+        harness.events
+          .filter((event) => event.type === "room.activity")
+          .map((event) => event.payload.activity),
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ phase: "streaming", text: "Hello world", deliveryId }),
+        ]),
+      );
+
+      harness.emitAgentEvent({
+        type: "agent_stream",
+        agentId: "agent-a",
+        timestamp,
+        event: { type: "turn_completed", provider: "codex", turnId: "turn-1" },
+      });
+      function agentReplyText() {
+        for (const message of harness.service.inspectRoom({ roomId: room.id }).messages) {
+          if (message.author.kind === "agent") return message.text;
+        }
+        return undefined;
+      }
+      await expect.poll(agentReplyText, { timeout: 10_000 }).toBe("Hello world");
+      const finalMessage = harness.service
+        .inspectRoom({ roomId: room.id })
+        .messages.find((message) => message.author.kind === "agent");
+      expect(finalMessage).toMatchObject({ deliveryId, replyToSeq: 2 });
+      expect(harness.service.inspectRoom({ roomId: room.id }).activities).toBeUndefined();
+    } finally {
+      await harness.service.close();
+      harness.database.close();
+    }
+  });
+
+  test("clears a live activity when its member is removed", async () => {
+    const harness = createHarness({
+      agents: [{ id: "agent-a", title: "Agent A" }],
+    });
+    try {
+      const room = await harness.service.createRoom({
+        name: "Removed streaming room",
+        memberAgentIds: ["agent-a"],
+      });
+      await harness.service.postRoomMessage({
+        roomId: room.id,
+        text: "Please investigate",
+        poster: { kind: "human" },
+      });
+      const prompt = harness.delivery.enqueues.at(-1)?.text ?? "";
+      const deliveryId = /\[paseo-room-ref \S+ (\S+)\]/.exec(prompt)![1]!;
+      harness.emitAgentEvent({
+        type: "agent_stream",
+        agentId: "agent-a",
+        timestamp: "2026-12-22T08:00:01.000Z",
+        event: {
+          type: "timeline",
+          provider: "codex",
+          turnId: "turn-1",
+          item: { type: "user_message", text: prompt },
+        },
+      });
+
+      await harness.service.removeMember({ roomId: room.id, agentId: "agent-a" });
+
+      expect(
+        harness.events.some(
+          (event) =>
+            event.type === "room.activity" &&
+            event.payload.activity.deliveryId === deliveryId &&
+            event.payload.activity.phase === "done",
+        ),
+      ).toBe(true);
+      expect(harness.service.inspectRoom({ roomId: room.id }).activities).toBeUndefined();
+    } finally {
+      await harness.service.close();
+      harness.database.close();
+    }
+  });
+
+  test("keeps room delivery prompts compact and bounded", async () => {
+    const harness = createHarness({
+      agents: [
+        { id: "agent-a", title: "Agent A with a long title" },
+        { id: "agent-b", title: "Agent B with a long title" },
+      ],
+    });
+    try {
+      const room = await harness.service.createRoom({
+        name: "Compact prompt room",
+        description: "Keep this room description short.",
+        memberAgentIds: ["agent-a", "agent-b"],
+      });
+      const longText = "x".repeat(5_000);
+      await harness.service.postRoomMessage({
+        roomId: room.id,
+        text: longText,
+        poster: { kind: "human" },
+      });
+      const prompt = harness.delivery.enqueues.at(-1)?.text ?? "";
+      expect(prompt).toContain("Room description: Keep this room description short.");
+      expect(prompt).toContain("x".repeat(1_900));
+      expect(prompt).not.toContain("x".repeat(2_100));
+      expect(prompt).not.toContain("Members:");
+      expect(prompt).not.toContain("Unread messages:");
+      expect(prompt).not.toContain("Agent A with a long title");
+      expect(prompt).not.toContain("Agent B with a long title");
+    } finally {
+      await harness.service.close();
+      harness.database.close();
+    }
+  });
+
+  test("replaces streamed activity with an explicit room_post without auto-posting a duplicate", async () => {
+    const harness = createHarness({ agents: [{ id: "agent-a", title: "Agent A" }] });
+    try {
+      const room = await harness.service.createRoom({
+        name: "Tool reply room",
+        memberAgentIds: ["agent-a"],
+      });
+      await harness.service.postRoomMessage({
+        roomId: room.id,
+        text: "Please answer",
+        poster: { kind: "human" },
+      });
+      const prompt = harness.delivery.enqueues.at(-1)?.text ?? "";
+      const deliveryId = /\[paseo-room-ref \S+ (\S+)\]/.exec(prompt)![1]!;
+      const timestamp = "2026-12-22T08:00:01.000Z";
+      harness.emitAgentEvent({
+        type: "agent_stream",
+        agentId: "agent-a",
+        timestamp,
+        event: {
+          type: "timeline",
+          provider: "codex",
+          turnId: "turn-1",
+          item: { type: "user_message", text: prompt },
+        },
+      });
+      harness.emitAgentEvent({
+        type: "agent_stream",
+        agentId: "agent-a",
+        timestamp,
+        event: {
+          type: "timeline",
+          provider: "codex",
+          turnId: "turn-1",
+          item: { type: "assistant_message", text: "Draft" },
+        },
+      });
+
+      const posted = await harness.service.postRoomMessage({
+        roomId: room.id,
+        text: "Final from room_post",
+        poster: { kind: "agent", agentId: "agent-a" },
+      });
+      expect(posted.message).toMatchObject({ text: "Final from room_post", deliveryId });
+      expect(
+        harness.events.some(
+          (event) =>
+            event.type === "room.activity" &&
+            event.payload.activity.phase === "done" &&
+            event.payload.activity.messageId === posted.message.id,
+        ),
+      ).toBe(true);
+
+      harness.emitAgentEvent({
+        type: "agent_stream",
+        agentId: "agent-a",
+        timestamp,
+        event: { type: "turn_completed", provider: "codex", turnId: "turn-1" },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const agentMessages = harness.service
+        .inspectRoom({ roomId: room.id })
+        .messages.filter((message) => message.author.kind === "agent");
+      expect(agentMessages.map((message) => message.text)).toEqual(["Final from room_post"]);
+      expect(harness.service.inspectRoom({ roomId: room.id }).activities).toBeUndefined();
+    } finally {
+      await harness.service.close();
+      harness.database.close();
     }
   });
 });

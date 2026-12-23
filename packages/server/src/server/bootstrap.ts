@@ -1501,6 +1501,52 @@ async function assemblePaseoDaemon({
       if (!wsServer) throw new Error("Daemon is not accepting room deliveries");
       return wsServer.agentMessages;
     },
+    createRoomDispatcher: async (input) => {
+      const profiles = daemonConfigStore.get().agentProfiles ?? [];
+      const profile =
+        profiles.find((candidate) => candidate.id === input.profileId) ??
+        profiles.find((candidate) => candidate.id === "room-dispatch") ??
+        profiles.find((candidate) => candidate.id === "orchestrator-lite") ??
+        profiles[0];
+      if (!profile) {
+        throw new Error("No agent profile is configured for room dispatch");
+      }
+      const workspace = await workspaceRegistry.get(input.workspaceId);
+      if (!workspace) throw new Error(`Workspace not found: ${input.workspaceId}`);
+      if (workspace.archivedAt !== null || workspace.background === true) {
+        throw new Error(`Workspace cannot host a room dispatcher: ${input.workspaceId}`);
+      }
+      const cwd = input.cwd ?? workspace.cwd;
+      if (!cwd) throw new Error(`Workspace has no directory: ${input.workspaceId}`);
+      const title = input.title?.trim() || `dispatch · ${input.roomName}`;
+      const created = await agentManager.createAgent(
+        {
+          provider: profile.provider,
+          cwd,
+          ...(profile.model ? { model: profile.model } : {}),
+          ...(profile.modeId ? { modeId: profile.modeId } : {}),
+          ...(profile.thinkingOptionId ? { thinkingOptionId: profile.thinkingOptionId } : {}),
+          ...(profile.options ? { providerOptions: profile.options } : {}),
+          systemPrompt: [
+            profile.systemPrompt?.trim(),
+            "You are @dispatch, the room dispatcher. Inspect newly added member sessions with list_agents and get_agent_activity, then call room_update_description with a concise description of what each session is working on and how they relate. Preserve valid human-written content. Do not post a room message.",
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
+          title,
+        },
+        undefined,
+        {
+          workspaceId: workspace.workspaceId,
+          initialTitle: title,
+          labels: { "paseo.room.dispatch": input.roomId },
+        },
+      );
+      return { agentId: created.id, title: created.config.title ?? title };
+    },
+    archiveRoomDispatcher: async (agentId) => {
+      await agentManager.archiveAgent(agentId);
+    },
     logger: logger.child({ module: "rooms" }),
   });
   const agentProjector = new AgentProjector({

@@ -34,6 +34,7 @@ describe("native room authorization", () => {
     expect(requiredPermissionForInbound("room.list.request")).toBe("workspace.read");
     expect(requiredPermissionForInbound("room.inspect.request")).toBe("workspace.read");
     expect(requiredPermissionForInbound("room.create.request")).toBe("workspace.write");
+    expect(requiredPermissionForInbound("room.update.request")).toBe("workspace.write");
     expect(requiredPermissionForInbound("room.post.request")).toBe("workspace.write");
     expect(requiredPermissionForInbound("room.add_member.request")).toBe("workspace.write");
     expect(requiredPermissionForInbound("room.remove_member.request")).toBe("workspace.write");
@@ -47,6 +48,7 @@ describe("native room authorization", () => {
     expect(reader.allowsInbound({ type: "room.list.request" })).toBe(true);
     expect(reader.allowsInbound({ type: "room.inspect.request" })).toBe(true);
     expect(reader.allowsInbound({ type: "room.post.request" })).toBe(false);
+    expect(reader.allowsInbound({ type: "room.update.request" })).toBe(false);
     expect(reader.allowsInbound({ type: "room.delete.request" })).toBe(false);
     expect(
       reader.allowsOutbound({
@@ -57,6 +59,7 @@ describe("native room authorization", () => {
 
     const writer = new SessionAuthorization(["workspace.read", "workspace.write"]);
     expect(writer.allowsInbound({ type: "room.post.request" })).toBe(true);
+    expect(writer.allowsInbound({ type: "room.update.request" })).toBe(true);
     expect(writer.allowsInbound({ type: "room.delete.request" })).toBe(false);
 
     const manager = new SessionAuthorization([
@@ -76,6 +79,21 @@ describe("native room authorization", () => {
         payload: { roomId: "room-1", members: [], room: summary },
       },
       {
+        type: "room.activity",
+        payload: {
+          roomId: "room-1",
+          room: summary,
+          activity: {
+            roomId: "room-1",
+            agentId: "agent-1",
+            handle: "impl",
+            title: "Impl",
+            phase: "thinking",
+            updatedAt: now,
+          },
+        },
+      },
+      {
         type: "room.mention",
         payload: { roomId: "room-1", room: summary, message },
       },
@@ -88,6 +106,7 @@ describe("native room authorization", () => {
     for (const type of [
       "room.inspect.request",
       "room.create.request",
+      "room.update.request",
       "room.post.request",
       "room.add_member.request",
       "room.remove_member.request",

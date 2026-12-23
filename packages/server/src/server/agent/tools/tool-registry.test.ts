@@ -168,6 +168,11 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
       scope: "agent",
       permission: "workspace.read",
     });
+    expect(catalog.getTool("room_update_description")).toMatchObject({
+      group: "rooms",
+      scope: "agent",
+      permission: "workspace.write",
+    });
     expect(catalog.getTool("browser_list_tabs")).toMatchObject({
       group: "browser",
       scope: "agent",

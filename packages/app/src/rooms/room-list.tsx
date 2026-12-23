@@ -7,6 +7,7 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useCompactTimeAgo } from "@/hooks/use-time-ago";
 import { RoomAvatar } from "./room-avatar";
+import { roomDescription } from "./state";
 
 export function RoomList({
   rooms,
@@ -69,7 +70,7 @@ function RoomRow({
 }) {
   const updatedAt = new Date(room.updatedAt);
   const time = useCompactTimeAgo(Number.isNaN(updatedAt.getTime()) ? null : updatedAt);
-  const preview = room.lastMessage?.text ?? room.purpose ?? "";
+  const preview = room.lastMessage?.text ?? roomDescription(room) ?? "";
   const visibleMembers = room.members.slice(0, 4);
   const extra = room.members.length - visibleMembers.length;
   const handlePress = useCallback(() => onSelect(room.id), [onSelect, room.id]);

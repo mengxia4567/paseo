@@ -48,6 +48,12 @@ describe("rooms localization", () => {
       ),
     ).toBe("The room action could not be completed. Try again.");
     expect(localizeRoomError(new Error("Legacy failure"), i18n.t)).toBe("Legacy failure");
+    expect(
+      localizeRoomError(
+        Object.assign(new Error("conflict"), { errorCode: "room_revision_conflict" }),
+        i18n.t,
+      ),
+    ).toBe("This room changed while you were editing. Reopen it and try again.");
   });
 
   it("recognizes not-found and access errors as removed-room outcomes", () => {

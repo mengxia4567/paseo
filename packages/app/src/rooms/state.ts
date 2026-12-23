@@ -1,4 +1,5 @@
 import type {
+  RoomActivity,
   RoomDetail,
   RoomMember,
   RoomMessage,
@@ -12,6 +13,7 @@ export interface RoomDetailState {
   error: string | null;
   room: RoomDetail | null;
   loadingEarlier: boolean;
+  activities: RoomActivity[];
 }
 
 export interface HostRoomsState {
@@ -31,6 +33,44 @@ export const EMPTY_HOST_ROOMS: HostRoomsState = {
   nextCursor: null,
   loadingMore: false,
 };
+
+/** The canonical room notes, with the legacy purpose field as the old-host fallback. */
+export function roomDescription(room: Pick<RoomSummary, "description" | "purpose">): string | null {
+  const description = room.description?.trim();
+  if (description) return description;
+  const purpose = room.purpose?.trim();
+  return purpose || null;
+}
+
+export function roomActivityKey(
+  activity: Pick<RoomActivity, "roomId" | "agentId" | "deliveryId" | "turnId">,
+): string {
+  const correlation = activity.deliveryId ?? activity.turnId ?? "";
+  return `${activity.roomId}\u0000${activity.agentId}\u0000${correlation}`;
+}
+
+export function mergeRoomActivity(
+  activities: readonly RoomActivity[],
+  incoming: RoomActivity,
+): RoomActivity[] {
+  const key = roomActivityKey(incoming);
+  const removes = incoming.phase === "done";
+  let replaced = false;
+  const next: RoomActivity[] = [];
+  for (const activity of activities) {
+    if (roomActivityKey(activity) === key) {
+      if (!removes) {
+        next.push(incoming);
+        replaced = true;
+      }
+      continue;
+    }
+    if (removes && incoming.messageId && activity.messageId === incoming.messageId) continue;
+    next.push(activity);
+  }
+  if (!removes && !replaced) next.push(incoming);
+  return next;
+}
 
 export function mergeRoomMessages(
   existing: readonly RoomMessage[],
@@ -107,12 +147,16 @@ export function applyRoomDetail(
       ? mergeRoomMessages(previous.messages, room.messages)
       : mergeRoomMessages(previous?.messages ?? [], room.messages);
   const earlierCount = room.earlierCount ?? previous?.earlierCount;
+  const activities = resolveRoomActivities(state.details[room.id], room, stale);
   const detail: RoomDetail = {
     ...room,
     ...(stale && existingSummary
       ? {
           name: existingSummary.name,
           purpose: existingSummary.purpose,
+          description: existingSummary.description,
+          descriptionUpdatedAt: existingSummary.descriptionUpdatedAt,
+          descriptionUpdatedBy: existingSummary.descriptionUpdatedBy,
           paused: existingSummary.paused,
           members: existingSummary.members,
           unreadMentionCount: existingSummary.unreadMentionCount,
@@ -136,9 +180,19 @@ export function applyRoomDetail(
         error: null,
         room: detail,
         loadingEarlier: false,
+        activities,
       },
     },
   };
+}
+
+function resolveRoomActivities(
+  existing: RoomDetailState | undefined,
+  room: RoomDetail,
+  stale: boolean,
+): RoomActivity[] {
+  if (stale) return existing?.activities ?? room.activities ?? [];
+  return room.activities ?? [];
 }
 
 export function applyRoomSummary(state: HostRoomsState, room: RoomSummary): HostRoomsState {
@@ -174,16 +228,41 @@ export function applyRoomMessage(
   const withSummary = applyRoomSummary(state, input.room);
   const detail = withSummary.details[input.roomId];
   if (!detail?.room) return withSummary;
+  const activities = detail.activities.filter((activity) => {
+    if (input.message.deliveryId && activity.deliveryId === input.message.deliveryId) return false;
+    if (activity.messageId && activity.messageId === input.message.id) return false;
+    return true;
+  });
   return {
     ...withSummary,
     details: {
       ...withSummary.details,
       [input.roomId]: {
         ...detail,
+        activities,
         room: {
           ...detail.room,
           messages: mergeRoomMessages(detail.room.messages, [input.message]),
         },
+      },
+    },
+  };
+}
+
+export function applyRoomActivity(
+  state: HostRoomsState,
+  input: { roomId: string; room: RoomSummary; activity: RoomActivity },
+): HostRoomsState {
+  const withSummary = applyRoomSummary(state, input.room);
+  const detail = withSummary.details[input.roomId];
+  if (!detail) return withSummary;
+  return {
+    ...withSummary,
+    details: {
+      ...withSummary.details,
+      [input.roomId]: {
+        ...detail,
+        activities: mergeRoomActivity(detail.activities, input.activity),
       },
     },
   };

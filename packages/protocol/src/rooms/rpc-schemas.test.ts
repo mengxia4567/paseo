@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  RoomActivityMessageSchema,
   RoomCreateRequestSchema,
   RoomDeletedMessageSchema,
   RoomInspectResponseSchema,
@@ -8,6 +9,8 @@ import {
   RoomMentionMessageSchema,
   RoomMessageMessageSchema,
   RoomPostRequestSchema,
+  RoomUpdateRequestSchema,
+  RoomUpdateResponseSchema,
   RoomUpdatedMessageSchema,
 } from "./rpc-schemas.js";
 import {
@@ -146,9 +149,102 @@ describe("native room protocol", () => {
       ServerInfoStatusPayloadSchema.parse({
         status: "server_info",
         serverId: "server-1",
-        features: { rooms: true, roomsPagination: true, roomsScopedEvents: true },
+        features: {
+          rooms: true,
+          roomsPagination: true,
+          roomsScopedEvents: true,
+          roomsDispatch: true,
+          roomsStreaming: true,
+        },
       }).features?.rooms,
     ).toBe(true);
+  });
+
+  test("accepts room description, dispatch, update, correlation, and activity extensions", () => {
+    const created = RoomCreateRequestSchema.parse({
+      type: "room.create.request",
+      requestId: "create",
+      name: "Extended room",
+      description: "Room notes",
+      memberAgentIds: ["agent-1"],
+      dispatch: { profileId: "orchestrator-lite", workspaceId: "workspace-1" },
+    });
+    expect(created.dispatch?.workspaceId).toBe("workspace-1");
+
+    const update = RoomUpdateRequestSchema.parse({
+      type: "room.update.request",
+      requestId: "update",
+      roomId: room.id,
+      name: "Renamed room",
+      description: "Updated notes",
+      expectedRevision: 4,
+    });
+    expect(update.expectedRevision).toBe(4);
+
+    const updatedRoom = {
+      ...room,
+      description: "Updated notes",
+      descriptionUpdatedAt: room.updatedAt,
+      descriptionUpdatedBy: "human",
+    };
+    expect(
+      RoomUpdateResponseSchema.parse({
+        type: "room.update.response",
+        payload: { requestId: "update", room: updatedRoom, error: null },
+      }).payload.room?.description,
+    ).toBe("Updated notes");
+
+    const inspect = RoomInspectResponseSchema.parse({
+      type: "room.inspect.response",
+      payload: {
+        requestId: "inspect",
+        room: {
+          ...updatedRoom,
+          members: [{ ...room.members[0], role: "dispatch" }],
+          messages: [
+            {
+              id: "msg-1",
+              roomId: room.id,
+              seq: 2,
+              author: { kind: "agent", agentId: "agent-1", handle: "impl", title: "Impl" },
+              text: "Done",
+              createdAt: room.updatedAt,
+              replyToSeq: 1,
+              deliveryId: "delivery-1",
+            },
+          ],
+          hasEarlierMessages: false,
+          activities: [
+            {
+              roomId: room.id,
+              agentId: "agent-1",
+              handle: "impl",
+              title: "Impl",
+              deliveryId: "delivery-2",
+              replyToSeq: 2,
+              phase: "streaming",
+              text: "Working",
+              updatedAt: room.updatedAt,
+            },
+          ],
+        },
+        error: null,
+      },
+    });
+    expect(inspect.payload.room?.members[0]?.role).toBe("dispatch");
+    expect(inspect.payload.room?.messages[0]?.deliveryId).toBe("delivery-1");
+    expect(inspect.payload.room?.activities?.[0]?.phase).toBe("streaming");
+
+    expect(
+      RoomActivityMessageSchema.parse({
+        type: "room.activity",
+        payload: {
+          roomId: room.id,
+          room: updatedRoom,
+          activity: inspect.payload.room!.activities![0]!,
+        },
+      }).payload.activity.text,
+    ).toBe("Working");
   });
 
   test("accepts remediation optional fields while keeping legacy payloads valid", () => {
@@ -246,6 +342,7 @@ describe("native room protocol", () => {
       "room.updated",
       "room.message",
       "room.members_updated",
+      "room.activity",
       "room.mention",
       "room.deleted",
     ]) {

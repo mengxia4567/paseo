@@ -17,7 +17,8 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { RoomAvatar } from "./room-avatar";
-import { groupDirectoryByProject, type RoomDirectoryAgent } from "./directory";
+import type { RoomDirectoryAgent } from "./directory";
+import { DirectoryPicker } from "./directory-picker";
 import { localizeRoomError } from "./errors";
 
 type MemberAction = "add" | "remove";
@@ -73,10 +74,11 @@ export function MembersSheet({
       value.toLowerCase().includes(needle),
     );
   const current = members
-    .map(
-      (member) =>
-        directory.find((agent) => agent.agentId === member.agentId) ?? fallbackMember(member),
-    )
+    .map((member) => {
+      const resolved =
+        directory.find((agent) => agent.agentId === member.agentId) ?? fallbackMember(member);
+      return member.role === "dispatch" ? { ...resolved, handle: "dispatch" } : resolved;
+    })
     .filter(matches);
   const orderedCurrent = focusAgentId
     ? [...current].sort(
@@ -84,8 +86,9 @@ export function MembersSheet({
           Number(right.agentId === focusAgentId) - Number(left.agentId === focusAgentId),
       )
     : current;
-  const available = directory.filter((agent) => !memberIds.has(agent.agentId) && matches(agent));
-  const groups = groupDirectoryByProject(available);
+  const available = directory.filter(
+    (agent) => !memberIds.has(agent.agentId) && !agent.dispatch && matches(agent),
+  );
 
   const runAction = useCallback(
     async (agent: RoomDirectoryAgent, action: MemberAction) => {
@@ -127,6 +130,26 @@ export function MembersSheet({
       }
     },
     [mutationsDisabled, onAdd, onRemove, t],
+  );
+  const renderAvailableAgent = useCallback(
+    (agent: RoomDirectoryAgent) => (
+      <MemberRow
+        agent={agent}
+        serverId={serverId}
+        focused={focusAgentId === agent.agentId}
+        actionLabel={t("rooms.add")}
+        actionPendingLabel={t("rooms.adding")}
+        statusLabel={memberStatusLabel(agent, t)}
+        notDeliverableLabel={null}
+        operation={operations[agent.agentId]}
+        disabled={mutationsDisabled}
+        action="add"
+        onAction={runAction}
+        actionTestID={`rooms-add-${agent.agentId}`}
+        testID={`rooms-available-${agent.agentId}`}
+      />
+    ),
+    [focusAgentId, mutationsDisabled, operations, runAction, serverId, t],
   );
 
   const header = useMemo<SheetHeader>(
@@ -204,31 +227,12 @@ export function MembersSheet({
           {needle ? t("rooms.noSessionMatch") : t("rooms.allJoined", { host: hostLabel })}
         </Text>
       ) : (
-        groups.map((group) => (
-          <View key={`${group.project}/${group.workspace}`}>
-            <Text style={styles.group}>
-              {group.project} / {group.workspace}
-            </Text>
-            {group.agents.map((agent) => (
-              <MemberRow
-                key={agent.agentId}
-                agent={agent}
-                serverId={serverId}
-                focused={focusAgentId === agent.agentId}
-                actionLabel={t("rooms.add")}
-                actionPendingLabel={t("rooms.adding")}
-                statusLabel={memberStatusLabel(agent, t)}
-                notDeliverableLabel={null}
-                operation={operations[agent.agentId]}
-                disabled={mutationsDisabled}
-                action="add"
-                onAction={runAction}
-                actionTestID={`rooms-add-${agent.agentId}`}
-                testID={`rooms-available-${agent.agentId}`}
-              />
-            ))}
-          </View>
-        ))
+        <DirectoryPicker
+          agents={available}
+          searchActive={needle.length > 0}
+          testIDPrefix="rooms-members-group"
+          renderAgent={renderAvailableAgent}
+        />
       )}
     </AdaptiveModalSheet>
   );
@@ -389,11 +393,6 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
     paddingVertical: theme.spacing[2],
-  },
-  group: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
-    marginBottom: theme.spacing[1],
   },
   row: {
     minHeight: 56,

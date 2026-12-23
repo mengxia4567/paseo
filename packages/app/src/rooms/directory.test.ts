@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
-import { buildRoomDirectory, isRoomEligibleAgent, roomHandleForAgent } from "./directory";
+import {
+  buildRoomDirectory,
+  isRoomEligibleAgent,
+  roomDispatchForAgents,
+  roomHandleForAgent,
+} from "./directory";
 
 function agent(overrides: Partial<Agent> & { internal?: boolean } = {}): Agent {
   return {
@@ -53,19 +58,53 @@ describe("room directory eligibility", () => {
   it("builds member options from eligible sessions only", () => {
     const rows = buildRoomDirectory({
       agents: [
-        agent({ id: "ok", title: "Okay" }),
+        agent({ id: "ok", title: "Okay", workspaceId: workspace.id, cwd: "/repo/worktree" }),
         agent({ id: "child", parentAgentId: "ok" }),
         agent({ id: "archived", archivedAt: new Date() }),
       ],
       workspaces: new Map([[workspace.id, workspace]]),
     });
     expect(rows.map((row) => row.agentId)).toEqual(["ok"]);
-    expect(rows[0]).toMatchObject({ available: true, running: false });
+    expect(rows[0]).toMatchObject({
+      available: true,
+      running: false,
+      workspaceId: workspace.id,
+      cwd: "/repo/worktree",
+    });
+  });
+
+  it("marks automatic dispatch sessions so pickers can exclude them from invitations", () => {
+    const rows = buildRoomDirectory({
+      agents: [
+        agent({
+          id: "dispatch_1",
+          title: "dispatch · Feature 1",
+          labels: { "paseo.room.dispatch": "room_1" },
+        }),
+      ],
+      workspaces: new Map(),
+    });
+    expect(rows[0]).toMatchObject({ agentId: "dispatch_1", dispatch: true });
   });
 
   it("derives the same Unicode handle base as the daemon", () => {
     expect(roomHandleForAgent(agent({ title: "レビュー担当" }))).toBe("レビュー担当");
     expect(roomHandleForAgent(agent({ title: "Développeur · API" }))).toBe("développeur-api");
     expect(roomHandleForAgent(agent({ id: "agent_1", title: "Human" }))).toBe("human-2");
+  });
+
+  it("takes dispatcher launch context from the first selected session", () => {
+    const rows = buildRoomDirectory({
+      agents: [
+        agent({ id: "first", title: "First", workspaceId: "ws_1", cwd: "/repo/first" }),
+        agent({ id: "second", title: "Second", workspaceId: "ws_2", cwd: "/repo/second" }),
+      ],
+      workspaces: new Map(),
+    });
+    expect(roomDispatchForAgents(rows)).toEqual({
+      workspaceId: "ws_1",
+      cwd: "/repo/first",
+    });
+    expect(roomDispatchForAgents([])).toEqual({});
   });
 });

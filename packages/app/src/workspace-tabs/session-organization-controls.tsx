@@ -21,13 +21,9 @@ import {
   clampWorkspaceTabLiveWidth,
   stepWorkspaceTabWidth,
   WORKSPACE_TAB_WIDTH_MANUAL_MAX,
-  workspaceTabManualWidth,
   workspaceTabWidthAfterResize,
-  workspaceTabWidthMode,
-  type WorkspaceTabWidthMode,
   type WorkspaceTabWidthPreference,
 } from "@/workspace-tabs/tab-widths";
-import { workspaceTabWidthHint, workspaceTabWidthReadout } from "@/workspace-tabs/tab-width-i18n";
 import type { WorkspaceTabWidthController } from "@/workspace-tabs/tab-width-store";
 import ArrowDown from "lucide-react-native/icons/arrow-down";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
@@ -38,6 +34,7 @@ import Pencil from "lucide-react-native/icons/pencil";
 import Pin from "lucide-react-native/icons/pin";
 import PinOff from "lucide-react-native/icons/pin-off";
 import Ungroup from "lucide-react-native/icons/ungroup";
+import X from "lucide-react-native/icons/x";
 import { AppearanceText as Text } from "@/appearance/text";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { AdaptiveRenameModal } from "@/components/rename-modal";
@@ -48,7 +45,6 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
-  ContextMenuLabel,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { FormTextInput } from "@/components/ui/form-field";
@@ -62,6 +58,7 @@ import {
   groupKey,
   matchesSessionGroupQuery,
   moveSessionItem,
+  removeOrganizedAgents,
   sessionKey,
   toggleSessionPin,
   writeSessionGroup,
@@ -256,8 +253,10 @@ const GroupIcon = withUnistyles(Layers, (theme) => ({ color: theme.colors.foregr
 const Chevron = withUnistyles(ChevronDown, (theme) => ({ color: theme.colors.foregroundMuted }));
 const MenuPencil = withUnistyles(Pencil, (theme) => ({ color: theme.colors.foregroundMuted }));
 const MenuUngroup = withUnistyles(Ungroup, (theme) => ({ color: theme.colors.foregroundMuted }));
+const MenuClose = withUnistyles(X, (theme) => ({ color: theme.colors.foregroundMuted }));
 const MENU_PENCIL_ICON = <MenuPencil size={16} />;
 const MENU_UNGROUP_ICON = <MenuUngroup size={16} />;
+const MENU_CLOSE_ICON = <MenuClose size={16} />;
 const noSelect = () => {};
 const noOptions: [] = [];
 const GROUP_COUNT_DIGIT_WIDTH = 8;
@@ -314,6 +313,7 @@ function GroupMemberOption({
   active,
   onPress,
   onRename,
+  onClose,
   serverId,
   provider,
   bucket,
@@ -323,6 +323,7 @@ function GroupMemberOption({
   active: boolean;
   onPress: () => void;
   onRename: (id: string, title: string) => void;
+  onClose: (id: string) => void;
   serverId: string;
   provider: string;
   bucket: SidebarStateBucket | null;
@@ -351,6 +352,7 @@ function GroupMemberOption({
     () => onRename(option.id, option.label),
     [onRename, option.id, option.label],
   );
+  const close = useCallback(() => onClose(option.id), [onClose, option.id]);
   return (
     <ContextMenu>
       <ComboboxItem
@@ -367,6 +369,13 @@ function GroupMemberOption({
       <ContextMenuContent>
         <ContextMenuItem leading={MENU_PENCIL_ICON} onSelect={rename}>
           {t("workspace.tabs.menu.rename")}
+        </ContextMenuItem>
+        <ContextMenuItem
+          leading={MENU_CLOSE_ICON}
+          testID={`session-group-member-close-${option.id}`}
+          onSelect={close}
+        >
+          {t("workspace.tabs.menu.close")}
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
@@ -479,107 +488,37 @@ function useSessionGroupWidthActions(input: {
   const resolvedMinWidth = minWidth ?? 66;
   const resolvedNaturalFullWidth = naturalFullWidth ?? width ?? resolvedMinWidth;
   const resolvedWidth = width ?? resolvedNaturalFullWidth;
-  const mode = workspaceTabWidthMode(preference);
-  const canShorten = Boolean(widthController) && resolvedWidth > resolvedMinWidth;
-  const canLengthen =
-    Boolean(widthController) &&
-    mode !== "full" &&
-    resolvedWidth < Math.min(resolvedNaturalFullWidth, WORKSPACE_TAB_WIDTH_MANUAL_MAX);
-  const setGroupWidth = useCallback(
+  const commitGroupWidth = useCallback(
     (next: WorkspaceTabWidthPreference | null) => {
       widthController?.setWidth(widthKey, next);
     },
     [widthController, widthKey],
   );
-  const stepGroupWidth = useCallback(
-    (delta: number) => {
-      if (!widthController) return;
-      setGroupWidth(
-        stepWorkspaceTabWidth({
-          width: resolvedWidth,
-          delta,
-          minWidth: resolvedMinWidth,
-          naturalFullWidth: resolvedNaturalFullWidth,
-          preference,
-        }),
-      );
-    },
-    [
-      preference,
-      resolvedMinWidth,
-      resolvedNaturalFullWidth,
-      resolvedWidth,
-      setGroupWidth,
-      widthController,
-    ],
-  );
-  const shortenGroup = useCallback(() => stepGroupWidth(-32), [stepGroupWidth]);
-  const lengthenGroup = useCallback(() => stepGroupWidth(32), [stepGroupWidth]);
-  const selectManualGroupWidth = useCallback(() => {
-    if (!widthController) return;
-    setGroupWidth(
-      typeof preference === "number"
-        ? preference
-        : workspaceTabManualWidth(resolvedNaturalFullWidth, resolvedMinWidth),
-    );
-  }, [preference, resolvedMinWidth, resolvedNaturalFullWidth, setGroupWidth, widthController]);
-  const showFullGroup = useCallback(() => setGroupWidth("full"), [setGroupWidth]);
-  const resetGroupWidth = useCallback(() => setGroupWidth(null), [setGroupWidth]);
   return {
     preference,
-    mode,
     resolvedMinWidth,
     resolvedNaturalFullWidth,
     resolvedWidth,
-    canShorten,
-    canLengthen,
-    shortenGroup,
-    lengthenGroup,
-    selectManualGroupWidth,
-    showFullGroup,
-    resetGroupWidth,
-    commitGroupWidth: setGroupWidth,
+    commitGroupWidth,
   };
 }
 
 function SessionGroupMenuItems({
   groupName,
-  mode,
-  widthReadout,
-  widthHint,
-  canShorten,
-  canLengthen,
-  showWidthActions,
   onRename,
   onDissolve,
   onMoveEarlier,
   onMoveLater,
   canMoveEarlier,
   canMoveLater,
-  onShorten,
-  onLengthen,
-  onSelectManual,
-  onShowFull,
-  onResetWidth,
 }: {
   groupName: string;
-  mode: WorkspaceTabWidthMode;
-  widthReadout: string;
-  widthHint: string;
-  canShorten: boolean;
-  canLengthen: boolean;
-  showWidthActions: boolean;
   onRename: () => void;
   onDissolve: () => void;
   onMoveEarlier?: () => void;
   onMoveLater?: () => void;
   canMoveEarlier?: boolean;
   canMoveLater?: boolean;
-  onShorten: () => void;
-  onLengthen: () => void;
-  onSelectManual: () => void;
-  onShowFull: () => void;
-  onResetWidth: () => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -599,27 +538,6 @@ function SessionGroupMenuItems({
         <ContextMenuItem disabled={!canMoveLater} onSelect={onMoveLater}>
           {t("workspace.sessionOrganization.moveLater", { name: groupName })}
         </ContextMenuItem>
-      ) : null}
-      {showWidthActions ? (
-        <>
-          <ContextMenuLabel>{widthReadout}</ContextMenuLabel>
-          <ContextMenuLabel>{widthHint}</ContextMenuLabel>
-          <ContextMenuItem selected={mode === "auto"} onSelect={onResetWidth}>
-            {t("workspace.tabs.menu.widthAuto")}
-          </ContextMenuItem>
-          <ContextMenuItem selected={mode === "manual"} onSelect={onSelectManual}>
-            {t("workspace.tabs.menu.widthManual", { max: WORKSPACE_TAB_WIDTH_MANUAL_MAX })}
-          </ContextMenuItem>
-          <ContextMenuItem selected={mode === "full"} onSelect={onShowFull}>
-            {t("workspace.tabs.menu.widthFull")}
-          </ContextMenuItem>
-          <ContextMenuItem disabled={!canShorten} onSelect={onShorten}>
-            {t("workspace.tabs.menu.shorten")}
-          </ContextMenuItem>
-          <ContextMenuItem disabled={!canLengthen} onSelect={onLengthen}>
-            {t("workspace.tabs.menu.lengthen")}
-          </ContextMenuItem>
-        </>
       ) : null}
     </ContextMenuContent>
   );
@@ -761,6 +679,16 @@ export function SessionGroupChip({
     setOpen(false);
     setRenameTarget({ id, title });
   }, []);
+  const closeMember = useCallback(
+    (id: string) => {
+      setOpen(false);
+      void controller.closeAgent(id).then((closed) => {
+        if (!closed) return false;
+        return controller.save((current) => removeOrganizedAgents(current, [id]));
+      });
+    },
+    [controller],
+  );
   const renderOption = useCallback(
     (props: {
       option: ComboboxOption;
@@ -773,13 +701,14 @@ export function SessionGroupChip({
         <GroupMemberOption
           {...props}
           onRename={renameMember}
+          onClose={closeMember}
           serverId={serverId}
           provider={status?.provider ?? "codex"}
           bucket={status?.bucket ?? null}
         />
       );
     },
-    [renameMember, serverId, statusById],
+    [closeMember, renameMember, serverId, statusById],
   );
   const submitRename = useCallback(
     async (name: string) => {
@@ -817,17 +746,9 @@ export function SessionGroupChip({
   );
   const {
     preference,
-    mode,
     resolvedMinWidth,
     resolvedNaturalFullWidth,
     resolvedWidth,
-    canShorten,
-    canLengthen,
-    shortenGroup,
-    lengthenGroup,
-    selectManualGroupWidth,
-    showFullGroup,
-    resetGroupWidth,
     commitGroupWidth,
   } = useSessionGroupWidthActions({
     groupId: group.id,
@@ -836,8 +757,6 @@ export function SessionGroupChip({
     naturalFullWidth,
     widthController,
   });
-  const widthReadout = workspaceTabWidthReadout(mode, resolvedWidth, t);
-  const widthHint = workspaceTabWidthHint(mode, t);
   const showResizeGrip =
     isWeb && finePointer && Boolean(widthController && onLiveWidth && width && !expandedWidth);
   return (
@@ -869,23 +788,12 @@ export function SessionGroupChip({
         </ContextMenuTrigger>
         <SessionGroupMenuItems
           groupName={group.name}
-          mode={mode}
-          widthReadout={widthReadout}
-          widthHint={widthHint}
-          canShorten={canShorten}
-          canLengthen={canLengthen}
-          showWidthActions={Boolean(widthController)}
           onRename={renameGroup}
           onDissolve={dissolveGroup}
           onMoveEarlier={onMoveEarlier}
           onMoveLater={onMoveLater}
           canMoveEarlier={canMoveEarlier}
           canMoveLater={canMoveLater}
-          onShorten={shortenGroup}
-          onLengthen={lengthenGroup}
-          onSelectManual={selectManualGroupWidth}
-          onShowFull={showFullGroup}
-          onResetWidth={resetGroupWidth}
         />
       </ContextMenu>
       <SessionGroupRunningCount
@@ -936,23 +844,10 @@ export function SessionGroupChip({
 
 type ManagePage = { kind: "overview" } | { kind: "group"; id?: string };
 
-export interface ActiveTabWidthControl {
-  name: string;
-  width: number;
-  minWidth: number;
-  naturalFullWidth: number;
-  preference: WorkspaceTabWidthPreference | undefined;
-  setWidth: (preference: WorkspaceTabWidthPreference | null) => void;
-}
-
 export function SessionOrganizationButton({
   controller,
-  onResetTabWidths,
-  activeTabWidth,
 }: {
   controller: SessionOrganizationController;
-  onResetTabWidths?: () => void;
-  activeTabWidth?: ActiveTabWidthControl;
 }) {
   const { t } = useTranslation();
   const label = t("workspace.sessionOrganization.manage");
@@ -985,12 +880,7 @@ export function SessionOrganizationButton({
         desktopMinWidth={310}
       >
         {page?.kind === "overview" ? (
-          <SessionOrganizationOverview
-            controller={controller}
-            edit={editGroup}
-            onResetTabWidths={onResetTabWidths}
-            activeTabWidth={activeTabWidth}
-          />
+          <SessionOrganizationOverview controller={controller} edit={editGroup} />
         ) : null}
         {page?.kind === "group" ? (
           <SessionGroupEditor
@@ -1008,13 +898,9 @@ export function SessionOrganizationButton({
 function SessionOrganizationOverview({
   controller,
   edit,
-  onResetTabWidths,
-  activeTabWidth,
 }: {
   controller: SessionOrganizationController;
   edit: (id?: string) => void;
-  onResetTabWidths?: () => void;
-  activeTabWidth?: ActiveTabWidthControl;
 }) {
   const { t } = useTranslation();
   const { state, agents, repairRequired } = controller;
@@ -1051,7 +937,6 @@ function SessionOrganizationOverview({
           </Text>
         </View>
       ) : null}
-      {activeTabWidth ? <ActiveTabWidthPanel control={activeTabWidth} /> : null}
       <Button
         variant="secondary"
         size="sm"
@@ -1061,11 +946,6 @@ function SessionOrganizationOverview({
       >
         {t("workspace.sessionOrganization.newGroup")}
       </Button>
-      {onResetTabWidths ? (
-        <Button variant="ghost" size="sm" onPress={onResetTabWidths}>
-          {t("workspace.sessionOrganization.resetTabWidths")}
-        </Button>
-      ) : null}
       {items.length === 0 && !repairRequired ? (
         <Text style={styles.hint}>{t("workspace.sessionOrganization.noOrganizableSessions")}</Text>
       ) : null}
@@ -1079,123 +959,6 @@ function SessionOrganizationOverview({
           edit={edit}
         />
       ))}
-    </View>
-  );
-}
-
-function WidthModeButton({
-  selected,
-  label,
-  testID,
-  onPress,
-}: {
-  selected: boolean;
-  label: string;
-  testID: string;
-  onPress: () => void;
-}) {
-  const accessibilityState = useMemo(() => ({ selected }), [selected]);
-  return (
-    <Button
-      size="sm"
-      variant={selected ? "secondary" : "ghost"}
-      accessibilityState={accessibilityState}
-      aria-pressed={selected}
-      onPress={onPress}
-      testID={testID}
-    >
-      {label}
-    </Button>
-  );
-}
-
-function ActiveTabWidthPanel({ control }: { control: ActiveTabWidthControl }) {
-  const { t } = useTranslation();
-  const mode = workspaceTabWidthMode(control.preference);
-  const readout = workspaceTabWidthReadout(mode, control.width, t);
-  const hint = workspaceTabWidthHint(mode, t);
-  const canShorten = control.width > control.minWidth;
-  const canLengthen =
-    mode !== "full" &&
-    control.width < Math.min(control.naturalFullWidth, WORKSPACE_TAB_WIDTH_MANUAL_MAX);
-  const step = useCallback(
-    (delta: number) => {
-      control.setWidth(
-        stepWorkspaceTabWidth({
-          width: control.width,
-          delta,
-          minWidth: control.minWidth,
-          naturalFullWidth: control.naturalFullWidth,
-          preference: control.preference,
-        }),
-      );
-    },
-    [control],
-  );
-  const selectAuto = useCallback(() => control.setWidth(null), [control]);
-  const selectFull = useCallback(() => control.setWidth("full"), [control]);
-  const selectManual = useCallback(() => {
-    control.setWidth(
-      typeof control.preference === "number"
-        ? control.preference
-        : workspaceTabManualWidth(control.naturalFullWidth, control.minWidth),
-    );
-  }, [control]);
-  const shorten = useCallback(() => step(-32), [step]);
-  const lengthen = useCallback(() => step(32), [step]);
-  return (
-    <View style={styles.widthPanel} testID="session-organization-width-panel">
-      <Text style={styles.sectionTitle}>{t("workspace.tabs.menu.widthTitle")}</Text>
-      <Text style={styles.widthReadout} testID="session-organization-width-readout">
-        {readout}
-      </Text>
-      <View style={styles.widthModeRow} accessibilityRole="radiogroup">
-        <WidthModeButton
-          selected={mode === "auto"}
-          label={t("workspace.tabs.menu.widthAuto")}
-          onPress={selectAuto}
-          testID="session-organization-width-auto"
-        />
-        <WidthModeButton
-          selected={mode === "manual"}
-          label={t("workspace.tabs.menu.widthManualShort", {
-            max: WORKSPACE_TAB_WIDTH_MANUAL_MAX,
-          })}
-          onPress={selectManual}
-          testID="session-organization-width-manual"
-        />
-        <WidthModeButton
-          selected={mode === "full"}
-          label={t("workspace.tabs.menu.widthFull")}
-          onPress={selectFull}
-          testID="session-organization-width-full"
-        />
-      </View>
-      <Text style={styles.hint} testID="session-organization-width-hint">
-        {hint}
-      </Text>
-      {mode === "manual" ? (
-        <View style={styles.widthStepRow}>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={!canShorten}
-            onPress={shorten}
-            testID="session-organization-width-shorten"
-          >
-            {t("workspace.tabs.menu.shorten")}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={!canLengthen}
-            onPress={lengthen}
-            testID="session-organization-width-lengthen"
-          >
-            {t("workspace.tabs.menu.lengthen")}
-          </Button>
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -1691,31 +1454,6 @@ const styles = StyleSheet.create((theme) => ({
   repairDescription: {
     fontSize: 11,
     color: theme.colors.foregroundMuted,
-  },
-  widthPanel: {
-    padding: 8,
-    gap: 6,
-    borderRadius: theme.borderRadius.sm,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-  },
-  widthReadout: {
-    fontSize: 11,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.foreground,
-    paddingHorizontal: 8,
-  },
-  widthModeRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 4,
-    paddingHorizontal: 2,
-  },
-  widthStepRow: {
-    flexDirection: "row",
-    gap: 4,
-    paddingHorizontal: 2,
   },
   body: { padding: 8, gap: 5 },
   row: { flexDirection: "row", alignItems: "center", minHeight: 36, gap: 4 },

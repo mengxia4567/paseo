@@ -66,7 +66,6 @@ test("creates, chats in, manages members, pauses, reloads, and deletes a native 
     const newRoomSheet = page.getByTestId("rooms-new-sheet");
     await expect(newRoomSheet).toBeVisible();
     await page.getByTestId("rooms-new-name").fill("Feature 1 · dependency sync");
-    await page.getByTestId("rooms-new-purpose").fill("Sync implementation and interface changes");
     await expect(page.getByTestId(`rooms-new-member-${alpha.id}`)).toBeVisible({
       timeout: 30_000,
     });

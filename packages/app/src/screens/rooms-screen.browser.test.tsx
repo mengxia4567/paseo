@@ -22,6 +22,7 @@ import {
 import { resetRoomsUiState } from "@/rooms/ui-store";
 import { loadMoreHostRooms, openRoomDetail } from "@/rooms/sync";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
+import { useSessionStore } from "@/stores/session-store";
 import { RoomsScreen } from "./rooms-screen";
 
 const runtime = vi.hoisted(() => ({
@@ -31,6 +32,8 @@ const runtime = vi.hoisted(() => ({
   hosts: [{ serverId: "host", label: "Dev machine" }],
   client: {
     createRoom: vi.fn(),
+    updateRoom: vi.fn(),
+    supportsRoomsDispatch: vi.fn(() => true),
     setRoomPaused: vi.fn(),
     deleteRoom: vi.fn(),
     postRoomMessage: vi.fn(),
@@ -137,8 +140,33 @@ vi.mock("@/rooms/members-sheet", () => ({
 }));
 
 vi.mock("@/rooms/new-room-sheet", () => ({
-  NewRoomSheet: ({ visible }: { visible: boolean }) =>
-    visible ? <div data-testid="rooms-new-sheet" /> : null,
+  NewRoomSheet: function MockNewRoomSheet({
+    visible,
+    dispatchSupported,
+    onCreate,
+  }: {
+    visible: boolean;
+    dispatchSupported?: boolean;
+    onCreate: (input: { name: string; memberAgentIds: string[] }) => Promise<void>;
+  }) {
+    const createSelected = React.useCallback(() => {
+      void onCreate({ name: "Created", memberAgentIds: ["agent_a"] });
+    }, [onCreate]);
+    const createEmpty = React.useCallback(() => {
+      void onCreate({ name: "Created", memberAgentIds: [] });
+    }, [onCreate]);
+    return visible ? (
+      <div data-testid="rooms-new-sheet">
+        <span data-testid="rooms-new-dispatch-supported">{String(dispatchSupported === true)}</span>
+        <button type="button" data-testid="rooms-new-mock-create-selected" onClick={createSelected}>
+          create with session
+        </button>
+        <button type="button" data-testid="rooms-new-mock-create-empty" onClick={createEmpty}>
+          create empty
+        </button>
+      </div>
+    ) : null;
+  },
 }));
 
 vi.mock("@/rooms/sync", () => ({
@@ -195,6 +223,7 @@ const room: RoomSummary = {
   lastMessage: null,
   createdAt: "2026-12-22T06:00:00.000Z",
   updatedAt: "2026-12-22T06:01:00.000Z",
+  revision: 3,
 };
 
 let root: Root | null = null;
@@ -207,6 +236,18 @@ beforeEach(() => {
   runtime.hosts = [{ serverId: "host", label: "Dev machine" }];
   vi.clearAllMocks();
   resetRoomsUiState();
+  useSessionStore.setState((state) => ({ ...state, sessions: {} }));
+  runtime.client.supportsRoomsDispatch.mockReturnValue(true);
+  runtime.client.createRoom.mockResolvedValue({
+    ...room,
+    id: "room_created",
+    messages: [],
+    hasEarlierMessages: false,
+  });
+  runtime.client.updateRoom.mockResolvedValue({
+    ...room,
+    description: "Edited description",
+  });
   runtime.client.setRoomPaused.mockResolvedValue({ ...room, paused: "manual" });
   runtime.client.deleteRoom.mockResolvedValue("room_1");
   runtime.client.inspectRoom.mockResolvedValue({
@@ -293,6 +334,13 @@ function mount(): HTMLDivElement {
     );
   });
   return container;
+}
+
+function unmount(): void {
+  act(() => root?.unmount());
+  container?.remove();
+  root = null;
+  container = null;
 }
 
 describe("RoomsScreen", () => {
@@ -624,5 +672,233 @@ describe("RoomsScreen", () => {
       client: runtime.client,
       serverId: "host",
     });
+  });
+
+  it("passes dispatcher launch context from the first selected session only when supported", async () => {
+    useSessionStore.setState((state) => ({
+      ...state,
+      sessions: {
+        ...state.sessions,
+        host: {
+          agents: new Map([
+            [
+              "dispatch_old",
+              {
+                id: "dispatch_old",
+                provider: "codex",
+                status: "idle",
+                turn: { active: false },
+                createdAt: new Date("2026-12-22T05:00:00.000Z"),
+                updatedAt: new Date("2026-12-22T05:00:00.000Z"),
+                lastUserMessageAt: null,
+                lastActivityAt: new Date("2026-12-22T05:00:00.000Z"),
+                capabilities: {},
+                currentModeId: null,
+                availableModes: [],
+                pendingPermissions: [],
+                persistence: null,
+                title: "A dispatch session",
+                cwd: "/repo/old",
+                workspaceId: "ws_old",
+                model: null,
+                parentAgentId: null,
+                labels: { "paseo.room.dispatch": "room_old" },
+              },
+            ],
+            [
+              "agent_a",
+              {
+                id: "agent_a",
+                provider: "codex",
+                status: "idle",
+                turn: { active: false },
+                createdAt: new Date("2026-12-22T06:00:00.000Z"),
+                updatedAt: new Date("2026-12-22T06:00:00.000Z"),
+                lastUserMessageAt: null,
+                lastActivityAt: new Date("2026-12-22T06:00:00.000Z"),
+                capabilities: {},
+                currentModeId: null,
+                availableModes: [],
+                pendingPermissions: [],
+                persistence: null,
+                title: "Alpha",
+                cwd: "/repo/core",
+                workspaceId: "ws_1",
+                model: null,
+                parentAgentId: null,
+                labels: {},
+              },
+            ],
+          ]),
+          workspaces: new Map(),
+        } as unknown as (typeof state.sessions)[string],
+      },
+    }));
+    let view = mount();
+    act(() => view.querySelector<HTMLElement>('[data-testid="rooms-new"]')?.click());
+    expect(view.querySelector('[data-testid="rooms-new-dispatch-supported"]')?.textContent).toBe(
+      "true",
+    );
+    expect(view.querySelector('[data-testid="rooms-new-member-dispatch_old"]')).toBeNull();
+    act(() => {
+      view.querySelector<HTMLElement>('[data-testid="rooms-new-mock-create-selected"]')?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(runtime.client.createRoom).toHaveBeenNthCalledWith(1, {
+      name: "Created",
+      memberAgentIds: ["agent_a"],
+      dispatch: { workspaceId: "ws_1", cwd: "/repo/core" },
+    });
+
+    act(() => view.querySelector<HTMLElement>('[data-testid="rooms-new"]')?.click());
+    act(() => {
+      view.querySelector<HTMLElement>('[data-testid="rooms-new-mock-create-empty"]')?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(runtime.client.createRoom).toHaveBeenNthCalledWith(2, {
+      name: "Created",
+      memberAgentIds: [],
+      dispatch: { workspaceId: "ws_1", cwd: "/repo/core" },
+    });
+
+    unmount();
+    useSessionStore.setState((state) => ({ ...state, sessions: {} }));
+    runtime.client.createRoom.mockClear();
+    view = mount();
+    act(() => view.querySelector<HTMLElement>('[data-testid="rooms-new"]')?.click());
+    act(() => {
+      view.querySelector<HTMLElement>('[data-testid="rooms-new-mock-create-empty"]')?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(runtime.client.createRoom).toHaveBeenCalledWith({
+      name: "Created",
+      memberAgentIds: [],
+      dispatch: {},
+    });
+
+    unmount();
+    runtime.client.supportsRoomsDispatch.mockReturnValue(false);
+    runtime.client.createRoom.mockClear();
+    view = mount();
+    act(() => view.querySelector<HTMLElement>('[data-testid="rooms-new"]')?.click());
+    expect(view.querySelector('[data-testid="rooms-new-dispatch-supported"]')?.textContent).toBe(
+      "false",
+    );
+    act(() => {
+      view.querySelector<HTMLElement>('[data-testid="rooms-new-mock-create-selected"]')?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(runtime.client.createRoom).toHaveBeenCalledWith({
+      name: "Created",
+      memberAgentIds: ["agent_a"],
+    });
+  });
+
+  it("edits a room with the current revision and surfaces revision conflicts", async () => {
+    const view = mount();
+    expect(view.querySelector('[data-testid="rooms-edit"]')).not.toBeNull();
+    act(() => view.querySelector<HTMLElement>('[data-testid="rooms-edit"]')?.click());
+    await expect
+      .poll(() => document.querySelector('[data-testid="rooms-edit-sheet"]') !== null)
+      .toBe(true);
+    const description = document.querySelector<HTMLTextAreaElement>(
+      '[data-testid="rooms-edit-description"]',
+    );
+    expect(description?.value).toBe("Wait for feature 2");
+    await userEvent.fill(description!, "Edited description");
+    act(() => {
+      document.querySelector<HTMLElement>('[data-testid="rooms-edit-save"]')?.click();
+    });
+    await expect.poll(() => runtime.client.updateRoom.mock.calls.length).toBe(1);
+    expect(runtime.client.updateRoom).toHaveBeenCalledWith({
+      roomId: "room_1",
+      name: "Feature 1",
+      description: "Edited description",
+      expectedRevision: 3,
+    });
+    await expect
+      .poll(() => document.querySelector('[data-testid="rooms-edit-sheet"]') === null)
+      .toBe(true);
+
+    runtime.client.updateRoom.mockRejectedValueOnce(
+      Object.assign(new Error("Stale"), { errorCode: "room_revision_conflict" }),
+    );
+    act(() => view.querySelector<HTMLElement>('[data-testid="rooms-edit"]')?.click());
+    await expect
+      .poll(() => document.querySelector('[data-testid="rooms-edit-sheet"]') !== null)
+      .toBe(true);
+    act(() => {
+      document.querySelector<HTMLElement>('[data-testid="rooms-edit-save"]')?.click();
+    });
+    await expect
+      .poll(
+        () => document.querySelector('[data-testid="rooms-edit-error"]')?.textContent ?? "missing",
+      )
+      .toContain("This room changed while you were editing. Reopen it and try again.");
+    expect(document.querySelector('[data-testid="rooms-edit-sheet"]')).not.toBeNull();
+  });
+
+  it("hides room editing when the host does not support dispatch", () => {
+    runtime.client.supportsRoomsDispatch.mockReturnValue(false);
+    const view = mount();
+    expect(view.querySelector('[data-testid="rooms-edit"]')).toBeNull();
+  });
+
+  it("searches by canonical description with purpose fallback and shows dispatch as @dispatch", async () => {
+    replaceHostRooms("host", [
+      {
+        ...room,
+        id: "room_desc",
+        name: "Described",
+        description: "Canonical unique",
+        purpose: "Legacy only",
+      },
+      {
+        ...room,
+        id: "room_legacy",
+        name: "Legacy",
+        description: undefined,
+        purpose: "Legacy search",
+        members: [
+          {
+            agentId: "agent_dispatch",
+            handle: "dispatch",
+            title: "dispatch · Legacy",
+            role: "dispatch",
+            joinedAt: "2026-12-22T06:00:00.000Z",
+          },
+        ],
+      },
+    ]);
+    const view = mount();
+    const search = view.querySelector<HTMLInputElement>('[data-testid="rooms-search"]');
+    await userEvent.click(search!);
+    await userEvent.keyboard("Canonical");
+    expect(view.querySelector('[data-testid="room-row-room_desc"]')).not.toBeNull();
+    expect(view.querySelector('[data-testid="room-row-room_legacy"]')).toBeNull();
+
+    await userEvent.clear(search!);
+    await userEvent.keyboard("Legacy only");
+    expect(view.querySelector('[data-testid="room-row-room_desc"]')).toBeNull();
+    expect(view.querySelector('[data-testid="rooms-no-search"]')).not.toBeNull();
+
+    await userEvent.clear(search!);
+    await userEvent.keyboard("Legacy search");
+    expect(view.querySelector('[data-testid="room-row-room_legacy"]')).not.toBeNull();
+    expect(view.querySelector('[data-testid="room-row-room_desc"]')).toBeNull();
+    act(() => {
+      view.querySelector<HTMLElement>('[data-testid="room-row-room_legacy"]')?.click();
+    });
+    expect(
+      view.querySelector('[data-testid="rooms-member-chip-agent_dispatch"]')?.textContent,
+    ).toContain("@dispatch");
   });
 });

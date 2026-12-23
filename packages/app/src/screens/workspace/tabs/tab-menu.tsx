@@ -19,13 +19,6 @@ import {
 } from "@/components/ui/context-menu";
 import { useFilePanelOpenWithMenu } from "@/file-panels";
 import type { TabMenuContext } from "@/screens/workspace/tabs/tab-strip";
-import {
-  stepWorkspaceTabWidth,
-  WORKSPACE_TAB_WIDTH_MANUAL_MAX,
-  workspaceTabManualWidth,
-  workspaceTabWidthMode,
-} from "@/workspace-tabs/tab-widths";
-import { workspaceTabWidthHint, workspaceTabWidthReadout } from "@/workspace-tabs/tab-width-i18n";
 import { FileTabMenu } from "@/screens/workspace/use-file-tab-menu";
 import {
   buildWorkspaceDesktopTabActions,
@@ -45,7 +38,6 @@ import {
 import type { SessionOrganizationController } from "@/workspace-tabs/use-session-organization";
 
 const DROPDOWN_WIDTH = 220;
-const NOOP = () => {};
 
 type PersonalTabMenuEntry = WorkspaceTabMenuEntry & {
   selected?: boolean;
@@ -80,7 +72,6 @@ export function TabMenu({
   index,
   tabCount,
   dismissHover,
-  width,
   onReloadAgent,
   organization,
   onJoinGroup,
@@ -150,105 +141,7 @@ export function TabMenu({
       labels,
     });
     const personal: PersonalTabMenuEntry[] = [];
-    if (width) {
-      const mode = workspaceTabWidthMode(width.preference);
-      const readout = workspaceTabWidthReadout(mode, width.currentWidth, t);
-      const widthHint = workspaceTabWidthHint(mode, t);
-      const maxManualWidth = Math.min(width.naturalFullWidth, WORKSPACE_TAB_WIDTH_MANUAL_MAX);
-      const personalWidth: PersonalTabMenuEntry[] = [
-        {
-          kind: "item",
-          key: "width-readout",
-          label: readout,
-          description: widthHint,
-          disabled: true,
-          testID: `${tab.tabId}-width-readout`,
-          onSelect: NOOP,
-        },
-        {
-          kind: "item",
-          key: "width-auto",
-          label: t("workspace.tabs.menu.widthAuto"),
-          description: t("workspace.tabs.menu.widthAutoHint"),
-          selected: mode === "auto",
-          testID: `${tab.tabId}-width-auto`,
-          onSelect: () => {
-            width.setWidth(null);
-            dismissHover();
-          },
-        },
-        {
-          kind: "item",
-          key: "width-manual",
-          label: t("workspace.tabs.menu.widthManual", { max: WORKSPACE_TAB_WIDTH_MANUAL_MAX }),
-          description: t("workspace.tabs.menu.widthManualHint", {
-            max: WORKSPACE_TAB_WIDTH_MANUAL_MAX,
-          }),
-          selected: mode === "manual",
-          testID: `${tab.tabId}-width-manual`,
-          onSelect: () => {
-            width.setWidth(
-              typeof width.preference === "number"
-                ? width.preference
-                : workspaceTabManualWidth(width.naturalFullWidth, width.minWidth),
-            );
-            dismissHover();
-          },
-        },
-        {
-          kind: "item",
-          key: "width-full",
-          label: t("workspace.tabs.menu.widthFull"),
-          description: t("workspace.tabs.menu.widthFullHint"),
-          selected: mode === "full",
-          testID: `${tab.tabId}-width-full`,
-          onSelect: () => {
-            width.setWidth("full");
-            dismissHover();
-          },
-        },
-        {
-          kind: "item",
-          key: "shorten",
-          label: t("workspace.tabs.menu.shorten"),
-          testID: `${tab.tabId}-shorten`,
-          disabled: width.currentWidth <= width.minWidth,
-          onSelect: () => {
-            width.setWidth(
-              stepWorkspaceTabWidth({
-                width: width.currentWidth,
-                delta: -32,
-                minWidth: width.minWidth,
-                naturalFullWidth: width.naturalFullWidth,
-                preference: width.preference,
-              }),
-            );
-            dismissHover();
-          },
-        },
-        {
-          kind: "item",
-          key: "lengthen",
-          label: t("workspace.tabs.menu.lengthen"),
-          testID: `${tab.tabId}-lengthen`,
-          disabled: mode === "full" || width.currentWidth >= maxManualWidth,
-          onSelect: () => {
-            width.setWidth(
-              stepWorkspaceTabWidth({
-                width: width.currentWidth,
-                delta: 32,
-                minWidth: width.minWidth,
-                naturalFullWidth: width.naturalFullWidth,
-                preference: width.preference,
-              }),
-            );
-            dismissHover();
-          },
-        },
-      ];
-      personal.push(...personalWidth);
-    }
-    if (!canTogglePin && !canJoin && personal.length === 0) return built;
+    if (!canTogglePin && !canJoin) return built;
     if (canTogglePin) {
       personal.push({
         kind: "item",
@@ -279,7 +172,6 @@ export function TabMenu({
     canJoin,
     canTogglePin,
     commands,
-    dismissHover,
     fixed,
     handleRename,
     index,
@@ -291,7 +183,6 @@ export function TabMenu({
     tab,
     tabCount,
     togglePin,
-    width,
   ]);
   const content = { workspace, tab, testId: contextMenuTestId, entries: menuEntries };
 

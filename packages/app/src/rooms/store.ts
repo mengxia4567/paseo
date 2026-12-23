@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import {
+  applyRoomActivity,
   appendRoomList,
   applyRoomDeleted,
   applyRoomDetail,
@@ -13,6 +14,7 @@ import {
 } from "./state";
 import { removeRoomFromUi } from "./ui-store";
 import type {
+  RoomActivity,
   RoomDetail,
   RoomMember,
   RoomMessage,
@@ -99,6 +101,7 @@ export function setRoomDetailLoading(serverId: string, roomId: string): void {
         error: null,
         room: state.details[roomId]?.room ?? null,
         loadingEarlier: state.details[roomId]?.loadingEarlier ?? false,
+        activities: state.details[roomId]?.activities ?? [],
       },
     },
   }));
@@ -114,6 +117,7 @@ export function setRoomDetailError(serverId: string, roomId: string, error: stri
         error,
         room: state.details[roomId]?.room ?? null,
         loadingEarlier: false,
+        activities: state.details[roomId]?.activities ?? [],
       },
     },
   }));
@@ -154,6 +158,13 @@ export function storeRoomMessage(
   input: { roomId: string; message: RoomMessage; room: RoomSummary },
 ): void {
   patchHostRoomsState(serverId, (state) => applyRoomMessage(state, input));
+}
+
+export function storeRoomActivity(
+  serverId: string,
+  input: { roomId: string; room: RoomSummary; activity: RoomActivity },
+): void {
+  patchHostRoomsState(serverId, (state) => applyRoomActivity(state, input));
 }
 
 export function storeRoomMembers(

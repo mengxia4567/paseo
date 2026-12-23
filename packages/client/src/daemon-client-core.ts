@@ -710,6 +710,10 @@ export type DaemonEvent =
       payload: Extract<SessionOutboundMessage, { type: "room.members_updated" }>["payload"];
     }
   | {
+      type: "room.activity";
+      payload: Extract<SessionOutboundMessage, { type: "room.activity" }>["payload"];
+    }
+  | {
       type: "room.mention";
       payload: Extract<SessionOutboundMessage, { type: "room.mention" }>["payload"];
     }
@@ -3567,6 +3571,14 @@ export class DaemonClientCore {
     return this.getLastServerInfoMessage()?.features?.roomsScopedEvents === true;
   }
 
+  supportsRoomsDispatch(): boolean {
+    return this.getLastServerInfoMessage()?.features?.roomsDispatch === true;
+  }
+
+  supportsRoomsStreaming(): boolean {
+    return this.getLastServerInfoMessage()?.features?.roomsStreaming === true;
+  }
+
   private requireRooms(): void {
     if (!this.isConnected) {
       throw this.unavailableError();
@@ -3618,7 +3630,14 @@ export class DaemonClientCore {
   async createRoom(input: {
     name: string;
     purpose?: string | null;
+    description?: string | null;
     memberAgentIds?: string[];
+    dispatch?: {
+      profileId?: string;
+      workspaceId?: string;
+      cwd?: string;
+      title?: string;
+    };
   }): Promise<RoomDetail> {
     this.requireRooms();
     const payload = await this.sendCorrelatedSessionRequest({
@@ -3626,7 +3645,9 @@ export class DaemonClientCore {
         type: "room.create.request",
         name: input.name,
         ...(input.purpose !== undefined ? { purpose: input.purpose } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
         ...(input.memberAgentIds !== undefined ? { memberAgentIds: input.memberAgentIds } : {}),
+        ...(input.dispatch !== undefined ? { dispatch: input.dispatch } : {}),
       },
       responseType: "room.create.response",
     });
@@ -3651,6 +3672,30 @@ export class DaemonClientCore {
       responseType: "room.inspect.response",
     });
     this.throwRoomError(payload.error, payload.errorCode);
+    return payload.room;
+  }
+
+  async updateRoom(input: {
+    roomId: string;
+    name?: string;
+    description?: string | null;
+    expectedRevision?: number;
+  }): Promise<RoomSummary> {
+    this.requireRooms();
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "room.update.request",
+        roomId: input.roomId,
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.expectedRevision !== undefined
+          ? { expectedRevision: input.expectedRevision }
+          : {}),
+      },
+      responseType: "room.update.response",
+    });
+    this.throwRoomError(payload.error, payload.errorCode);
+    if (!payload.room) throw new Error("The host did not return the updated room");
     return payload.room;
   }
 
@@ -10574,6 +10619,8 @@ export class DaemonClientCore {
   }
 
   private toEvent(msg: SessionOutboundMessage): DaemonEvent | null {
+    const roomEvent = toRoomDaemonEvent(msg);
+    if (roomEvent) return roomEvent;
     switch (msg.type) {
       case "agent_update":
         return {
@@ -10626,16 +10673,6 @@ export class DaemonClientCore {
           type: "providers_snapshot_update",
           payload: msg.payload,
         };
-      case "room.updated":
-        return { type: "room.updated", payload: msg.payload };
-      case "room.message":
-        return { type: "room.message", payload: msg.payload };
-      case "room.members_updated":
-        return { type: "room.members_updated", payload: msg.payload };
-      case "room.mention":
-        return { type: "room.mention", payload: msg.payload };
-      case "room.deleted":
-        return { type: "room.deleted", payload: msg.payload };
       default:
         return null;
     }
@@ -10726,6 +10763,25 @@ export class DaemonClientCore {
  * creates it, so its first agent goes without a cwd and the host starts it in that directory.
  */
 type AgentCwdSource = "caller" | "host";
+
+function toRoomDaemonEvent(msg: SessionOutboundMessage): DaemonEvent | null {
+  switch (msg.type) {
+    case "room.updated":
+      return { type: "room.updated", payload: msg.payload };
+    case "room.message":
+      return { type: "room.message", payload: msg.payload };
+    case "room.members_updated":
+      return { type: "room.members_updated", payload: msg.payload };
+    case "room.activity":
+      return { type: "room.activity", payload: msg.payload };
+    case "room.mention":
+      return { type: "room.mention", payload: msg.payload };
+    case "room.deleted":
+      return { type: "room.deleted", payload: msg.payload };
+    default:
+      return null;
+  }
+}
 
 function firstAgentCwdSource(source: CreateWorkspaceRequestOptions["source"]): AgentCwdSource {
   return source.kind === "managed_directory" ? "host" : "caller";

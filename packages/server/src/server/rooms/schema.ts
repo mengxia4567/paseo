@@ -108,7 +108,38 @@ CREATE INDEX idx_room_deliveries_retry
   ON room_deliveries (status, next_retry_at, room_id, agent_id);
 `;
 
+const SCHEMA_V3 = `
+ALTER TABLE rooms ADD COLUMN description_json TEXT;
+ALTER TABLE rooms ADD COLUMN description_updated_at TEXT;
+ALTER TABLE rooms ADD COLUMN description_updated_by_json TEXT;
+ALTER TABLE room_members ADD COLUMN role_json TEXT;
+ALTER TABLE room_messages ADD COLUMN reply_to_seq INTEGER;
+ALTER TABLE room_messages ADD COLUMN delivery_id_json TEXT;
+
+UPDATE rooms SET description_json = purpose_json WHERE description_json IS NULL AND purpose_json IS NOT NULL;
+
+CREATE TABLE room_dispatch_jobs (
+  room_id TEXT PRIMARY KEY REFERENCES rooms (id) ON DELETE CASCADE,
+  added_agent_ids_json TEXT NOT NULL,
+  target_revision INTEGER NOT NULL CHECK (target_revision >= 1),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE room_pending_withdrawals (
+  room_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  delivery_id_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (room_id, agent_id, delivery_id_json)
+);
+`;
+
 export const roomsSchema: SchemaModule = {
   name: "rooms",
-  migrations: [{ up: (sql) => sql.exec(SCHEMA_V1) }, { up: (sql) => sql.exec(SCHEMA_V2) }],
+  migrations: [
+    { up: (sql) => sql.exec(SCHEMA_V1) },
+    { up: (sql) => sql.exec(SCHEMA_V2) },
+    { up: (sql) => sql.exec(SCHEMA_V3) },
+  ],
 };

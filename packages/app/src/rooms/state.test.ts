@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { RoomDetail, RoomMessage, RoomSummary } from "@getpaseo/protocol/rooms/types";
+import type {
+  RoomActivity,
+  RoomDetail,
+  RoomMessage,
+  RoomSummary,
+} from "@getpaseo/protocol/rooms/types";
 import {
+  applyRoomActivity,
   applyRoomDeleted,
   applyRoomDetail,
   applyRoomList,
@@ -9,6 +15,8 @@ import {
   appendRoomList,
   EMPTY_HOST_ROOMS,
   mergeRoomMessages,
+  roomActivityKey,
+  roomDescription,
   unreadMentionTotal,
 } from "./state";
 
@@ -31,6 +39,17 @@ const summary = (overrides: Partial<RoomSummary> = {}): RoomSummary => ({
   lastMessage: null,
   createdAt: "2026-12-22T06:00:00.000Z",
   updatedAt: "2026-12-22T06:01:00.000Z",
+  ...overrides,
+});
+
+const activity = (overrides: Partial<RoomActivity> = {}): RoomActivity => ({
+  roomId: "room_1",
+  agentId: "agent_impl",
+  handle: "impl",
+  title: "Implementer",
+  deliveryId: "delivery_1",
+  phase: "thinking",
+  updatedAt: "2026-12-22T06:02:00.000Z",
   ...overrides,
 });
 
@@ -128,5 +147,100 @@ describe("rooms state", () => {
     const page = appendRoomList(first, [summary({ id: "b" }), summary({ id: "a", revision: 2 })]);
     expect(page.rooms.map((room) => room.id).sort()).toEqual(["a", "b"]);
     expect(page.rooms.find((room) => room.id === "a")?.revision).toBe(2);
+  });
+
+  it("seeds activities from detail, updates them by room/agent/delivery, and removes finals", () => {
+    const loaded = applyRoomDetail(EMPTY_HOST_ROOMS, {
+      ...summary(),
+      messages: [message("a", 1)],
+      hasEarlierMessages: false,
+      activities: [activity()],
+    });
+    expect(loaded.details.room_1?.activities).toEqual([activity()]);
+    expect(roomActivityKey(activity())).toBe("room_1\u0000agent_impl\u0000delivery_1");
+
+    const streaming = applyRoomActivity(loaded, {
+      roomId: "room_1",
+      room: summary(),
+      activity: activity({ phase: "streaming", text: "Hello" }),
+    });
+    expect(streaming.details.room_1?.activities).toEqual([
+      activity({ phase: "streaming", text: "Hello" }),
+    ]);
+
+    const failed = applyRoomActivity(streaming, {
+      roomId: "room_1",
+      room: summary(),
+      activity: activity({ phase: "error", error: "Timeout" }),
+    });
+    expect(failed.details.room_1?.activities[0]).toMatchObject({
+      phase: "error",
+      error: "Timeout",
+    });
+
+    const replaced = applyRoomActivity(failed, {
+      roomId: "room_1",
+      room: summary(),
+      activity: activity({ phase: "done", messageId: "msg_final" }),
+    });
+    expect(replaced.details.room_1?.activities).toEqual([]);
+
+    const cleared = applyRoomActivity(streaming, {
+      roomId: "room_1",
+      room: summary(),
+      activity: activity({ phase: "done" }),
+    });
+    expect(cleared.details.room_1?.activities).toEqual([]);
+
+    const withMessage = applyRoomMessage(
+      applyRoomActivity(loaded, {
+        roomId: "room_1",
+        room: summary(),
+        activity: activity({ phase: "streaming", text: "Hello" }),
+      }),
+      {
+        roomId: "room_1",
+        message: { ...message("final", 2), deliveryId: "delivery_1" },
+        room: summary({ lastMessage: { ...message("final", 2), deliveryId: "delivery_1" } }),
+      },
+    );
+    expect(withMessage.details.room_1?.activities).toEqual([]);
+    expect(withMessage.details.room_1?.room?.messages.map((entry) => entry.id)).toEqual([
+      "a",
+      "final",
+    ]);
+  });
+
+  it("prefers description over legacy purpose with a purpose fallback", () => {
+    expect(roomDescription(summary({ description: "Canonical", purpose: "Legacy" }))).toBe(
+      "Canonical",
+    );
+    expect(roomDescription(summary({ description: null, purpose: "Legacy" }))).toBe("Legacy");
+    expect(roomDescription(summary({ purpose: "Legacy" }))).toBe("Legacy");
+    expect(roomDescription(summary())).toBeNull();
+  });
+
+  it("keeps canonical descriptions when a stale detail arrives", () => {
+    const loaded = applyRoomDetail(EMPTY_HOST_ROOMS, {
+      ...summary({
+        revision: 4,
+        description: "Current",
+        descriptionUpdatedAt: "2026-12-22T07:00:00.000Z",
+      }),
+      messages: [message("a", 1)],
+      hasEarlierMessages: false,
+      activities: [activity()],
+    });
+    const stale = applyRoomDetail(loaded, {
+      ...summary({ revision: 2, description: "Old", purpose: "Old purpose" }),
+      messages: [message("a", 1)],
+      hasEarlierMessages: false,
+    });
+    expect(stale.details.room_1?.room).toMatchObject({
+      description: "Current",
+      purpose: null,
+      revision: 4,
+    });
+    expect(stale.details.room_1?.activities).toEqual([activity()]);
   });
 });

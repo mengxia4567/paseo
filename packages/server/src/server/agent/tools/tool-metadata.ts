@@ -122,6 +122,11 @@ export const BUILTIN_TOOL_METADATA = {
   room_start: { group: "rooms", scope: "agent", permission: "workspace.write" },
   room_post: { group: "rooms", scope: "agent", permission: "workspace.write" },
   room_read: { group: "rooms", scope: "agent", permission: "workspace.read" },
+  room_update_description: {
+    group: "rooms",
+    scope: "agent",
+    permission: "workspace.write",
+  },
 } as const satisfies Record<string, PaseoToolMetadata>;
 
 export type BuiltInToolName = keyof typeof BUILTIN_TOOL_METADATA;

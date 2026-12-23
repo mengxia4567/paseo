@@ -400,6 +400,7 @@ async function roomAgentTargetAllowed(
 async function checkRoomAccess(
   msg: InboundOf<
     | "room.inspect.request"
+    | "room.update.request"
     | "room.post.request"
     | "room.remove_member.request"
     | "room.set_paused.request"
@@ -419,6 +420,12 @@ async function checkRoomCreate(
     if (!(await roomAgentTargetAllowed(agentId, ctx))) {
       return deny(`Agent not found: ${agentId}`);
     }
+  }
+  if (msg.dispatch?.workspaceId && !(await ctx.allowsWorkspaceId(msg.dispatch.workspaceId))) {
+    return deny(`Workspace ${msg.dispatch.workspaceId} is outside session scope`);
+  }
+  if (msg.dispatch?.cwd && !ctx.allowsRawPath(msg.dispatch.cwd)) {
+    return deny(`Path is outside session scope: ${msg.dispatch.cwd}`);
   }
   return ALLOW;
 }
@@ -727,6 +734,7 @@ export const INBOUND_SCOPE_CHECKERS: {
   "room.list.request": "unrestricted",
   "room.inspect.request": checkRoomAccess,
   "room.create.request": checkRoomCreate,
+  "room.update.request": checkRoomAccess,
   "room.post.request": checkRoomAccess,
   "room.add_member.request": checkRoomAddMember,
   "room.remove_member.request": checkRoomAccess,
@@ -1269,6 +1277,7 @@ const OUTBOUND_FILTERS: {
       },
     };
   },
+  "room.update.response": "unrestricted",
   "room.create.response": "unrestricted",
   "room.post.response": "unrestricted",
   "room.add_member.response": "unrestricted",
@@ -1279,6 +1288,7 @@ const OUTBOUND_FILTERS: {
   "room.updated": (msg, ctx) => (allowsRoomSummary(msg.payload.room, ctx) ? msg : null),
   "room.message": (msg, ctx) => (allowsRoomSummary(msg.payload.room, ctx) ? msg : null),
   "room.members_updated": (msg, ctx) => (allowsRoomSummary(msg.payload.room, ctx) ? msg : null),
+  "room.activity": (msg, ctx) => (allowsRoomSummary(msg.payload.room, ctx) ? msg : null),
   "room.mention": (msg, ctx) => (allowsRoomSummary(msg.payload.room, ctx) ? msg : null),
   "room.deleted": (msg, ctx) =>
     msg.payload.memberAgentIds &&

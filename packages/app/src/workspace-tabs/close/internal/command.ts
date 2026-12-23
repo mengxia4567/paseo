@@ -210,6 +210,22 @@ function pickTabs(workspaceKey: string, tabIds: readonly string[]): WorkspaceTab
   });
 }
 
+/** An open tab for the agent, in a pane or as the compact layout's sheet. */
+function findOpenAgentTabId(workspaceKey: string, agentId: string): string | null {
+  const tab = getLayoutTabs(workspaceKey).find(
+    (candidate) => candidate.target.kind === "agent" && candidate.target.agentId === agentId,
+  );
+  if (tab) {
+    return tab.tabId;
+  }
+  const sheets = useWorkspaceLayoutStore.getState().sheetsByWorkspace[workspaceKey] ?? [];
+  const sheet = sheets.find(
+    (candidate) =>
+      candidate.tab.target.kind === "agent" && candidate.tab.target.agentId === agentId,
+  );
+  return sheet?.tab.tabId ?? null;
+}
+
 function isDraftModified(serverId: string, target: WorkspaceTabTarget | undefined): boolean {
   if (target?.kind !== "draft") return false;
   const draftKey = buildDraftStoreKey({ serverId, agentId: "", draftId: target.draftId });
@@ -596,7 +612,7 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
   async function closeAgentTab(input: {
     workspaceKey: string;
     serverId: string;
-    tabId: string;
+    tabId: string | null;
     agentId: string;
   }): Promise<boolean> {
     const { workspaceKey, serverId, tabId, agentId } = input;
@@ -615,9 +631,13 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
       }
     }
 
-    const { tabState, ...position } = captureTabSnapshot(workspaceKey, tabId);
+    const snapshot = tabId ? captureTabSnapshot(workspaceKey, tabId) : null;
+    const position = snapshot ?? { paneId: "", index: 0 };
+    const tabState = snapshot?.tabState;
     const agentSnapshot = getAgent(serverId, agentId) ?? undefined;
-    removeTab(workspaceKey, serverId, tabId, { kind: "agent", agentId });
+    if (tabId) {
+      removeTab(workspaceKey, serverId, tabId, { kind: "agent", agentId });
+    }
 
     const entryId = `closed-${++nextEntryId}`;
     if (closePolicy.kind === "archive-on-close") {
@@ -646,16 +666,42 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
       return true;
     }
 
-    closedTabs.push(workspaceKey, [
-      {
-        id: entryId,
-        target: { kind: "agent", agentId },
-        ...position,
-        ...(tabState !== undefined ? { tabState } : {}),
-        closeKind: agent?.archivedAt != null ? "tab" : "layout-only",
-      },
-    ]);
+    if (tabId) {
+      closedTabs.push(workspaceKey, [
+        {
+          id: entryId,
+          target: { kind: "agent", agentId },
+          ...position,
+          ...(tabState !== undefined ? { tabState } : {}),
+          closeKind: agent?.archivedAt != null ? "tab" : "layout-only",
+        },
+      ]);
+    }
     return true;
+  }
+
+  /**
+   * Closes a session by agent id, whether or not it has an open tab. An open tab takes its own
+   * close path; with none, the same policy and archive/Undo path still runs, so a caller that
+   * only knows the agent does not need a second close implementation.
+   */
+  async function closeAgentSession(workspaceKey: string, agentId: string): Promise<boolean> {
+    const tabId = findOpenAgentTabId(workspaceKey, agentId);
+    if (tabId) {
+      return closeTab(workspaceKey, tabId);
+    }
+    const identity = parseWorkspaceTabPersistenceKey(workspaceKey);
+    if (!identity) {
+      return false;
+    }
+    return whileClosing(workspaceKey, `agent:${agentId}`, () =>
+      closeAgentTab({
+        workspaceKey,
+        serverId: identity.serverId,
+        tabId: null,
+        agentId,
+      }),
+    );
   }
 
   /** Closes one tab after its guards, then releases what it owns. Resolves true once removed. */
@@ -917,6 +963,7 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
     closing,
     closedTabs: closedTabs.store,
     closeTab,
+    closeAgentSession,
     closeTabs,
     closePane,
     reopenClosedTab,

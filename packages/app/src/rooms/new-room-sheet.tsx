@@ -15,7 +15,8 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { SearchField } from "@/components/ui/search-field";
 import type { Theme } from "@/styles/theme";
 import { RoomAvatar } from "./room-avatar";
-import { groupDirectoryByProject, type RoomDirectoryAgent } from "./directory";
+import type { RoomDirectoryAgent } from "./directory";
+import { DirectoryPicker } from "./directory-picker";
 import { localizeRoomError } from "./errors";
 
 const ThemedX = withUnistyles(X);
@@ -25,6 +26,7 @@ export function NewRoomSheet({
   visible,
   hostLabel,
   directory,
+  dispatchSupported,
   creating,
   offline,
   onClose,
@@ -33,14 +35,14 @@ export function NewRoomSheet({
   visible: boolean;
   hostLabel: string;
   directory: RoomDirectoryAgent[];
+  dispatchSupported?: boolean;
   creating: boolean;
   offline?: boolean;
   onClose: () => void;
-  onCreate: (input: { name: string; purpose: string; memberAgentIds: string[] }) => Promise<void>;
+  onCreate: (input: { name: string; memberAgentIds: string[] }) => Promise<void>;
 }) {
   const { t } = useTranslation();
   const [name, setName] = useState("");
-  const [purpose, setPurpose] = useState("");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
   const [nameError, setNameError] = useState<string | null>(null);
@@ -48,28 +50,28 @@ export function NewRoomSheet({
   const [submitting, setSubmitting] = useState(false);
   const [resetKey, setResetKey] = useState(0);
   const needle = query.trim().toLowerCase();
+  const selectableAgents = useMemo(() => directory.filter((agent) => !agent.dispatch), [directory]);
   const visibleAgents = useMemo(
     () =>
-      directory.filter(
+      selectableAgents.filter(
         (agent) =>
           !needle ||
           [agent.title, agent.handle, agent.workspace, agent.project, agent.provider].some(
             (value) => value.toLowerCase().includes(needle),
           ),
       ),
-    [directory, needle],
+    [needle, selectableAgents],
   );
   const selectedAgents = useMemo(
     () =>
       selected
-        .map((agentId) => directory.find((agent) => agent.agentId === agentId))
+        .map((agentId) => selectableAgents.find((agent) => agent.agentId === agentId))
         .filter((agent): agent is RoomDirectoryAgent => Boolean(agent)),
-    [directory, selected],
+    [selectableAgents, selected],
   );
 
   const reset = useCallback(() => {
     setName("");
-    setPurpose("");
     setQuery("");
     setSelected([]);
     setNameError(null);
@@ -109,7 +111,6 @@ export function NewRoomSheet({
     try {
       await onCreate({
         name: name.trim(),
-        purpose: purpose.trim(),
         memberAgentIds: selected,
       });
     } catch (error) {
@@ -117,7 +118,7 @@ export function NewRoomSheet({
     } finally {
       setSubmitting(false);
     }
-  }, [creating, name, offline, onCreate, purpose, selected, submitting, t]);
+  }, [creating, name, offline, onCreate, selected, submitting, t]);
   const handleCreatePress = useCallback(() => {
     void handleCreate();
   }, [handleCreate]);
@@ -191,16 +192,17 @@ export function NewRoomSheet({
           testID="rooms-new-name"
         />
       </Field>
-      <Field label={t("rooms.purposeLabel")}>
-        <FormTextInput
-          initialValue={purpose}
-          resetKey={resetKey}
-          onChangeText={setPurpose}
-          placeholder={t("rooms.purposePlaceholder")}
-          testID="rooms-new-purpose"
-        />
-      </Field>
       <Text style={styles.section}>{t("rooms.initialMembers")}</Text>
+      {dispatchSupported ? (
+        <View style={styles.dispatchRow} testID="rooms-new-dispatch">
+          <View style={styles.dispatchBadge}>
+            <RoomAvatar label="dispatch" seed="dispatch" size={18} />
+            <Text style={styles.dispatchHandle}>@dispatch</Text>
+          </View>
+          <Text style={styles.dispatchAuto}>{t("rooms.dispatchAuto")}</Text>
+          <Text style={styles.dispatchHint}>{t("rooms.dispatchHint")}</Text>
+        </View>
+      ) : null}
       {selectedAgents.length > 0 ? (
         <View style={styles.selectedChips}>
           {selectedAgents.map((agent) => (
@@ -216,9 +218,10 @@ export function NewRoomSheet({
         fullWidth
         testID="rooms-new-search"
       />
-      <NewRoomMemberList
-        directory={directory}
+      <NewRoomDirectory
+        directory={selectableAgents}
         visibleAgents={visibleAgents}
+        searchActive={needle.length > 0}
         selected={selected}
         onToggle={toggleMember}
       />
@@ -251,18 +254,32 @@ function SelectedAgentChip({
   );
 }
 
-function NewRoomMemberList({
+function NewRoomDirectory({
   directory,
   visibleAgents,
+  searchActive,
   selected,
   onToggle,
 }: {
   directory: RoomDirectoryAgent[];
   visibleAgents: RoomDirectoryAgent[];
+  searchActive: boolean;
   selected: string[];
   onToggle: (agentId: string) => void;
 }) {
   const { t } = useTranslation();
+  const renderAgent = useCallback(
+    (agent: RoomDirectoryAgent) => (
+      <NewRoomMemberRow
+        agent={agent}
+        picked={selected.includes(agent.agentId)}
+        addLabel={t("rooms.add")}
+        selectedLabel={t("rooms.selected")}
+        onToggle={onToggle}
+      />
+    ),
+    [onToggle, selected, t],
+  );
   if (directory.length === 0) {
     return (
       <View style={styles.empty} testID="rooms-new-no-sessions">
@@ -279,27 +296,13 @@ function NewRoomMemberList({
       </View>
     );
   }
-  const groups = groupDirectoryByProject(visibleAgents);
   return (
-    <>
-      {groups.map((group) => (
-        <View key={`${group.project}/${group.workspace}`}>
-          <Text style={styles.group}>
-            {group.project} / {group.workspace}
-          </Text>
-          {group.agents.map((agent) => (
-            <NewRoomMemberRow
-              key={agent.agentId}
-              agent={agent}
-              picked={selected.includes(agent.agentId)}
-              addLabel={t("rooms.add")}
-              selectedLabel={t("rooms.selected")}
-              onToggle={onToggle}
-            />
-          ))}
-        </View>
-      ))}
-    </>
+    <DirectoryPicker
+      agents={visibleAgents}
+      searchActive={searchActive}
+      testIDPrefix="rooms-new-group"
+      renderAgent={renderAgent}
+    />
   );
 }
 
@@ -359,6 +362,38 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.medium,
   },
+  dispatchRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    marginBottom: theme.spacing[2],
+    paddingHorizontal: theme.spacing[2],
+    paddingVertical: theme.spacing[1.5],
+    borderRadius: theme.borderRadius.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface1,
+  },
+  dispatchBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[1],
+  },
+  dispatchHandle: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.medium,
+  },
+  dispatchAuto: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
+  dispatchHint: {
+    flexBasis: "100%",
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
   selectedChips: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -379,12 +414,6 @@ const styles = StyleSheet.create((theme) => ({
   chipText: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.sm,
-  },
-  group: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
-    marginTop: theme.spacing[2],
-    marginBottom: theme.spacing[1],
   },
   row: {
     minHeight: 52,

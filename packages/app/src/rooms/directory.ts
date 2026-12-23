@@ -10,11 +10,16 @@ export interface RoomDirectoryAgent {
   provider: string;
   project: string;
   workspace: string;
+  workspaceId?: string;
+  cwd?: string;
   running: boolean;
   available: boolean;
+  /** An automatic @dispatch session; keep it out of room-invite pickers. */
+  dispatch?: boolean;
 }
 
 const RESERVED_ROOM_HANDLES = new Set(["human", "all", "system"]);
+const ROOM_DISPATCH_LABEL = "paseo.room.dispatch";
 
 function sanitizeRoomHandleSource(value: string): string {
   return value
@@ -62,8 +67,11 @@ export function buildRoomDirectory(input: {
       provider: agent.provider,
       project: workspace?.projectDisplayName ?? workspace?.project?.projectName ?? agent.cwd,
       workspace: workspace?.title?.trim() || workspace?.name || agent.cwd,
+      workspaceId: agent.workspaceId,
+      cwd: agent.cwd,
       running: isAgentTurnRunning(agent),
       available: true,
+      ...(agent.labels?.[ROOM_DISPATCH_LABEL] !== undefined ? { dispatch: true } : {}),
     });
   }
   rows.sort((left, right) => left.title.localeCompare(right.title));
@@ -95,4 +103,16 @@ export function directoryAgentById(
   agentId: string,
 ): RoomDirectoryAgent | undefined {
   return agents.find((agent) => agent.agentId === agentId);
+}
+
+/** Launch context for the auto-created dispatcher, taken from the first selected session. */
+export function roomDispatchForAgents(agents: readonly RoomDirectoryAgent[]): {
+  workspaceId?: string;
+  cwd?: string;
+} {
+  const first = agents[0];
+  return {
+    ...(first?.workspaceId ? { workspaceId: first.workspaceId } : {}),
+    ...(first?.cwd ? { cwd: first.cwd } : {}),
+  };
 }

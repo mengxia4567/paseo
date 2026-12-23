@@ -1,6 +1,7 @@
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useDraftStore } from "@/stores/draft-store";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { DaemonConnectionError, type DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -210,7 +211,7 @@ function open(target: WorkspaceTabTarget): string {
 
 function openTabIds(): string[] {
   const layout = useWorkspaceLayoutStore.getState().layoutByWorkspace[WORKSPACE_KEY];
-  return collectAllTabs(layout.root).map((tab) => tab.tabId);
+  return layout ? collectAllTabs(layout.root).map((tab) => tab.tabId) : [];
 }
 
 function seedAgent(
@@ -274,6 +275,35 @@ function setModified(tabId: string, suspendPendingSave?: () => () => void): void
   setPanelInstanceAttributes(
     { workspace: WORKSPACE, tabId },
     { modified: true, suspendPendingSave },
+  );
+}
+
+function seedSessionOrganization(metadata: JsonValue): void {
+  seedSessionWorkspaces(
+    SERVER_ID,
+    new Map([
+      [
+        WORKSPACE_ID,
+        {
+          createdAt: null,
+          lastUserMessageAt: null,
+          id: WORKSPACE_ID,
+          projectId: "project-1",
+          projectDisplayName: "project",
+          projectRootPath: "/repo",
+          workspaceDirectory: "/repo",
+          projectKind: "git",
+          workspaceKind: "local_checkout",
+          name: "main",
+          status: "done",
+          diffStat: null,
+          scripts: [],
+          statusEnteredAt: null,
+          archivingAt: null,
+          metadata: { [SESSION_ORGANIZATION_KEY]: metadata },
+        } satisfies WorkspaceDescriptor,
+      ],
+    ]),
   );
 }
 
@@ -656,37 +686,10 @@ describe("closing an agent tab", () => {
 
   it("closes a grouped or fixed session as layout-only without archiving", async () => {
     const { closeTab, dialog, daemon, toasts, reopenClosedTab } = setup();
-    seedSessionWorkspaces(
-      SERVER_ID,
-      new Map([
-        [
-          WORKSPACE_ID,
-          {
-            createdAt: null,
-            lastUserMessageAt: null,
-            id: WORKSPACE_ID,
-            projectId: "project-1",
-            projectDisplayName: "project",
-            projectRootPath: "/repo",
-            workspaceDirectory: "/repo",
-            projectKind: "git",
-            workspaceKind: "local_checkout",
-            name: "main",
-            status: "done",
-            diffStat: null,
-            scripts: [],
-            statusEnteredAt: null,
-            archivingAt: null,
-            metadata: {
-              [SESSION_ORGANIZATION_KEY]: {
-                groups: [{ id: "builds", name: "Builds", members: ["grouped"] }],
-                pinned: ["agent:fixed"],
-              },
-            },
-          } satisfies WorkspaceDescriptor,
-        ],
-      ]),
-    );
+    seedSessionOrganization({
+      groups: [{ id: "builds", name: "Builds", members: ["grouped"] }],
+      pinned: ["agent:fixed"],
+    });
     seedAgent("grouped", { status: "running" });
     seedAgent("fixed");
     seedAgent("plain");
@@ -744,6 +747,83 @@ describe("closing an agent tab", () => {
 
     expect(sheetTabIds()).toEqual([]);
     expect(daemon.requests).toEqual([]);
+  });
+});
+
+describe("closing a session by agent", () => {
+  it("closes an organized agent with no open tab as layout-only without archiving", async () => {
+    const { closeAgentSession, closedTabs, dialog, daemon, toasts } = setup();
+    seedSessionOrganization({
+      groups: [{ id: "builds", name: "Builds", members: ["grouped"] }],
+      pinned: [],
+    });
+    seedAgent("grouped", { status: "running" });
+
+    await expect(closeAgentSession(WORKSPACE_KEY, "grouped")).resolves.toBe(true);
+
+    expect(openTabIds()).toEqual([]);
+    expect(closedTabs.getState()[WORKSPACE_KEY]).toBeUndefined();
+    expect(dialog.prompts).toEqual([]);
+    expect(daemon.requests).toEqual([]);
+    expect(toasts).toEqual([]);
+  });
+
+  it("closes an organized agent's open tab as layout-only via its agent id", async () => {
+    const { closeAgentSession, dialog, daemon, toasts } = setup();
+    seedSessionOrganization({
+      groups: [{ id: "builds", name: "Builds", members: ["grouped"] }],
+      pinned: [],
+    });
+    seedAgent("grouped", { status: "running" });
+    const tabId = open({ kind: "agent", agentId: "grouped" });
+
+    await expect(closeAgentSession(WORKSPACE_KEY, "grouped")).resolves.toBe(true);
+
+    expect(openTabIds()).not.toContain(tabId);
+    expect(dialog.prompts).toEqual([]);
+    expect(daemon.requests).toEqual([]);
+    expect(toasts).toEqual([]);
+  });
+
+  it("asks before archiving a running agent with no open tab and keeps its Undo toast", async () => {
+    const { closeAgentSession, dialog, daemon, toasts } = setup();
+    seedAgent("a-running", { status: "running" });
+
+    dialog.answer(false);
+    await expect(closeAgentSession(WORKSPACE_KEY, "a-running")).resolves.toBe(false);
+    expect(dialog.prompts).toHaveLength(1);
+    expect(daemon.requests).toEqual([]);
+    expect(toasts).toEqual([]);
+
+    dialog.answer(true);
+    await expect(closeAgentSession(WORKSPACE_KEY, "a-running")).resolves.toBe(true);
+    expect(dialog.prompts).toHaveLength(2);
+    expect(toasts).toHaveLength(1);
+    await vi.waitFor(() => expect(daemon.requests).toEqual([["archiveAgent", "a-running"]]));
+
+    toasts[0]!.onUndo();
+    await vi.waitFor(() => expect(daemon.requests).toContainEqual(["refreshAgent", "a-running"]));
+    const opened = useWorkspaceLayoutStore.getState().layoutByWorkspace[WORKSPACE_KEY];
+    expect(
+      opened
+        ? collectAllTabs(opened.root).some(
+            (tab) => tab.target.kind === "agent" && tab.target.agentId === "a-running",
+          )
+        : false,
+    ).toBe(true);
+  });
+
+  it("keeps an open session tab when the user cancels its close", async () => {
+    const { closeAgentSession, dialog } = setup();
+    seedAgent("a-open");
+    const tabId = open({ kind: "agent", agentId: "a-open" });
+    setModified(tabId);
+    dialog.answer(false);
+
+    await expect(closeAgentSession(WORKSPACE_KEY, "a-open")).resolves.toBe(false);
+
+    expect(openTabIds()).toContain(tabId);
+    expect(dialog.prompts).toHaveLength(1);
   });
 });
 

@@ -3780,6 +3780,8 @@ export class Session {
         return this.handleRoomCreateRequest(msg);
       case "room.inspect.request":
         return this.handleRoomInspectRequest(msg);
+      case "room.update.request":
+        return this.handleRoomUpdateRequest(msg);
       case "room.post.request":
         return this.handleRoomPostRequest(msg);
       case "room.add_member.request":
@@ -3850,6 +3852,12 @@ export class Session {
       case "room.inspect.request":
         this.emit({
           type: "room.inspect.response",
+          payload: { requestId, room: null, error: reason, errorCode },
+        });
+        return true;
+      case "room.update.request":
+        this.emit({
+          type: "room.update.response",
           payload: { requestId, room: null, error: reason, errorCode },
         });
         return true;
@@ -3940,7 +3948,9 @@ export class Session {
       const room = await this.requireRooms().createRoom({
         name: msg.name,
         purpose: msg.purpose,
+        description: msg.description,
         memberAgentIds: msg.memberAgentIds,
+        dispatch: msg.dispatch,
       });
       this.emit({
         type: "room.create.response",
@@ -3970,6 +3980,29 @@ export class Session {
     } catch (error) {
       this.emit({
         type: "room.inspect.response",
+        payload: { requestId: msg.requestId, room: null, ...this.roomErrorPayload(error) },
+      });
+    }
+  }
+
+  private async handleRoomUpdateRequest(
+    msg: Extract<SessionInboundMessage, { type: "room.update.request" }>,
+  ): Promise<void> {
+    try {
+      const room = await this.requireRooms().updateRoom({
+        roomId: msg.roomId,
+        ...(msg.name !== undefined ? { name: msg.name } : {}),
+        ...(msg.description !== undefined ? { description: msg.description } : {}),
+        ...(msg.expectedRevision !== undefined ? { expectedRevision: msg.expectedRevision } : {}),
+        updatedBy: "human",
+      });
+      this.emit({
+        type: "room.update.response",
+        payload: { requestId: msg.requestId, room, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "room.update.response",
         payload: { requestId: msg.requestId, room: null, ...this.roomErrorPayload(error) },
       });
     }
@@ -13323,6 +13356,7 @@ const DIRECT_SESSION_EVENT_TYPES: ReadonlySet<SessionOutboundMessage["type"]> = 
   "room.updated",
   "room.message",
   "room.members_updated",
+  "room.activity",
   "room.mention",
   "room.deleted",
   "activity_log",
@@ -13358,6 +13392,7 @@ function legacyWantsEvent(
     case "room.updated":
     case "room.message":
     case "room.members_updated":
+    case "room.activity":
     case "room.mention":
     case "room.deleted":
     // Older apps poll usage instead; this event only reaches sources that ask for it.

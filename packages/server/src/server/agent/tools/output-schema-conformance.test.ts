@@ -509,6 +509,7 @@ function createConformanceDeps(options?: {
       messages: [roomSystemMessage],
       hasEarlierMessages: false,
     }),
+    updateRoomDescriptionAsAgent: async () => roomSummary,
   } satisfies NonNullable<PaseoToolHostDependencies["rooms"]>;
 
   const providerEntries = [
@@ -834,6 +835,10 @@ const TOOL_INPUTS: Record<string, Record<string, unknown>> = {
   room_start: { name: "Conformance Room", memberAgentIds: [TARGET_AGENT_ID] },
   room_post: { roomId: ROOM_ID, text: "Hello room" },
   room_read: { roomId: ROOM_ID },
+  room_update_description: {
+    roomId: ROOM_ID,
+    description: "Updated room description",
+  },
 };
 
 const EXPECTED_TOOL_NAMES = Object.entries(BUILTIN_TOOL_METADATA)

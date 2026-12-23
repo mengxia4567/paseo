@@ -4153,6 +4153,7 @@ export const SessionEventSubscriptionSchema = z.enum([
   "room.updated",
   "room.message",
   "room.members_updated",
+  "room.activity",
   "room.mention",
   "room.deleted",
   "status.server_info",
@@ -4784,6 +4785,10 @@ export const ServerInfoStatusPayloadSchema = z
         roomsPagination: z.boolean().optional(),
         // COMPAT(roomsScopedEvents): scoped sessions filter room RPCs and outbound events.
         roomsScopedEvents: z.boolean().optional(),
+        // COMPAT(roomsDispatch): auto-created dispatch sessions and maintained room descriptions.
+        roomsDispatch: z.boolean().optional(),
+        // COMPAT(roomsStreaming): correlated ephemeral room turn activity and room reads.
+        roomsStreaming: z.boolean().optional(),
         backgroundWorkspaces: z.boolean().optional(),
         // COMPAT(backgroundAgents): added in v0.15.0; remove gate after 2027-05-03.
         backgroundAgents: z.boolean().optional(),

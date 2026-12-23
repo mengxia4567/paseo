@@ -338,3 +338,117 @@ function scrollableAncestor(element: HTMLElement): HTMLElement {
   }
   throw new Error("The list has no scrolling ancestor");
 }
+
+/** A composer session reference: a dashed @-mention chip. */
+function sessionEntry(id: string, title: string): AttachmentEntry {
+  return {
+    key: `session:${id}`,
+    lead: { type: "icon", icon: null },
+    title,
+    type: "",
+    detail: `Workspace · ${id}`,
+    kind: { type: "other", name: title },
+    open: null,
+    openLabel: title,
+    onRemove: noop,
+    removeLabel: `Remove ${title}`,
+    testID: "composer-session-reference",
+    dashed: true,
+  };
+}
+
+/** What the row is painting: a summary, visible chips, or neither while it measures. */
+function representation(): "chips" | "summary" | "none" {
+  if (document.querySelector('[data-testid="attachment-summary"]')) return "summary";
+  const chips = [
+    ...document.querySelectorAll<HTMLElement>('[data-testid="composer-session-reference"]'),
+  ];
+  return chips.some((chip) =>
+    chip.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+  )
+    ? "chips"
+    : "none";
+}
+
+it("settles a growing session-reference row on the summary without alternating", async () => {
+  const sessions = [
+    sessionEntry("a", "Alpha session"),
+    sessionEntry("b", "Bravo session"),
+    sessionEntry("c", "Charlie session"),
+    sessionEntry("d", "Delta session"),
+  ];
+  // Pick a row width between the three-chip and four-chip natural widths.
+  mount(inRow(2000, <CompactAttachments entries={sessions} />));
+  await expect.poll(() => representation()).toBe("chips");
+  const fourWidth = find("attachment-line").firstElementChild!.getBoundingClientRect().width;
+  render(inRow(2000, <CompactAttachments entries={sessions.slice(0, 3)} />));
+  await expect.poll(() => representation()).toBe("chips");
+  const threeWidth = find("attachment-line").firstElementChild!.getBoundingClientRect().width;
+  const rowWidth = Math.ceil((threeWidth + fourWidth) / 2);
+
+  render(inRow(rowWidth, <CompactAttachments entries={sessions.slice(0, 3)} />));
+  await expect.poll(() => representation()).toBe("chips");
+
+  const seen: Array<"chips" | "summary" | "none"> = [];
+  let last = representation();
+  const observer = new MutationObserver(() => {
+    const next = representation();
+    if (next === last) return;
+    last = next;
+    seen.push(next);
+  });
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ["style", "class"],
+  });
+
+  render(inRow(rowWidth, <CompactAttachments entries={sessions} />));
+  // The commit that adds the fourth reference must not paint it in flow from the old width.
+  expect(representation()).not.toBe("chips");
+  await expect.poll(() => representation()).toBe("summary");
+  // Let the hidden measurement layer re-layout and prove it does not flip back to chips.
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  observer.disconnect();
+
+  expect(representation()).toBe("summary");
+  expect(seen).not.toContain("chips");
+  expect(seen.filter((state) => state === "summary")).toHaveLength(1);
+
+  // Once collapsed, another appended reference keeps the summary on screen while it measures.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  render(
+    inRow(
+      rowWidth,
+      <CompactAttachments entries={[...sessions, sessionEntry("e", "Echo session")]} />,
+    ),
+  );
+  expect(representation()).toBe("summary");
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  expect(representation()).toBe("summary");
+});
+
+it("remeasures a replacement reference even when its rendered width is unchanged", async () => {
+  const before = [
+    sessionEntry("a", "Alpha session"),
+    sessionEntry("b", "Bravo session"),
+    sessionEntry("c", "Charlie session"),
+  ];
+  const after = [
+    sessionEntry("a", "Alpha session"),
+    sessionEntry("b", "Bravo session"),
+    sessionEntry("d", "Charlie session"),
+  ];
+  mount(inRow(2000, <CompactAttachments entries={before} />));
+  await expect.poll(() => representation()).toBe("chips");
+
+  render(inRow(2000, <CompactAttachments entries={after} />));
+  await expect
+    .poll(() =>
+      [...document.querySelectorAll<HTMLElement>('[data-testid="composer-session-reference"]')]
+        .filter((chip) => chip.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+        .map((chip) => chip.textContent),
+    )
+    .toContain("Charlie session");
+});

@@ -164,6 +164,7 @@ describe("native room agent tools", () => {
       expect(defaults.getTool("room_start")).toMatchObject({ group: "rooms", scope: "agent" });
       expect(defaults.getTool("room_post")).toBeDefined();
       expect(defaults.getTool("room_read")).toBeDefined();
+      expect(defaults.getTool("room_update_description")).toBeDefined();
 
       const disabledMaster = createPaseoToolCatalog(
         harness.deps("agent-a", {
@@ -197,6 +198,7 @@ describe("native room agent tools", () => {
       );
       expect(disabledGroup.getTool("room_start")).toBeUndefined();
       expect(disabledGroup.getTool("room_read")).toBeUndefined();
+      expect(disabledGroup.getTool("room_update_description")).toBeUndefined();
 
       const providerDisabled = createPaseoToolCatalog(
         harness.deps("agent-a", { paseoToolPolicy: { enabled: false } }),
@@ -216,16 +218,19 @@ describe("native room agent tools", () => {
       expect(readOnly.getTool("room_read")).toBeDefined();
       expect(readOnly.getTool("room_start")).toBeUndefined();
       expect(readOnly.getTool("room_post")).toBeUndefined();
+      expect(readOnly.getTool("room_update_description")).toBeUndefined();
 
       const background = createPaseoToolCatalog(harness.deps("agent-bg"));
       expect(background.getTool("room_start")).toBeUndefined();
       expect(background.getTool("room_post")).toBeUndefined();
       expect(background.getTool("room_read")).toBeUndefined();
+      expect(background.getTool("room_update_description")).toBeUndefined();
 
       const delegated = createPaseoToolCatalog(harness.deps("agent-delegated"));
       expect(delegated.getTool("room_start")).toBeUndefined();
       expect(delegated.getTool("room_post")).toBeUndefined();
       expect(delegated.getTool("room_read")).toBeUndefined();
+      expect(delegated.getTool("room_update_description")).toBeUndefined();
 
       const topLevel = createPaseoToolCatalog(harness.deps(undefined));
       expect(topLevel.getTool("room_start")).toBeUndefined();
@@ -311,6 +316,12 @@ describe("native room agent tools", () => {
       await expect(catalogC.executeTool("room_read", { roomId: startedRoom.id })).rejects.toThrow(
         "not a member",
       );
+      await expect(
+        catalogA.executeTool("room_update_description", {
+          roomId: startedRoom.id,
+          description: "Not allowed for a regular member",
+        }),
+      ).rejects.toThrow("Only the room dispatch agent");
     } finally {
       await harness.rooms.close();
       harness.database.close();

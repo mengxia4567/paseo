@@ -48,7 +48,6 @@ import {
   computeWorkspaceTabChromeWidth,
   computeWorkspaceTabFullWidth,
   computeWorkspaceTabMinimumWidth,
-  type WorkspaceTabLayoutMetrics,
 } from "@/screens/workspace/workspace-tab-layout";
 import { usePruneStaleTabKeys } from "./tab-map-pruning";
 import { useWorkspaceTabsScroll } from "@/screens/workspace/workspace-tabs-scroll";
@@ -87,7 +86,6 @@ import {
   type SessionGroup,
 } from "@/workspace-tabs/session-organization";
 import {
-  type ActiveTabWidthControl,
   ClosedSessionChip,
   SessionGroupChip,
   SessionOrganizationButton,
@@ -346,20 +344,11 @@ export interface TabStripItem {
   closed?: boolean;
 }
 
-export interface TabWidthMenuState {
-  currentWidth: number;
-  minWidth: number;
-  naturalFullWidth: number;
-  preference: WorkspaceTabWidthPreference | undefined;
-  setWidth: (preference: WorkspaceTabWidthPreference | null) => void;
-}
-
 export interface TabMenuContext {
   index: number;
   tabCount: number;
   /** For a menu row that covers the tab without the pointer leaving it. */
   dismissHover: () => void;
-  width?: TabWidthMenuState;
 }
 
 export function isResizableWorkspaceTab(item: TabStripItem): boolean {
@@ -449,38 +438,6 @@ function resolveTabWidthPreviews(
     if (!isResizableWorkspaceTab(item)) return undefined;
     return liveWidths[getSessionTabDisplayKey(item)];
   });
-}
-
-function resolveActiveTabWidthControl(input: {
-  displayedTabs: TabStripItem[];
-  tabWidths: WorkspaceTabWidthController | undefined;
-  tabMinWidths: number[] | undefined;
-  snapshot: { labelWidths: number[] } | null;
-  layoutItems: readonly { width: number }[] | undefined;
-  layoutMetrics: WorkspaceTabLayoutMetrics;
-}): ActiveTabWidthControl | undefined {
-  if (!input.tabWidths) return undefined;
-  const activeIndex = input.displayedTabs.findIndex((item) => item.isActive);
-  const activeItem = activeIndex >= 0 ? input.displayedTabs[activeIndex] : undefined;
-  if (!activeItem || activeItem.closed || !isResizableWorkspaceTab(activeItem)) return undefined;
-  const minWidth = computeWorkspaceTabMinimumWidth(
-    input.tabMinWidths?.[activeIndex],
-    input.layoutMetrics,
-  );
-  const naturalFullWidth = computeWorkspaceTabFullWidth(
-    input.snapshot?.labelWidths[activeIndex] ?? 0,
-    minWidth,
-    computeWorkspaceTabChromeWidth(input.layoutMetrics),
-  );
-  const key = getSessionTabDisplayKey(activeItem);
-  return {
-    name: activeItem.name,
-    width: input.layoutItems?.[activeIndex]?.width ?? minWidth,
-    minWidth,
-    naturalFullWidth,
-    preference: input.tabWidths.widths[key],
-    setWidth: (preference) => input.tabWidths?.setWidth(key, preference),
-  };
 }
 
 function tabKeyExtractor(item: TabStripItem) {
@@ -785,7 +742,6 @@ function TabChip({
   dragHandleProps,
   fixed,
   resize,
-  widthMenu,
 }: {
   tab: WorkspaceTabDescriptor;
   index: number;
@@ -808,7 +764,6 @@ function TabChip({
   dragHandleProps: DraggableListDragHandleProps | undefined;
   fixed?: boolean;
   resize?: TabChipResize;
-  widthMenu?: TabWidthMenuState;
 }) {
   const { t } = useTranslation();
   const { finePointer } = usePointerCapabilities();
@@ -987,7 +942,7 @@ function TabChip({
           </View>
         ) : null}
 
-        {renderMenu(tab, { index, tabCount, dismissHover, width: widthMenu })}
+        {renderMenu(tab, { index, tabCount, dismissHover })}
       </ContextMenu>
       <TabChipResizeGrip resize={resize} resolvedTabWidth={resolvedTabWidth} />
     </View>
@@ -1226,18 +1181,6 @@ export function TabStrip({
     metrics: layoutMetrics,
     compact: isCompact,
   });
-  const activeTabWidth = useMemo(
-    () =>
-      resolveActiveTabWidthControl({
-        displayedTabs,
-        tabWidths,
-        tabMinWidths,
-        snapshot: trackSnapshot,
-        layoutItems: layout.items,
-        layoutMetrics,
-      }),
-    [displayedTabs, layout.items, layoutMetrics, tabMinWidths, tabWidths, trackSnapshot],
-  );
   const activeTabKey = useMemo(() => {
     const activeTab = displayedTabs.find((item) => item.isActive);
     return activeTab ? tabKeyExtractor(activeTab) : null;
@@ -1452,13 +1395,7 @@ export function TabStrip({
           rightStyle={tabScrollBoundary.rightShadeStyle}
         />
       </View>
-      {organization ? (
-        <SessionOrganizationButton
-          controller={organization.controller}
-          onResetTabWidths={tabWidths?.resetAll}
-          activeTabWidth={activeTabWidth}
-        />
-      ) : null}
+      {organization ? <SessionOrganizationButton controller={organization.controller} /> : null}
       <WorkspacePaneToolbarActions
         renderNewTabMenu={renderNewTabMenu}
         showNewTabButton={layout.requiresHorizontalScrollFallback}
@@ -1726,19 +1663,6 @@ function ResizableTabSlot({
       setItemWidth,
     ],
   );
-  const widthMenu = useMemo(
-    () =>
-      resizable
-        ? {
-            currentWidth: resolvedTabWidth,
-            minWidth,
-            naturalFullWidth,
-            preference,
-            setWidth: setItemWidth,
-          }
-        : undefined,
-    [minWidth, naturalFullWidth, preference, resizable, resolvedTabWidth, setItemWidth],
-  );
   return (
     <TabSlot
       item={item}
@@ -1759,7 +1683,6 @@ function ResizableTabSlot({
       showDropIndicatorBefore={showDropIndicatorBefore}
       showDropIndicatorAfter={showDropIndicatorAfter}
       resize={resize}
-      widthMenu={widthMenu}
     />
   );
 }
@@ -1783,7 +1706,6 @@ function TabSlot({
   showDropIndicatorBefore,
   showDropIndicatorAfter,
   resize,
-  widthMenu,
 }: {
   item: TabStripItem;
   isFocused: boolean;
@@ -1803,7 +1725,6 @@ function TabSlot({
   showDropIndicatorBefore: boolean;
   showDropIndicatorAfter: boolean;
   resize?: React.ComponentProps<typeof TabChip>["resize"];
-  widthMenu?: TabWidthMenuState;
 }) {
   return (
     <View style={styles.tabSlot}>
@@ -1831,7 +1752,6 @@ function TabSlot({
         dragHandleProps={dragHandleProps}
         fixed={fixed}
         resize={resize}
-        widthMenu={widthMenu}
       />
       {showDropIndicatorAfter ? (
         <View style={[styles.tabDropIndicator, styles.tabDropIndicatorAfter]} />

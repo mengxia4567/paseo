@@ -1,6 +1,6 @@
 import { PortalProvider } from "@gorhom/portal";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import React, { act, useCallback, useMemo, useState } from "react";
+import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,12 +8,12 @@ import { page, userEvent } from "vitest/browser";
 import { CoreActionsProvider } from "@/core-actions";
 import { i18n } from "@/i18n/i18next";
 import {
+  SessionGroupChip,
   SessionOrganizationButton,
-  type ActiveTabWidthControl,
 } from "@/workspace-tabs/session-organization-controls";
 import type { SessionOrganizationController } from "@/workspace-tabs/use-session-organization";
-import type { SessionOrganization } from "@/workspace-tabs/session-organization";
-import type { WorkspaceTabWidthPreference } from "@/workspace-tabs/tab-widths";
+import type { SessionGroup, SessionOrganization } from "@/workspace-tabs/session-organization";
+import type { SessionOrganizationUpdate } from "@/workspace-tabs/session-organization-queue";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -33,6 +33,7 @@ function makeController(
     agents?: Array<{ id: string; title: string }>;
     repairRequired?: boolean;
     save?: SessionOrganizationController["save"];
+    closeAgent?: SessionOrganizationController["closeAgent"];
   } = {},
 ): SessionOrganizationController {
   const agents = input.agents ?? [
@@ -54,28 +55,8 @@ function makeController(
     dissolveGroup: vi.fn(async () => true),
     addToGroup: vi.fn(async () => true),
     renameAgent: vi.fn(async () => true),
+    closeAgent: input.closeAgent ?? vi.fn(async () => true),
   } as unknown as SessionOrganizationController;
-}
-
-function WidthHarness({ controller }: { controller: SessionOrganizationController }) {
-  const [preference, setPreference] = useState<WorkspaceTabWidthPreference | undefined>();
-  const setWidth = useCallback((next: WorkspaceTabWidthPreference | null) => {
-    setPreference(next ?? undefined);
-  }, []);
-  const control = useMemo<ActiveTabWidthControl>(() => {
-    let width = 160;
-    if (preference === "full") width = 680;
-    else if (typeof preference === "number") width = preference;
-    return {
-      name: "Long session",
-      width,
-      minWidth: 64,
-      naturalFullWidth: 680,
-      preference,
-      setWidth,
-    };
-  }, [preference, setWidth]);
-  return <SessionOrganizationButton controller={controller} activeTabWidth={control} />;
 }
 
 async function render(node: React.ReactNode) {
@@ -93,48 +74,19 @@ async function render(node: React.ReactNode) {
 }
 
 describe("SessionOrganizationButton", () => {
-  it("exposes the three width states, readout, hints, and steps through manual widths", async () => {
+  it("has no title-width controls in Manage Sessions", async () => {
     const controller = makeController();
-    await render(<WidthHarness controller={controller} />);
+    await render(<SessionOrganizationButton controller={controller} />);
 
     await page.getByTestId("workspace-manage-sessions").click();
-    await expect.element(page.getByTestId("session-organization-width-panel")).toBeVisible();
-    await expect
-      .element(page.getByTestId("session-organization-width-readout"))
-      .toHaveTextContent("Auto · 160px");
-    await expect
-      .element(page.getByTestId("session-organization-width-hint"))
-      .toHaveTextContent("Auto width fits the available tab strip");
-    await expect
-      .element(page.getByRole("button", { name: "Auto" }))
-      .toHaveAttribute("aria-pressed", "true");
-
-    await page.getByTestId("session-organization-width-manual").click();
-    await expect
-      .element(page.getByTestId("session-organization-width-readout"))
-      .toHaveTextContent("Manual (≤420px) · 420px");
-    await expect
-      .element(page.getByTestId("session-organization-width-hint"))
-      .toHaveTextContent("Manual width, capped at 420px");
-
-    await page.getByTestId("session-organization-width-shorten").click();
-    await expect
-      .element(page.getByTestId("session-organization-width-readout"))
-      .toHaveTextContent("Manual (≤420px) · 388px");
-
-    await page.getByTestId("session-organization-width-full").click();
-    await expect
-      .element(page.getByTestId("session-organization-width-readout"))
-      .toHaveTextContent("Full title · 680px");
-    await expect
-      .element(page.getByTestId("session-organization-width-hint"))
-      .toHaveTextContent("Full title uses the natural width");
-
-    await page.getByTestId("session-organization-width-auto").click();
-    await expect
-      .element(page.getByTestId("session-organization-width-readout"))
-      .toHaveTextContent("Auto · 160px");
-    expect(document.body.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+    await expect.element(page.getByRole("button", { name: "New session group" })).toBeVisible();
+    expect(document.querySelector('[data-testid*="session-organization-width"]')).toBeNull();
+    expect(page.getByRole("button", { name: "Auto" }).query()).toBeNull();
+    expect(document.body.textContent).not.toContain("Tab width");
+    expect(document.body.textContent).not.toContain("Full title");
+    expect(document.body.textContent).not.toContain("Shorten");
+    expect(document.body.textContent).not.toContain("Lengthen");
+    expect(document.body.textContent).not.toContain("Reset tab widths");
   });
 
   it("filters group members by title and short id, keeps focus, and toggles from the keyboard", async () => {
@@ -193,5 +145,94 @@ describe("SessionOrganizationButton", () => {
     await expect.element(notice).toHaveTextContent("Session organization needs repair");
     await expect.element(page.getByRole("button", { name: "New session group" })).toBeDisabled();
     expect(save).not.toHaveBeenCalled();
+  });
+});
+
+const GROUP_AGENTS = [
+  { id: "agent-a", title: "Alpha session" },
+  { id: "agent-b", title: "Bravo session" },
+];
+const GROUP: SessionGroup = { id: "g1", name: "Builds", members: ["agent-a", "agent-b"] };
+
+async function openMemberMenu(id: string) {
+  await page.getByRole("button", { name: "Open Builds sessions, 2 total, 0 running" }).click();
+  const member = page.getByTestId(`session-group-member-${id}`);
+  await expect.element(member).toBeVisible();
+  await userEvent.click(member.element() as HTMLElement, { button: "right" });
+  await expect
+    .poll(() => document.querySelector(`[data-testid="session-group-member-close-${id}"]`))
+    .not.toBeNull();
+}
+
+describe("SessionGroupChip", () => {
+  it("closes a member from its row and removes it from the group after success", async () => {
+    let current: SessionOrganization = { groups: [GROUP], pinned: [] };
+    const saved: SessionOrganization[] = [];
+    const save = vi.fn(async (update: SessionOrganizationUpdate) => {
+      current = typeof update === "function" ? update(current) : update;
+      saved.push(current);
+      return true;
+    });
+    const closeAgent = vi.fn(async () => true);
+    const controller = makeController({
+      state: current,
+      agents: GROUP_AGENTS,
+      save,
+      closeAgent,
+    });
+    await render(
+      <SessionGroupChip group={GROUP} controller={controller} serverId="server" fixed={false} />,
+    );
+
+    await openMemberMenu("agent-a");
+    await page.getByTestId("session-group-member-close-agent-a").click();
+
+    await expect.poll(() => closeAgent.mock.calls).toEqual([["agent-a"]]);
+    await expect.poll(() => saved.length).toBe(1);
+    expect(saved[0]?.groups).toEqual([{ id: "g1", name: "Builds", members: ["agent-b"] }]);
+  });
+
+  it("keeps the group member when the close is not completed", async () => {
+    const save = vi.fn(async () => true);
+    const closeAgent = vi.fn(async () => false);
+    const controller = makeController({
+      state: { groups: [GROUP], pinned: [] },
+      agents: GROUP_AGENTS,
+      save,
+      closeAgent,
+    });
+    await render(
+      <SessionGroupChip group={GROUP} controller={controller} serverId="server" fixed={false} />,
+    );
+
+    await openMemberMenu("agent-a");
+    await page.getByTestId("session-group-member-close-agent-a").click();
+
+    await expect.poll(() => closeAgent.mock.calls).toEqual([["agent-a"]]);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("offers no title-width controls in the group menu", async () => {
+    const controller = makeController({
+      state: { groups: [GROUP], pinned: [] },
+      agents: GROUP_AGENTS,
+    });
+    await render(
+      <SessionGroupChip group={GROUP} controller={controller} serverId="server" fixed={false} />,
+    );
+
+    const groupLabel = page
+      .getByRole("button", { name: "Builds", exact: true })
+      .element() as HTMLElement;
+    await userEvent.click(groupLabel, { button: "right" });
+    await expect.poll(() => document.body.textContent?.includes("Rename group")).toBe(true);
+
+    const text = document.body.textContent ?? "";
+    expect(text).not.toContain("Auto");
+    expect(text).not.toContain("Manual");
+    expect(text).not.toContain("Full title");
+    expect(text).not.toContain("Shorten");
+    expect(text).not.toContain("Lengthen");
+    expect(text).not.toContain("Tab width");
   });
 });

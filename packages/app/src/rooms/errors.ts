@@ -10,6 +10,7 @@ const ERROR_TRANSLATION_KEYS: Record<string, string> = {
   not_found: "rooms.errors.roomNotFound",
   room_name_conflict: "rooms.errors.roomNameConflict",
   conflict: "rooms.errors.roomNameConflict",
+  room_revision_conflict: "rooms.errors.revisionConflict",
   agent_not_found: "rooms.errors.agentNotFound",
   agent_archived: "rooms.errors.agentArchived",
   agent_internal: "rooms.errors.agentInternal",

@@ -469,6 +469,15 @@ export const PASEO_TOOL_CATALOG = {
       outputFields: ["room"],
     },
   },
+  room_update_description: {
+    label: "Update room description",
+    completedLabel: "Updated room description",
+    context: field("roomId"),
+    detail: {
+      inputOrder: ["roomId", "description", "expectedRevision"],
+      outputFields: ["room"],
+    },
+  },
 
   // Browser
   browser_list_hosts: browser("List browser hosts", "Listed browser hosts"),

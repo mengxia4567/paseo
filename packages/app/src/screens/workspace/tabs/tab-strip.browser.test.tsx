@@ -1,6 +1,6 @@
 import { PortalProvider } from "@gorhom/portal";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import React, { act, useCallback } from "react";
+import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +13,11 @@ import {
   type TabStripItem,
   type TabStripProps,
 } from "@/screens/workspace/tabs/tab-strip";
+import { TabMenu } from "@/screens/workspace/tabs/tab-menu";
 import { AgentTabTooltipBody } from "@/screens/workspace/tabs/agent-tab-tooltip";
+import { WorkspaceProvider, WorkspaceScreenModelProvider } from "@/workspace/context";
+import { workspaceRef } from "@/workspace/ref";
+import type { WorkspaceScreenModel } from "@/workspace/screen-model";
 import type { WorkspaceTabWidthController } from "@/workspace-tabs/tab-width-store";
 import type { WorkspaceTabWidthPreference } from "@/workspace-tabs/tab-widths";
 import type { SessionGroup } from "@/workspace-tabs/session-organization";
@@ -22,6 +26,7 @@ import type { SessionOrganizationController } from "@/workspace-tabs/use-session
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const NOOP = () => {};
+const RELOAD_AGENT = async () => {};
 const NO_MEASUREMENTS: TabStripProps["measurements"] = { read: () => new Map(), record: NOOP };
 const NO_MENU = () => null;
 // The strip reads no data; the shortcut hints on its buttons need the app keybindings.
@@ -71,32 +76,6 @@ function agentItem(id: string, activeId: string, label = `Agent ${id}`): TabStri
     isActive: id === activeId,
     isClosing: false,
   };
-}
-
-function WidthMenuButtons({
-  setWidth,
-}: {
-  setWidth?: (preference: WorkspaceTabWidthPreference | null) => void;
-}) {
-  const showFull = useCallback(() => setWidth?.("full"), [setWidth]);
-  const reset = useCallback(() => setWidth?.(null), [setWidth]);
-  return (
-    <>
-      <button type="button" data-testid="menu-show-full-title" onClick={showFull}>
-        full
-      </button>
-      <button type="button" data-testid="menu-reset-width" onClick={reset}>
-        reset
-      </button>
-    </>
-  );
-}
-
-function renderWidthMenu(
-  _tab: TabStripItem["tab"],
-  context: { width?: { setWidth: (preference: WorkspaceTabWidthPreference | null) => void } },
-) {
-  return <WidthMenuButtons setWidth={context.width?.setWidth} />;
 }
 
 function memoryTabWidths(
@@ -155,6 +134,15 @@ afterEach(async () => {
   await act(async () => root.render(null));
 });
 
+const WORKSPACE = workspaceRef("server", "workspace");
+const SCREEN_MODEL = {
+  commands: {
+    copy: { resumeCommand: NOOP, agentId: NOOP, terminalId: NOOP },
+    tabs: { close: NOOP, closeToLeft: NOOP, closeToRight: NOOP, closeOthers: NOOP },
+  },
+  dialogs: { openRenameTab: NOOP },
+} as unknown as WorkspaceScreenModel;
+
 async function renderStrip(ids: string[], overrides: Partial<TabStripProps> = {}) {
   await act(async () => {
     root.render(
@@ -162,19 +150,23 @@ async function renderStrip(ids: string[], overrides: Partial<TabStripProps> = {}
         <I18nextProvider i18n={i18n}>
           <CoreActionsProvider>
             <PortalProvider>
-              <TabStrip
-                tabs={overrides.tabs ?? ids.map((id) => item(id, "c"))}
-                measurements={NO_MEASUREMENTS}
-                availableWidth={600}
-                onSelect={NOOP}
-                onClose={NOOP}
-                onReorder={NOOP}
-                renderMenu={NO_MENU}
-                renderNewTabMenu={NO_MENU}
-                focusModeEnabled={false}
-                onExitFocusMode={NOOP}
-                {...overrides}
-              />
+              <WorkspaceProvider workspace={WORKSPACE}>
+                <WorkspaceScreenModelProvider model={SCREEN_MODEL}>
+                  <TabStrip
+                    tabs={overrides.tabs ?? ids.map((id) => item(id, "c"))}
+                    measurements={NO_MEASUREMENTS}
+                    availableWidth={600}
+                    onSelect={NOOP}
+                    onClose={NOOP}
+                    onReorder={NOOP}
+                    renderMenu={NO_MENU}
+                    renderNewTabMenu={NO_MENU}
+                    focusModeEnabled={false}
+                    onExitFocusMode={NOOP}
+                    {...overrides}
+                  />
+                </WorkspaceScreenModelProvider>
+              </WorkspaceProvider>
             </PortalProvider>
           </CoreActionsProvider>
         </I18nextProvider>
@@ -236,38 +228,38 @@ describe("TabStrip", () => {
     expect(isCloseShown("a")).toBe(false);
   });
 
-  it("lets a session tab grow to the full title and reset from the width menu", async () => {
-    const tabWidths = memoryTabWidths();
-    const longLabel = "A very long session title that should expand past the automatic cap";
-    const onSelect = vi.fn();
+  it("omits title-width controls from a session tab's context menu", async () => {
     await renderStrip(["agent-a"], {
-      tabs: [agentItem("agent-a", "agent-a", longLabel)],
-      tabWidths,
+      tabs: [agentItem("agent-a", "agent-a", "A long session title")],
+      tabWidths: memoryTabWidths(),
       paneId: "pane-1",
-      onSelect,
-      renderMenu: renderWidthMenu,
+      renderMenu: (tab, context) => (
+        <TabMenu {...context} tab={tab} paneId="pane-1" onReloadAgent={RELOAD_AGENT} />
+      ),
     });
 
-    const chipEl = page.getByTestId("workspace-tab-agent_agent-a");
-    await expect.element(page.getByTestId("workspace-resize-grip-agent-a")).toBeVisible();
-    const autoWidth = chipEl.element().getBoundingClientRect().width;
-
-    await page.getByTestId("menu-show-full-title").click();
-    await renderStrip(["agent-a"], {
-      tabs: [agentItem("agent-a", "agent-a", longLabel)],
-      tabWidths,
-      paneId: "pane-1",
-      onSelect,
-      renderMenu: renderWidthMenu,
-    });
-    expect(tabWidths.snapshot()).toEqual({ "agent-a": "full" });
+    const chipElement = page.getByTestId("workspace-tab-agent_agent-a").element() as HTMLElement;
+    await userEvent.click(chipElement, { button: "right" });
     await expect
-      .poll(() => chipEl.element().getBoundingClientRect().width)
-      .toBeGreaterThan(autoWidth);
-    expect(onSelect.mock.calls).toEqual([]);
-
-    await page.getByTestId("menu-reset-width").click();
-    expect(tabWidths.snapshot()).toEqual({});
+      .poll(() => document.querySelector('[data-testid="workspace-tab-context-agent-a"]'))
+      .not.toBeNull();
+    const menu = document.querySelector<HTMLElement>(
+      '[data-testid="workspace-tab-context-agent-a"]',
+    )!;
+    const text = menu.textContent ?? "";
+    expect(text).not.toContain("Auto");
+    expect(text).not.toContain("Manual");
+    expect(text).not.toContain("Full title");
+    expect(text).not.toContain("Shorten");
+    expect(text).not.toContain("Lengthen");
+    expect(text).not.toContain("Tab width");
+    expect(
+      menu.querySelector(
+        '[data-testid*="width"], [data-testid*="shorten"], [data-testid*="lengthen"]',
+      ),
+    ).toBeNull();
+    expect(text).toContain("Rename");
+    expect(text).toContain("Close");
   });
 
   it("resizes a session tab from the grip keyboard without selecting it", async () => {
@@ -332,6 +324,18 @@ describe("TabStrip", () => {
       nextGrip.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     });
     expect(tabWidths.snapshot()).toEqual({ "agent-a": "full" });
+
+    await renderStrip(["agent-a"], {
+      tabs: [agentItem("agent-a", "agent-a", "Pointer resize session title long enough to grow")],
+      tabWidths,
+      paneId: "pane-1",
+      onSelect,
+    });
+    const fullGrip = page.getByTestId("workspace-resize-grip-agent-a").element() as HTMLElement;
+    await act(async () => {
+      fullGrip.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+    expect(tabWidths.snapshot()).toEqual({});
   });
 
   it("previews a full-title drag smoothly and commits it under the 420px manual cap", async () => {

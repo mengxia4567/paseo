@@ -1,4 +1,5 @@
 import type {
+  RoomActivity,
   RoomMember,
   RoomMessage,
   RoomMessageAuthor,
@@ -17,6 +18,9 @@ export interface RoomRecord {
   id: string;
   name: string;
   purpose: string | null;
+  description: string | null;
+  descriptionUpdatedAt: string | null;
+  descriptionUpdatedBy: string | null;
   paused: RoomPauseState;
   nextSeq: number;
   humanSeenSeq: number;
@@ -30,6 +34,7 @@ export interface RoomMemberRecord {
   agentId: string;
   handle: string;
   title: string;
+  role: string;
   joinedAt: string;
   readCursor: number;
 }
@@ -43,6 +48,8 @@ export interface RoomMessageRecord {
   createdAt: string;
   humanMentioned: boolean;
   systemEvent?: RoomSystemEvent;
+  replyToSeq?: number;
+  deliveryId?: string;
 }
 
 export interface RoomDeliveryProvenance {
@@ -75,6 +82,7 @@ export type RoomEvent =
   | Extract<SessionOutboundMessage, { type: "room.updated" }>
   | Extract<SessionOutboundMessage, { type: "room.message" }>
   | Extract<SessionOutboundMessage, { type: "room.members_updated" }>
+  | Extract<SessionOutboundMessage, { type: "room.activity" }>
   | Extract<SessionOutboundMessage, { type: "room.mention" }>
   | Extract<SessionOutboundMessage, { type: "room.deleted" }>;
 
@@ -91,12 +99,24 @@ export interface RoomPostResult {
   room: RoomSummary;
 }
 
+export type RoomActivityRecord = RoomActivity;
+
+export interface RoomDispatchJobRecord {
+  roomId: string;
+  addedAgentIds: string[];
+  targetRevision: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface RoomMemberChangeResult {
   changed: boolean;
   room: RoomSummary;
   members: RoomMember[];
   message: RoomMessage | null;
   pendingDeliveries: Array<{ agentId: string; deliveryId: string }>;
+  addedAgentIds?: string[];
+  removedAgentIds?: string[];
 }
 
 export interface RoomPauseChangeResult {

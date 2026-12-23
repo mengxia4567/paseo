@@ -96,6 +96,7 @@ function createFakeTransport(
         return true;
       case "room.add_member.request":
       case "room.remove_member.request":
+      case "room.update.request":
       case "room.set_paused.request":
       case "room.mark_seen.request":
         pushSessionMessage({
@@ -225,10 +226,20 @@ describe("DaemonClient rooms", () => {
       await client.createRoom({
         name: "Feature 1",
         purpose: "Wait",
+        description: "Updated room notes",
         memberAgentIds: ["agent_impl"],
+        dispatch: { profileId: "orchestrator-lite", workspaceId: "ws_1" },
       }),
     ).toEqual(DETAIL);
     expect(await client.inspectRoom({ roomId: "room_1", beforeSeq: 4, limit: 20 })).toEqual(DETAIL);
+    expect(
+      await client.updateRoom({
+        roomId: "room_1",
+        name: "Feature 1",
+        description: "Updated room notes",
+        expectedRevision: 2,
+      }),
+    ).toEqual(SUMMARY);
     expect(
       await client.postRoomMessage({ roomId: "room_1", text: "Start here", clientMessageId: "c1" }),
     ).toEqual({
@@ -252,6 +263,7 @@ describe("DaemonClient rooms", () => {
       "room.list.request",
       "room.create.request",
       "room.inspect.request",
+      "room.update.request",
       "room.post.request",
       "room.add_member.request",
       "room.remove_member.request",
@@ -259,6 +271,14 @@ describe("DaemonClient rooms", () => {
       "room.mark_seen.request",
       "room.delete.request",
     ]);
+    expect(
+      sent
+        .map((entry) => (entry as { message?: Record<string, unknown> }).message)
+        .find((message) => message?.type === "room.create.request"),
+    ).toMatchObject({
+      description: "Updated room notes",
+      dispatch: { profileId: "orchestrator-lite", workspaceId: "ws_1" },
+    });
 
     await client.close();
   });
@@ -313,9 +333,15 @@ describe("DaemonClient rooms", () => {
     await client.close();
   });
 
-  test("dispatches the five room events", async () => {
-    const { client, pushSessionMessage } = createClient({ rooms: true });
+  test("dispatches the six room events and exposes dispatch/streaming capabilities", async () => {
+    const { client, pushSessionMessage } = createClient({
+      rooms: true,
+      roomsDispatch: true,
+      roomsStreaming: true,
+    });
     await client.connect();
+    expect(client.supportsRoomsDispatch()).toBe(true);
+    expect(client.supportsRoomsStreaming()).toBe(true);
     const events: DaemonEvent[] = [];
     const unsubscribe = client.subscribe((event) => {
       events.push(event);
@@ -331,6 +357,23 @@ describe("DaemonClient rooms", () => {
       payload: { roomId: "room_1", members: [MEMBER], room: SUMMARY },
     });
     pushSessionMessage({
+      type: "room.activity",
+      payload: {
+        roomId: "room_1",
+        room: SUMMARY,
+        activity: {
+          roomId: "room_1",
+          agentId: "agent_impl",
+          handle: "impl",
+          title: "Implementer",
+          deliveryId: "delivery_1",
+          phase: "streaming",
+          text: "Working",
+          updatedAt: "2026-12-22T06:02:00.000Z",
+        },
+      },
+    });
+    pushSessionMessage({
       type: "room.mention",
       payload: { roomId: "room_1", room: { ...SUMMARY, unreadMentionCount: 1 }, message: MESSAGE },
     });
@@ -343,6 +386,7 @@ describe("DaemonClient rooms", () => {
         "room.updated",
         "room.message",
         "room.members_updated",
+        "room.activity",
         "room.mention",
         "room.deleted",
       ]);

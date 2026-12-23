@@ -5,6 +5,7 @@ import type {
   RoomDeliveryCompletion,
   RoomDeliveryProvenance,
   RoomDeliveryRecord,
+  RoomDispatchJobRecord,
   RoomMemberChangeResult,
   RoomMemberRecord,
   RoomPauseChangeResult,
@@ -17,7 +18,11 @@ export interface CreateRoomStoreInput {
   id: string;
   name: string;
   purpose: string | null;
-  members: Array<{ agentId: string; title: string }>;
+  description?: string | null;
+  descriptionUpdatedAt?: string | null;
+  descriptionUpdatedBy?: string | null;
+  members: Array<{ agentId: string; title: string; role?: string }>;
+  dispatchAnalysisAgentIds?: readonly string[];
   createdAt: string;
   creationMessageId: string;
 }
@@ -30,6 +35,8 @@ export interface PostRoomMessageStoreInput {
   clientMessageId?: string;
   humanMentioned: boolean;
   targetAgentIds: readonly string[];
+  replyToSeq?: number;
+  deliveryId?: string;
   createdAt: string;
 }
 
@@ -37,6 +44,8 @@ export interface AddRoomMemberStoreInput {
   roomId: string;
   agentId: string;
   title: string;
+  role?: string;
+  enqueueDispatchAnalysis?: boolean;
   messageId: string;
   createdAt: string;
 }
@@ -53,6 +62,21 @@ export interface SetRoomPausedStoreInput {
   paused: boolean;
   messageId: string;
   createdAt: string;
+}
+
+export interface UpdateRoomStoreInput {
+  roomId: string;
+  name?: string;
+  description?: string | null;
+  updatedBy?: string | null;
+  expectedRevision?: number;
+  updatedAt: string;
+}
+
+export interface PendingRoomWithdrawal {
+  roomId: string;
+  agentId: string;
+  deliveryId: string;
 }
 
 export interface SaveRoomDeliveryInput {
@@ -138,6 +162,7 @@ export interface RoomStore {
   postRoomMessage(input: PostRoomMessageStoreInput): RoomPostResult | null;
   addMember(input: AddRoomMemberStoreInput): RoomMemberChangeResult | null;
   removeMember(input: RemoveRoomMemberStoreInput): RoomMemberChangeResult | null;
+  updateRoom(input: UpdateRoomStoreInput): RoomSummary | null;
   setPaused(input: SetRoomPausedStoreInput): RoomPauseChangeResult | null;
   markSeen(input: { roomId: string; seq?: number }): RoomSummary | null;
   deleteRoom(roomId: string): RoomDeleteResult | null;
@@ -161,6 +186,10 @@ export interface RoomStore {
   listDueDeliveries(dueAt: string): RoomDeliveryRecord[];
   /** Wakes that have no open delivery, e.g. after a crash between message commit and scheduling. */
   listOrphanWakes(): Array<{ roomId: string; agentId: string }>;
+  listPendingDispatchJobs(): RoomDispatchJobRecord[];
+  markDispatchJobDelivered(roomId: string): void;
+  listPendingWithdrawals(): PendingRoomWithdrawal[];
+  clearPendingWithdrawals(entries: readonly PendingRoomWithdrawal[]): void;
   markMemberRead(input: { roomId: string; agentId: string; seq: number }): RoomMemberRecord | null;
   cleanupExpiredMetadata(input: CleanupRoomMetadataInput): CleanupRoomMetadataResult;
   removeAgentEverywhere(input: RemoveAgentFromRoomsStoreInput): AgentRoomRemovalResult[];

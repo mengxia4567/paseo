@@ -3866,6 +3866,10 @@ export class VoiceAssistantWebSocketServer {
         roomsPagination: true,
         // COMPAT(roomsScopedEvents): scoped room RPC checks and pre-subscription event filtering.
         roomsScopedEvents: true,
+        // COMPAT(roomsDispatch): auto-created dispatch sessions and maintained room descriptions.
+        roomsDispatch: true,
+        // COMPAT(roomsStreaming): correlated ephemeral room turn activity.
+        roomsStreaming: true,
         ownedSubscriptions: true,
         providerOptionControls: true,
         entityMetadata: true,

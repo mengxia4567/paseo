@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { View, type LayoutChangeEvent } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
@@ -175,11 +175,12 @@ function SeveralInParentWidth(props: SeveralAttachmentsProps) {
  * always laid out at their natural width, one row, and that width is compared with the room the
  * line has. They fit when it is no greater, so chips that exactly fill the line stay chips.
  *
- * Until both are measured, one frame, the line shows nothing, so a set that does not fit never
- * paints as chips. When an attachment is added the chips are wider before the line has measured
- * them again, so the line always cuts off what overflows rather than letting it show. While the summary is shown the chips stay laid out, unseen, so the line learns
- * when they fit again. The component exists only while there are several attachments, so the
- * list's open state ends with them rather than reopening when more arrive.
+ * The chips' width belongs to the entry set it was measured for. A new set is measured before
+ * the chips can paint: a set that previously fit shows nothing until measured, while a set that
+ * did not fit keeps its summary until the new chips prove they fit. The chips stay laid out,
+ * unseen, while the summary is shown, so the line learns when they fit again. The component
+ * exists only while there are several attachments, so the list's open state ends with them
+ * rather than reopening when more arrive.
  */
 function SeveralAttachments({
   entries,
@@ -203,21 +204,39 @@ function SeveralAttachments({
   onViewImage: (metadata: AttachmentMetadata) => void;
 }) {
   const { t } = useTranslation();
-  const [chipsWidth, setChipsWidth] = useState<number | null>(null);
+  const signature = useMemo(() => chipsMeasurementKey(entries), [entries]);
+  const [measurement, setMeasurement] = useState<{ key: string; width: number } | null>(null);
+  const chipsWidth = measurement?.key === signature ? measurement.width : null;
+  const [lastStableFit, setLastStableFit] = useState<boolean | null>(null);
   const [isListOpen, setIsListOpen] = useState(false);
   // Only the answer is state: a resize that does not change it renders nothing.
   const fits = room.useSelection((width) =>
     chipsWidth === null || width === null ? null : chipsWidth <= width + FIT_TOLERANCE,
   );
+  const measuredForEntries = measurement?.key === signature;
+  const currentFit = measuredForEntries ? fits : null;
+  // Chips never paint from an older set's width; a summary stays up while a wider set measures.
+  const showChips = currentFit === true;
+  const showSummary = currentFit === false || (currentFit === null && lastStableFit === false);
+  useEffect(() => {
+    if (currentFit === null || currentFit === lastStableFit) return;
+    setLastStableFit(currentFit);
+  }, [currentFit, lastStableFit]);
   const countLabel = t("composer.queue.attachmentCount", { count: entries.length });
   const kindsLabel = useMemo(
     () => describeKinds(entries, (count) => t("composer.attachments.kindImage", { count })),
     [entries, t],
   );
 
-  const handleChipsLayout = useCallback((event: LayoutChangeEvent) => {
-    setChipsWidth(event.nativeEvent.layout.width);
-  }, []);
+  const handleChipsLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const width = event.nativeEvent.layout.width;
+      setMeasurement((current) =>
+        current?.key === signature && current.width === width ? current : { key: signature, width },
+      );
+    },
+    [signature],
+  );
   const closeList = useCallback(() => setIsListOpen(false), []);
   const openList = useCallback(() => setIsListOpen(true), []);
   const openEntry = useCallback(
@@ -231,14 +250,15 @@ function SeveralAttachments({
   return (
     <AttachmentLine hugs={hugs} lineRef={lineRef} onLayout={onLineLayout} clips>
       <AttachmentChips
+        key={signature}
         entries={entries}
         disabled={disabled}
         onOpen={onOpenChip}
         onLayout={handleChipsLayout}
         natural
-        hidden={fits !== true}
+        hidden={!showChips}
       />
-      {fits === false ? (
+      {showSummary ? (
         <View style={styles.summarySlot}>
           <AttachmentSummary
             entries={entries}
@@ -259,6 +279,20 @@ function SeveralAttachments({
         </View>
       ) : null}
     </AttachmentLine>
+  );
+}
+
+/** What the chips' measured width depends on: the entry set, including what each chip shows. */
+function chipsMeasurementKey(entries: readonly AttachmentEntry[]): string {
+  return JSON.stringify(
+    entries.map((entry) => [
+      entry.key,
+      entry.title,
+      entry.type,
+      entry.detail ?? "",
+      entry.onRemove !== null,
+      entry.dashed === true,
+    ]),
   );
 }
 

@@ -1,6 +1,7 @@
 export type RoomErrorCode =
   | "room_not_found"
   | "room_name_conflict"
+  | "room_revision_conflict"
   | "agent_not_found"
   | "agent_archived"
   | "agent_internal"

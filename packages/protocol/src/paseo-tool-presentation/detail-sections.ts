@@ -65,6 +65,8 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   thinkingOptionId: "Thinking",
   timeoutMs: "Timeout (ms)",
   beforeSeq: "Before sequence",
+  description: "Description",
+  expectedRevision: "Expected revision",
   limit: "Limit",
   memberAgentIds: "Members",
   name: "Name",
