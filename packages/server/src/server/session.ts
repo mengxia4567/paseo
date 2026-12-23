@@ -126,6 +126,7 @@ import {
   withStoredClaudePromptSnapshot,
 } from "./persistence-hooks.js";
 import {
+  AgentNotFoundError,
   ensureAgentLoaded,
   loadAgentCommands,
   loadAgentHistory,
@@ -309,7 +310,10 @@ import {
   type WorkspaceArchiveFactory,
 } from "./workspace-archive/index.js";
 import { createArchiveHeads, listArchivedWorkspaces, type ArchiveHeads } from "./archive/index.js";
-import { deleteArchivedWorkspace } from "./workspace-archive-deletion.js";
+import {
+  ArchivedWorkspaceDeleteError,
+  deleteArchivedWorkspace,
+} from "./workspace-archive-deletion.js";
 import { renameCurrentBranch as renameCurrentBranchDefault } from "../utils/checkout-git.js";
 import { isValidCheckoutDirectoryName } from "../utils/checkout-directory-name.js";
 import {
@@ -10921,6 +10925,18 @@ export class Session {
                 deleteArchivedAgent: (agentId, expected) =>
                   this.agentManager.deleteArchivedAgent(agentId, expected),
                 notifyAgentRemoved: (agent) => this.agentManager.notifyAgentRemoved(agent),
+                markDeletionProgress: async (workspaceId, progress) => {
+                  if (this.workspaceRegistry.markArchivedDeletion) {
+                    await this.workspaceRegistry.markArchivedDeletion(workspaceId, progress);
+                    return;
+                  }
+                  await this.workspaceRegistry.update(workspaceId, (record) => {
+                    if (!record.archivedAt) return record;
+                    if (progress) return { ...record, archivedDeletion: progress };
+                    const { archivedDeletion: _removed, ...withoutProgress } = record;
+                    return withoutProgress;
+                  });
+                },
                 removeWorkspaceRecord: (workspaceId) => this.workspaceRegistry.remove(workspaceId),
                 sessionLogger: this.sessionLogger,
               },
@@ -10941,8 +10957,15 @@ export class Session {
         },
       });
     } catch (error) {
+      const errorCode =
+        error instanceof ArchivedWorkspaceDeleteError ? error.code : "deletion_failed";
       this.sessionLogger.warn(
-        { err: error, workspaceId: request.workspaceId, requestId: request.requestId },
+        {
+          err: error,
+          workspaceId: request.workspaceId,
+          requestId: request.requestId,
+          errorCode,
+        },
         "session: workspace.archive.delete.request rejected",
       );
       this.emit({
@@ -10951,7 +10974,11 @@ export class Session {
           requestId: request.requestId,
           workspaceId: request.workspaceId,
           accepted: false,
-          error: getErrorMessageOr(error, "Failed to delete the archived workspace"),
+          error: archivedWorkspaceDeletePublicError(error),
+          errorCode,
+          ...(error instanceof ArchivedWorkspaceDeleteError && error.activeAgentIds?.length
+            ? { activeAgentIds: error.activeAgentIds }
+            : {}),
         },
       });
     }
@@ -11937,15 +11964,13 @@ export class Session {
   ): Promise<void> {
     try {
       const agentPayload = await this.loadAgentHistoryPayload(msg.agentId);
-      if (
-        msg.referenceWorkspaceId !== undefined &&
-        (agentPayload.workspaceId !== msg.referenceWorkspaceId ||
-          agentPayload.archivedAt ||
-          agentPayload.background ||
-          agentPayload.internal)
-      ) {
-        throw new Error("The referenced session is unavailable in this workspace.");
-      }
+      const parentAgentId = getParentAgentIdFromLabels(agentPayload.labels);
+      const rejection = forkContextRejection({
+        agentPayload,
+        parentAgentId,
+        referenceWorkspaceId: msg.referenceWorkspaceId,
+      });
+      if (rejection) throw rejection;
       const timeline = await this.agentManager.fetchTimeline(msg.agentId, {
         direction: "tail",
         limit: msg.referenceWorkspaceId === undefined ? 0 : 80,
@@ -11978,10 +12003,31 @@ export class Session {
         },
       });
     } catch (error) {
-      this.sessionLogger.error(
-        { err: error, agentId: msg.agentId },
-        "Failed to handle agent.fork_context.request",
-      );
+      let rejection: ForkContextRejectionError | null = null;
+      if (error instanceof ForkContextRejectionError) {
+        rejection = error;
+      } else if (error instanceof AgentNotFoundError) {
+        rejection = new ForkContextRejectionError(
+          "not_found",
+          "The referenced session was not found.",
+        );
+      }
+      const errorCode = rejection?.code ?? "unavailable";
+      if (rejection) {
+        this.sessionLogger.warn(
+          {
+            agentId: msg.agentId,
+            errorCode,
+            referenceWorkspaceId: msg.referenceWorkspaceId,
+          },
+          "Rejected agent.fork_context.request",
+        );
+      } else {
+        this.sessionLogger.error(
+          { err: error, agentId: msg.agentId },
+          "Failed to handle agent.fork_context.request",
+        );
+      }
       this.emit({
         type: "agent.fork_context.response",
         payload: {
@@ -11991,7 +12037,8 @@ export class Session {
           itemCount: 0,
           boundaryCursor: msg.boundaryCursor ?? null,
           boundaryMessageId: msg.boundaryMessageId ?? null,
-          error: error instanceof Error ? error.message : String(error),
+          error: rejection?.message ?? "The referenced session is unavailable.",
+          errorCode,
         },
       });
     }
@@ -13298,6 +13345,63 @@ function requirementFromPermissionRequirement(
 
 function hostSource(options: SessionOptions): string {
   return options.sourceId ?? "owner";
+}
+
+function archivedWorkspaceDeletePublicError(error: unknown): string {
+  if (!(error instanceof ArchivedWorkspaceDeleteError)) {
+    return "Failed to delete the archived workspace";
+  }
+  switch (error.code) {
+    case "active_agents":
+      return "Workspace still has active agents; archive them again before deleting";
+    case "not_archived":
+      return "Workspace is not archived";
+    case "archive_changed":
+      return error.message;
+    case "workspace_not_found":
+      return "Workspace not found";
+    case "partial_failure":
+      return "Workspace deletion did not finish; continue cleanup";
+    case "deletion_failed":
+      return "Failed to delete the archived workspace";
+  }
+}
+
+type ForkContextErrorCode =
+  | "not_found"
+  | "archived"
+  | "child"
+  | "background"
+  | "internal"
+  | "workspace_mismatch"
+  | "unavailable";
+
+class ForkContextRejectionError extends Error {
+  constructor(
+    readonly code: Exclude<ForkContextErrorCode, "unavailable">,
+    message = "The referenced session is unavailable in this workspace.",
+  ) {
+    super(message);
+    this.name = "ForkContextRejectionError";
+  }
+}
+
+function forkContextRejection(input: {
+  agentPayload: AgentSnapshotPayload;
+  parentAgentId: string | null;
+  referenceWorkspaceId?: string;
+}): ForkContextRejectionError | null {
+  if (input.agentPayload.archivedAt) return new ForkContextRejectionError("archived");
+  if (input.agentPayload.background) return new ForkContextRejectionError("background");
+  if (input.agentPayload.internal) return new ForkContextRejectionError("internal");
+  if (input.parentAgentId) return new ForkContextRejectionError("child");
+  if (
+    input.referenceWorkspaceId !== undefined &&
+    input.agentPayload.workspaceId !== input.referenceWorkspaceId
+  ) {
+    return new ForkContextRejectionError("workspace_mismatch");
+  }
+  return null;
 }
 
 function assertNoExternalRequiredPluginMutation(

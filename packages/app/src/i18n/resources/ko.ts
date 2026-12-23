@@ -511,30 +511,56 @@ export const ko: TranslationResources = {
     loading: "불러오는 중...",
     loadFailed: "보관된 에이전트를 불러오지 못했습니다: {{message}}",
     deleteTitle: "완전히 삭제",
-    deleteOne:
+    deleteMessage_one:
       "이 daemon에서 「{{name}}」을 삭제합니다. 보관 기록과 대화 기록을 지우며, 숨겨진 세션과 하위 에이전트 기록도 포함됩니다. 분리된 하위 에이전트는 이번 연쇄 삭제 범위에 없습니다. 프로젝트 기록, Git 저장소, 원격 브랜치는 변경되지 않습니다. 복구할 수 없습니다.",
-    deleteMany:
+    deleteMessage_other:
       "이 daemon에서 보관된 세션 {{count}}개를 삭제합니다. 보관 기록과 대화 기록을 지우며, 숨겨진 세션과 하위 에이전트 기록도 포함됩니다. 분리된 하위 에이전트는 이번 연쇄 삭제 범위에 없습니다. 프로젝트 기록, Git 저장소, 원격 브랜치는 변경되지 않습니다. 복구할 수 없습니다.",
     deleteConfirm: "완전히 삭제",
     deleteAction: "삭제",
     select: "선택",
     cancelSelect: "취소",
-    selectedCount: "{{count}}개 선택됨",
+    selectedCount_one: "{{count}}개 선택됨",
+    selectedCount_other: "{{count}}개 선택됨",
     deleteFailed: "삭제할 수 없습니다: {{reason}}",
+    cleanupFailed: "보관된 세션이 삭제되었지만 로컬 정리에 실패했습니다: {{reason}}",
   },
   archivedWorkspaces: {
-    deleteMenu: "Delete permanently…",
-    deleteTitle: "Delete “{{name}}” permanently?",
+    deleteMenu: "영구 삭제…",
+    deleteTitle: "「{{name}}」을 영구 삭제할까요?",
     deleteMessage_one:
       "이 작업은 이 daemon에서 「{{name}}」의 보관 기록과 세션 기록 {{count}}건 및 기록만 삭제합니다. 숨겨진 세션과 하위 에이전트 기록도 포함됩니다. 프로젝트 기록, Git 저장소, 원격 브랜치는 변경되지 않습니다. Paseo가 관리하는 worktree는 보관 시 이미 제거되었을 수 있어 체크아웃 디렉터리가 남아 있다고 보장하지 않습니다. 분리된 하위 에이전트는 이번 연쇄 삭제 범위에 없습니다. 되돌릴 수 없습니다.",
     deleteMessage_other:
       "이 작업은 이 daemon에서 「{{name}}」의 보관 기록과 세션 기록 {{count}}건 및 기록만 삭제합니다. 숨겨진 세션과 하위 에이전트 기록도 포함됩니다. 프로젝트 기록, Git 저장소, 원격 브랜치는 변경되지 않습니다. Paseo가 관리하는 worktree는 보관 시 이미 제거되었을 수 있어 체크아웃 디렉터리가 남아 있다고 보장하지 않습니다. 분리된 하위 에이전트는 이번 연쇄 삭제 범위에 없습니다. 되돌릴 수 없습니다.",
     deleteMessageWithoutCount:
       "이 작업은 이 daemon에서 「{{name}}」의 보관 기록과 서버가 반환한 보관 세션 및 기록만 삭제합니다. 서버가 완전한 개수를 반환하지 않았으며, 제한된 보관 목록은 정확한 총계가 아닙니다. 숨겨진 세션과 하위 에이전트 기록도 포함됩니다. 프로젝트 기록, Git 저장소, 원격 브랜치는 변경되지 않습니다. Paseo가 관리하는 worktree는 보관 시 이미 제거되었을 수 있어 체크아웃 디렉터리가 남아 있다고 보장하지 않습니다. 분리된 하위 에이전트는 이번 연쇄 삭제 범위에 없습니다. 되돌릴 수 없습니다.",
-    deleteConfirm: "Delete permanently",
-    deleteAction: "Delete",
-    deleteFailed: "Could not delete: {{reason}}",
-    hostUnavailable: "Host is not connected.",
+    deleteConfirm: "영구 삭제",
+    deleteAction: "삭제",
+    deleteFailed: "삭제할 수 없습니다: {{reason}}",
+    hostUnavailable: "호스트가 연결되어 있지 않습니다.",
+    cleanupFailed: "워크스페이스는 삭제되었지만 로컬 보기 정리에 실패했습니다: {{reason}}",
+    deleteErrors: {
+      activeAgents_one:
+        "이 워크스페이스에는 아직 활성 세션 {{count}}개가 있습니다. 다시 보관한 후 다시 시도하세요.",
+      activeAgents_other:
+        "이 워크스페이스에는 아직 활성 세션 {{count}}개가 있습니다. 다시 보관한 후 다시 시도하세요.",
+      activeAgentsUnknown:
+        "이 워크스페이스에는 아직 활성 세션이 있습니다. 다시 보관한 후 다시 시도하세요.",
+      partialFailure:
+        "일부 삭제 단계가 완료되었지만 정리가 끝나지 않았습니다. 안전하게 마치려면 정리를 계속하세요.",
+      notArchived: "이 워크스페이스는 더 이상 보관되어 있지 않습니다. 목록을 새로 고치세요.",
+      archiveChanged:
+        "이 워크스페이스가 복원되었거나 다시 보관되었습니다. 목록을 새로 고친 후 다시 시도하세요.",
+      workspaceNotFound: "이 워크스페이스는 이미 이 호스트에서 삭제되었습니다.",
+      deletionFailed: "호스트가 삭제를 시작하지 못했습니다. 다시 시도하세요.",
+      generic: "호스트가 이 워크스페이스를 삭제하지 못했습니다. 다시 시도하세요.",
+      timeout: "호스트가 제시간에 삭제를 확인하지 않았습니다. 목록을 새로 고쳐 결과를 확인하세요.",
+      disconnected:
+        "삭제를 확인하기 전에 호스트 연결이 끊어졌습니다. 목록을 새로 고쳐 결과를 확인하세요.",
+      rearchiveAndRetry: "다시 보관 후 재시도",
+      openActiveSession: "활성 세션 열기",
+      continueCleanup: "정리 계속하기",
+      rearchiveUnavailable: "활성 세션을 다시 보관하려면 호스트를 업데이트하세요.",
+    },
   },
   agentList: {
     fallbackTitle: "새 세션",
@@ -3362,6 +3388,10 @@ export const ko: TranslationResources = {
         label: "설정",
         description: "시작 가이드를 다시 엽니다",
         action: "보기",
+      },
+      personalAccess: {
+        signOut: "로그아웃",
+        signOutFailed: "로그아웃하지 못했습니다. 다시 시도하세요.",
       },
       pluginExecutionBypass: {
         label: "확인 없이 플러그인 실행",

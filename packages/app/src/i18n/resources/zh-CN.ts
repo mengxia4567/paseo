@@ -507,16 +507,18 @@ export const zhCN: TranslationResources = {
     loading: "加载中...",
     loadFailed: "无法加载已归档的智能体：{{message}}",
     deleteTitle: "彻底删除",
-    deleteOne:
+    deleteMessage_one:
       "从这台 daemon 删除「{{name}}」。将去掉归档记录和对话历史，范围包含隐藏会话与子会话记录。已分离的子会话不在此次级联范围内。项目记录、Git 仓库和远端分支不受影响。此操作不能恢复。",
-    deleteMany:
+    deleteMessage_other:
       "从这台 daemon 删除这 {{count}} 个已归档会话。将去掉归档记录和对话历史，范围包含隐藏会话与子会话记录。已分离的子会话不在此次级联范围内。项目记录、Git 仓库和远端分支不受影响。此操作不能恢复。",
     deleteConfirm: "彻底删除",
     deleteAction: "删除",
     select: "选择",
     cancelSelect: "取消",
-    selectedCount: "已选 {{count}}",
+    selectedCount_one: "已选 {{count}}",
+    selectedCount_other: "已选 {{count}}",
     deleteFailed: "无法删除：{{reason}}",
+    cleanupFailed: "已归档会话已删除，但本地清理失败：{{reason}}",
   },
   archivedWorkspaces: {
     deleteMenu: "永久删除…",
@@ -531,6 +533,24 @@ export const zhCN: TranslationResources = {
     deleteAction: "删除",
     deleteFailed: "无法删除：{{reason}}",
     hostUnavailable: "主机未连接。",
+    cleanupFailed: "工作区已删除，但本地视图清理失败：{{reason}}",
+    deleteErrors: {
+      activeAgents_one: "此工作区仍有 {{count}} 个活动会话。请重新归档后再试。",
+      activeAgents_other: "此工作区仍有 {{count}} 个活动会话。请重新归档后再试。",
+      activeAgentsUnknown: "此工作区仍有活动会话。请重新归档后再试。",
+      partialFailure: "部分删除步骤已完成，但清理尚未结束。继续清理即可安全完成。",
+      notArchived: "此工作区已不再处于归档状态。请刷新列表。",
+      archiveChanged: "此工作区已恢复或重新归档。请刷新列表后重试。",
+      workspaceNotFound: "此工作区已从该主机删除。",
+      deletionFailed: "主机无法开始删除。请重试。",
+      generic: "主机无法删除此工作区。请重试。",
+      timeout: "主机未及时确认删除。请刷新列表核对结果。",
+      disconnected: "主机在确认删除前断开连接。请刷新列表核对结果。",
+      rearchiveAndRetry: "重新归档并重试",
+      openActiveSession: "打开活动会话",
+      continueCleanup: "继续清理",
+      rearchiveUnavailable: "请更新主机以重新归档活动会话。",
+    },
   },
   agentList: {
     fallbackTitle: "新会话",
@@ -3336,6 +3356,10 @@ export const zhCN: TranslationResources = {
         label: "设置",
         description: "重新打开欢迎指南",
         action: "显示",
+      },
+      personalAccess: {
+        signOut: "退出登录",
+        signOutFailed: "暂时无法退出登录，请重试。",
       },
       pluginExecutionBypass: {
         label: "无需询问直接运行插件",

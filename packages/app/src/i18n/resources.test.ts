@@ -281,6 +281,9 @@ describe("translation resources", () => {
       "sidebar.project.confirmations.runningAgentCount",
       "workspaceLabels.manage.deleteMessage",
       "onboarding.setup.steps.projects.suggestions.addSelected",
+      "archivedAgents.deleteMessage",
+      "archivedWorkspaces.deleteMessage",
+      "archivedWorkspaces.deleteErrors.activeAgents",
     ] as const;
 
     const arabic = i18n.getFixedT("ar");
@@ -292,6 +295,30 @@ describe("translation resources", () => {
         expect(russian(key, { count }), `ru ${key} ${count}`).not.toBe(english(key, { count }));
         expect(russian(key, { count }), `ru ${key} ${count}`).toMatch(/[\u0400-\u04FF]/);
       }
+    }
+  });
+
+  it("localizes archived deletion and personal sign-out copy in every language", () => {
+    for (const resource of [ar, es, fr, ja, ko, ptBR, ru, zhCN]) {
+      expect(resource.archivedAgents.cleanupFailed).not.toBe(en.archivedAgents.cleanupFailed);
+      expect(resource.archivedAgents.deleteMessage_one).not.toBe(
+        en.archivedAgents.deleteMessage_one,
+      );
+      expect(resource.archivedWorkspaces.cleanupFailed).not.toBe(
+        en.archivedWorkspaces.cleanupFailed,
+      );
+      expect(resource.archivedWorkspaces.deleteErrors.activeAgents_one).not.toBe(
+        en.archivedWorkspaces.deleteErrors.activeAgents_one,
+      );
+      expect(resource.archivedWorkspaces.deleteErrors.continueCleanup).not.toBe(
+        en.archivedWorkspaces.deleteErrors.continueCleanup,
+      );
+      expect(resource.settings.general.personalAccess.signOut).not.toBe(
+        en.settings.general.personalAccess.signOut,
+      );
+      expect(resource.settings.general.personalAccess.signOutFailed).not.toBe(
+        en.settings.general.personalAccess.signOutFailed,
+      );
     }
   });
 

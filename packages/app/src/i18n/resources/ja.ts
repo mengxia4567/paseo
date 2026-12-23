@@ -517,30 +517,58 @@ export const ja: TranslationResources = {
     loading: "読み込み中...",
     loadFailed: "アーカイブ済みのエージェントを読み込めませんでした: {{message}}",
     deleteTitle: "完全に削除",
-    deleteOne:
+    deleteMessage_one:
       "この daemon から「{{name}}」を削除します。アーカイブ記録と会話履歴を削除し、非表示セッションとサブエージェント記録も含みます。切り離されたサブエージェントはこの連鎖の対象外です。プロジェクト記録、Git リポジトリ、リモートブランチは変更しません。元に戻せません。",
-    deleteMany:
+    deleteMessage_other:
       "この daemon からアーカイブ済みセッション {{count}} 件を削除します。アーカイブ記録と会話履歴を削除し、非表示セッションとサブエージェント記録も含みます。切り離されたサブエージェントはこの連鎖の対象外です。プロジェクト記録、Git リポジトリ、リモートブランチは変更しません。元に戻せません。",
     deleteConfirm: "完全に削除",
     deleteAction: "削除",
     select: "選択",
     cancelSelect: "キャンセル",
-    selectedCount: "{{count}} 件選択中",
+    selectedCount_one: "{{count}} 件選択中",
+    selectedCount_other: "{{count}} 件選択中",
     deleteFailed: "削除できませんでした: {{reason}}",
+    cleanupFailed:
+      "アーカイブ済みセッションは削除されましたが、ローカル整理に失敗しました: {{reason}}",
   },
   archivedWorkspaces: {
-    deleteMenu: "Delete permanently…",
-    deleteTitle: "Delete “{{name}}” permanently?",
+    deleteMenu: "完全に削除…",
+    deleteTitle: "「{{name}}」を完全に削除しますか？",
     deleteMessage_one:
       "この操作は、この daemon から「{{name}}」のアーカイブ記録と {{count}} 件のセッション記録および履歴だけを削除します。非表示セッションとサブエージェント記録も含みます。プロジェクト記録、Git リポジトリ、リモートブランチは変更しません。Paseo が管理する worktree はアーカイブ時に既に削除されている場合があり、チェックアウトディレクトリの残存は保証しません。切り離されたサブエージェントはこの連鎖の対象外です。元に戻せません。",
     deleteMessage_other:
       "この操作は、この daemon から「{{name}}」のアーカイブ記録と {{count}} 件のセッション記録および履歴だけを削除します。非表示セッションとサブエージェント記録も含みます。プロジェクト記録、Git リポジトリ、リモートブランチは変更しません。Paseo が管理する worktree はアーカイブ時に既に削除されている場合があり、チェックアウトディレクトリの残存は保証しません。切り離されたサブエージェントはこの連鎖の対象外です。元に戻せません。",
     deleteMessageWithoutCount:
       "この操作は、この daemon から「{{name}}」のアーカイブ記録とサーバーが返したアーカイブ済みセッションおよび履歴だけを削除します。サーバーは完全な件数を返しておらず、上限付きのアーカイブ一覧は正確な総数ではありません。非表示セッションとサブエージェント記録も含みます。プロジェクト記録、Git リポジトリ、リモートブランチは変更しません。Paseo が管理する worktree はアーカイブ時に既に削除されている場合があり、チェックアウトディレクトリの残存は保証しません。切り離されたサブエージェントはこの連鎖の対象外です。元に戻せません。",
-    deleteConfirm: "Delete permanently",
-    deleteAction: "Delete",
-    deleteFailed: "Could not delete: {{reason}}",
-    hostUnavailable: "Host is not connected.",
+    deleteConfirm: "完全に削除",
+    deleteAction: "削除",
+    deleteFailed: "削除できませんでした: {{reason}}",
+    hostUnavailable: "ホストに接続されていません。",
+    cleanupFailed: "ワークスペースは削除されましたが、ローカル表示の整理に失敗しました: {{reason}}",
+    deleteErrors: {
+      activeAgents_one:
+        "このワークスペースにはまだ {{count}} 件のアクティブなセッションがあります。再アーカイブしてから再試行してください。",
+      activeAgents_other:
+        "このワークスペースにはまだ {{count}} 件のアクティブなセッションがあります。再アーカイブしてから再試行してください。",
+      activeAgentsUnknown:
+        "このワークスペースにはまだアクティブなセッションがあります。再アーカイブしてから再試行してください。",
+      partialFailure:
+        "削除の一部は完了しましたが、後片付けが終わっていません。安全に完了するには後片付けを続けてください。",
+      notArchived: "このワークスペースはアーカイブされていません。一覧を更新してください。",
+      archiveChanged:
+        "このワークスペースは復元または再アーカイブされました。一覧を更新してから再試行してください。",
+      workspaceNotFound: "このワークスペースはこのホストから既に削除されています。",
+      deletionFailed: "ホストで削除を開始できませんでした。再試行してください。",
+      generic: "ホストでこのワークスペースを削除できませんでした。再試行してください。",
+      timeout: "ホストが削除を時間内に確認しませんでした。一覧を更新して結果を確認してください。",
+      disconnected:
+        "削除を確認する前にホストとの接続が切れました。一覧を更新して結果を確認してください。",
+      rearchiveAndRetry: "再アーカイブして再試行",
+      openActiveSession: "アクティブなセッションを開く",
+      continueCleanup: "後片付けを続ける",
+      rearchiveUnavailable:
+        "アクティブなセッションを再アーカイブするにはホストを更新してください。",
+    },
   },
   agentList: {
     fallbackTitle: "新しいセッション",
@@ -3319,6 +3347,10 @@ export const ja: TranslationResources = {
         label: "セットアップ",
         description: "ようこそガイドをもう一度開く",
         action: "表示",
+      },
+      personalAccess: {
+        signOut: "サインアウト",
+        signOutFailed: "サインアウトできませんでした。もう一度お試しください。",
       },
       pluginExecutionBypass: {
         label: "確認せずにプラグインを実行",

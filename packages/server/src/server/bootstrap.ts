@@ -1122,12 +1122,22 @@ async function assemblePaseoDaemon({
     logger,
   });
   const personalAccess = personalSettings
-    ? createPersonalAccess({
-        settings: personalSettings,
-        database,
-        passwordStore,
-        trustProxy: app.get("trust proxy fn"),
-      })
+    ? (() => {
+        const trustedProxies = resolveExpressTrustProxySetting(config);
+        logger.info(
+          {
+            trustedProxyEntries: trustedProxies === true ? "all" : trustedProxies.length,
+          },
+          "Personal access reverse-proxy trust configured; verify the final proxy overwrites X-Forwarded-For",
+        );
+        return createPersonalAccess({
+          settings: personalSettings,
+          database,
+          passwordStore,
+          trustProxy: app.get("trust proxy fn"),
+          logger,
+        });
+      })()
     : null;
   let boundListenTarget: ListenTarget | null = null;
   let loopbackAgentEndpoint: LoopbackAgentEndpoint | null = null;

@@ -3012,6 +3012,10 @@ export const WorkspaceArchiveDeleteResponseSchema = z.object({
     workspaceId: z.string(),
     accepted: z.boolean(),
     error: z.string().nullable(),
+    // COMPAT(archivedWorkspaceDeletionErrors): optional machine-readable failure reason.
+    errorCode: z.string().nullable().optional(),
+    // Active sessions that must be archived before the workspace can be deleted.
+    activeAgentIds: z.array(z.string()).optional(),
   }),
 });
 

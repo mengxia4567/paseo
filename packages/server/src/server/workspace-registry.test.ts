@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 
-import { beforeEach, afterEach, describe, expect, test } from "vitest";
+import { beforeEach, afterEach, describe, expect, test, vi } from "vitest";
 
 import { createTestLogger } from "../test-utils/test-logger.js";
 import { writeJsonFileAtomic } from "./atomic-file.js";
@@ -601,6 +601,58 @@ describe("workspace registries", () => {
       archivedAt: "2026-03-02T00:00:00.000Z",
       updatedAt: "2026-03-02T00:00:00.000Z",
     });
+  });
+
+  test("persists archived deletion progress without broadcasting and clears it on unarchive", async () => {
+    await workspaceRegistry.initialize();
+    await workspaceRegistry.upsert(
+      createPersistedWorkspaceRecord({
+        workspaceId: "workspace-deleting",
+        projectId: null,
+        cwd: "/tmp/repo",
+        kind: "directory",
+        displayName: "repo",
+        createdAt: "2026-03-01T00:00:00.000Z",
+        updatedAt: "2026-03-01T00:00:00.000Z",
+      }),
+    );
+    await workspaceRegistry.archive("workspace-deleting", "2026-03-02T00:00:00.000Z");
+
+    const mutations: WorkspaceMutation[] = [];
+    workspaceRegistry.subscribeToMutations((mutation) => {
+      mutations.push(mutation);
+    });
+    await workspaceRegistry.markArchivedDeletion("workspace-deleting", {
+      requestedArchivedAt: "2026-03-02T00:00:00.000Z",
+      startedAt: "2026-03-03T00:00:00.000Z",
+      updatedAt: "2026-03-03T00:00:01.000Z",
+      phase: "deleting_agents",
+      remainingAgentIds: ["agent-1"],
+    });
+
+    expect(mutations).toEqual([]);
+    expect(await workspaceRegistry.get("workspace-deleting")).toMatchObject({
+      archivedDeletion: {
+        phase: "deleting_agents",
+        remainingAgentIds: ["agent-1"],
+      },
+    });
+
+    await workspaceRegistry.update("workspace-deleting", (record) => ({
+      ...record,
+      archivedAt: null,
+      updatedAt: "2026-03-03T00:00:02.000Z",
+    }));
+    const unarchived = await workspaceRegistry.get("workspace-deleting");
+    expect(unarchived?.archivedAt).toBeNull();
+    expect(unarchived?.archivedDeletion).toBeUndefined();
+
+    const reloaded = new FileBackedWorkspaceRegistry(
+      path.join(tmpDir, "projects", "workspaces.v2.json"),
+      logger,
+    );
+    await reloaded.initialize();
+    expect((await reloaded.get("workspace-deleting"))?.archivedDeletion).toBeUndefined();
   });
 
   test("persists the consumed change request with the workspace archive", async () => {

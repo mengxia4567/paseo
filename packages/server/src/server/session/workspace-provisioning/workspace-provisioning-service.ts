@@ -801,8 +801,10 @@ export function createWorkspaceProvisioningService(deps: {
         checkout,
         updatedAt: timestamp,
       });
+      const { archivedDeletion: _interruptedDeletion, ...withoutDeletionProgress } =
+        placementUpdate?.workspace ?? workspace;
       next = {
-        ...(await syncUnarchivedCheckoutUntrustedSource(placementUpdate?.workspace ?? workspace)),
+        ...(await syncUnarchivedCheckoutUntrustedSource(withoutDeletionProgress)),
         archivedAt: null,
         autoArchivedChangeRequestUrl,
         updatedAt: timestamp,

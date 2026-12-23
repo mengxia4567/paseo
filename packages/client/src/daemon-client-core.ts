@@ -1583,6 +1583,31 @@ export class DaemonRpcError extends Error {
   }
 }
 
+/** One delete RPC should settle even when the daemon is stuck behind an older archive/restore. */
+export const ARCHIVED_WORKSPACE_DELETE_TIMEOUT_MS = 30_000;
+
+export class ArchivedWorkspaceDeleteError extends DaemonRpcError {
+  readonly activeAgentIds: readonly string[];
+
+  constructor(params: {
+    requestId: string;
+    error: string;
+    errorCode?: string;
+    activeAgentIds?: readonly string[];
+    serverId?: string;
+  }) {
+    super({
+      requestId: params.requestId,
+      error: params.error,
+      requestType: "workspace.archive.delete.request",
+      code: params.errorCode,
+      serverId: params.serverId,
+    });
+    this.name = "ArchivedWorkspaceDeleteError";
+    this.activeAgentIds = params.activeAgentIds ?? [];
+  }
+}
+
 export interface RemoveProjectOptions {
   force?: boolean;
   requestId?: string;
@@ -4881,6 +4906,7 @@ export class DaemonClientCore {
     workspaceId: string,
     expectedArchivedAt: string,
     requestId?: string,
+    options?: { timeoutMs?: number },
   ): Promise<void> {
     if (this.lastServerInfoMessage?.features?.archivedWorkspaceDeletion !== true) {
       throw new Error("Update the host to delete archived workspaces.");
@@ -4893,12 +4919,18 @@ export class DaemonClientCore {
           workspaceId,
           archivedAt: expectedArchivedAt,
         },
-        // Deleting every agent record can wait behind an in-flight archive/restore; wait for the
-        // terminal response or transport disconnect.
-        timeout: 0,
+        // Bound one attempt so the caller can reconcile the archive list after a timeout instead
+        // of leaving the row hidden behind an indefinite request.
+        timeout: options?.timeoutMs ?? ARCHIVED_WORKSPACE_DELETE_TIMEOUT_MS,
       });
     if (!payload.accepted) {
-      throw new Error(payload.error ?? "The host could not delete the archived workspace");
+      throw new ArchivedWorkspaceDeleteError({
+        requestId: payload.requestId,
+        serverId: this.destinationServerId,
+        error: payload.error ?? "The host could not delete the archived workspace",
+        errorCode: payload.errorCode ?? undefined,
+        activeAgentIds: payload.activeAgentIds,
+      });
     }
   }
 
