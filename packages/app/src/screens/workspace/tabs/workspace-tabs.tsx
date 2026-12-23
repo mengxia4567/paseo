@@ -1,4 +1,4 @@
-import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { PaneHost } from "@/panels/panel-manifest";
 import { AgentTabTooltipBody, toSingleLineTitle } from "@/screens/workspace/tabs/agent-tab-tooltip";
@@ -19,10 +19,16 @@ import {
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { useCenterChromeLayout } from "@/shell-layout/provider";
 import { usePanelStore } from "@/stores/panel-store";
+import {
+  useWorkspaceLayoutStore,
+  useWorkspaceLayoutStoreHydrated,
+  type SheetTab,
+} from "@/stores/workspace-layout-store";
 import { useClosingWorkspaceTabIds } from "@/workspace-tabs/close";
 import type { WorkspaceTabLaunchPurpose } from "@/workspace-tabs/launcher";
 import { arrangeSessionTabs } from "@/workspace-tabs/session-organization";
 import { SessionJoinDialog } from "@/workspace-tabs/session-organization-controls";
+import { collectWorkspaceTabWidthKeys } from "@/workspace-tabs/tab-width-keys";
 import { useWorkspaceTabWidthController } from "@/workspace-tabs/tab-width-store";
 import {
   useMissingOrganizedTabs,
@@ -55,6 +61,8 @@ export interface WorkspaceTabsProps extends Pick<
   activeTabId: string | null;
 }
 
+const NO_SHEETS: readonly SheetTab[] = [];
+
 /** The tab strip of one pane of the enclosing workspace. */
 export function WorkspaceTabs({
   host = "main",
@@ -75,6 +83,13 @@ export function WorkspaceTabs({
   const { presentations, handlePresentation } = useTabPresentations(tabs);
   const organization = useSessionOrganization(workspace.serverId, workspace.workspaceId);
   const tabWidths = useWorkspaceTabWidthController(workspace.key);
+  const layoutHydrated = useWorkspaceLayoutStoreHydrated();
+  const workspaceLayout = useWorkspaceLayoutStore((state) =>
+    workspace.key ? state.layoutByWorkspace[workspace.key] : undefined,
+  );
+  const workspaceSheets = useWorkspaceLayoutStore((state) =>
+    workspace.key ? (state.sheetsByWorkspace[workspace.key] ?? NO_SHEETS) : NO_SHEETS,
+  );
   const organizeTabs = host !== "explorer" && organization.supported;
   const missingOrganizedTabs = useMissingOrganizedTabs(
     organization,
@@ -165,6 +180,30 @@ export function WorkspaceTabs({
     organizeTabs,
     presentations,
     tabs,
+  ]);
+  useEffect(() => {
+    if (!layoutHydrated || !tabWidths) return;
+    tabWidths.prune(
+      collectWorkspaceTabWidthKeys({
+        layout: workspaceLayout,
+        sheets: workspaceSheets,
+        paneTabs: tabs,
+        paneItems: items,
+        pendingTabKeys,
+        organization: organization.state,
+        availableAgentIds: new Set(organization.agentsById.keys()),
+      }),
+    );
+  }, [
+    items,
+    layoutHydrated,
+    organization.agentsById,
+    organization.state,
+    pendingTabKeys,
+    tabWidths,
+    tabs,
+    workspaceLayout,
+    workspaceSheets,
   ]);
   const panePanelKinds = useMemo(() => items.map((item) => item.tab.kind), [items]);
 

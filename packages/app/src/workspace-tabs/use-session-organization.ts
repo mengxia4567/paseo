@@ -1,10 +1,17 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import equal from "fast-deep-equal";
 import { useOptionalToast } from "@/contexts/toast-context";
 import { useHostFeature } from "@/runtime/host-features";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { selectAgentTurnPresentation, useSessionStore } from "@/stores/session-store";
 import { getAgentTabStatusBucket } from "@/agent-presentation";
@@ -18,16 +25,26 @@ import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import {
   addAgentToSessionGroup,
   dissolveSessionGroup,
-  readSessionOrganization,
+  organizedAgentIds,
+  parseSessionOrganization,
+  removeOrganizedAgents,
   missingOrganizedTabs,
   renameSessionGroup,
   SESSION_ORGANIZATION_KEY,
-  type SessionOrganization,
 } from "./session-organization";
+import {
+  canCleanupDeletedOrganizedAgents,
+  probeGhostSessionIds,
+} from "./session-organization-cleanup";
+import type { SessionOrganizationUpdate } from "./session-organization-queue";
+import {
+  getOrganizationQueue,
+  setOrganizationQueueRuntime,
+} from "./session-organization-queue-registry";
 
 export function useWorkspaceTabOrganization(serverId: string, workspaceId: string) {
   const raw = useOrganizationMetadata(serverId, workspaceId);
-  return useMemo(() => readSessionOrganization(raw), [raw]);
+  return useMemo(() => parseSessionOrganization(raw).state, [raw]);
 }
 
 function useOrganizationMetadata(serverId: string, workspaceId: string) {
@@ -87,60 +104,66 @@ export function useSessionGroupStatuses(serverId: string, memberIds: readonly st
 export function useSessionOrganization(serverId: string, workspaceId: string) {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
+  const connected = useHostRuntimeIsConnected(serverId);
   const toast = useOptionalToast();
   const supported = useHostFeature(serverId, "workspaceSessionOrganization");
   const raw = useOrganizationMetadata(serverId, workspaceId);
-  const saving = useRef(false);
-  const [pending, setPending] = useState(false);
-  const state = useMemo(() => readSessionOrganization(raw), [raw]);
+  const rawRef = useRef(raw);
+  rawRef.current = raw;
+  const parsed = useMemo(() => parseSessionOrganization(raw), [raw]);
+  const workspaceKey =
+    buildWorkspaceTabPersistenceKey({ serverId, workspaceId }) ?? `${serverId}\u0000${workspaceId}`;
+  const queue = useMemo(() => getOrganizationQueue(workspaceKey), [workspaceKey]);
+  const onQueueError = useCallback(
+    (error: unknown) => {
+      toast?.show(
+        t("workspace.sessionOrganization.saveError", {
+          reason: error instanceof Error ? error.message : String(error),
+        }),
+        { variant: "error" },
+      );
+    },
+    [t, toast],
+  );
+  useLayoutEffect(() => {
+    setOrganizationQueueRuntime(workspaceKey, {
+      client,
+      workspaceId,
+      getRaw: () => rawRef.current,
+      onError: onQueueError,
+    });
+  }, [client, onQueueError, workspaceKey, workspaceId]);
+  useEffect(() => {
+    queue.observeRaw(raw);
+  }, [queue, raw]);
+  const queueSnapshot = useSyncExternalStore(queue.subscribe, queue.getSnapshot, queue.getSnapshot);
+  const repairRequired = parsed.status === "repair" || queueSnapshot.repairRequired;
+  const pending = queueSnapshot.pending;
+  const state = queueSnapshot.state ?? parsed.state;
   const agents = useWorkspaceSessions(serverId, supported ? workspaceId : null);
   const agentsById = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents]);
-  const workspaceKey = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
 
   const save = useCallback(
-    async (next: SessionOrganization, expected = raw) => {
-      if (!client) return false;
-      if (saving.current) {
-        toast?.show(t("workspace.sessionOrganization.savePending"), { variant: "error" });
-        return false;
-      }
-      saving.current = true;
-      setPending(true);
-      try {
-        await client.setWorkspaceMetadata(
-          workspaceId,
-          { [SESSION_ORGANIZATION_KEY]: next },
-          undefined,
-          { [SESSION_ORGANIZATION_KEY]: expected ?? null },
-        );
-        return true;
-      } catch (error) {
-        toast?.show(
-          t("workspace.sessionOrganization.saveError", {
-            reason: error instanceof Error ? error.message : String(error),
-          }),
-          { variant: "error" },
-        );
-        return false;
-      } finally {
-        saving.current = false;
-        setPending(false);
-      }
+    async (update: SessionOrganizationUpdate, _expected?: unknown) => {
+      if (repairRequired) return false;
+      return queue.enqueue(update);
     },
-    [client, raw, t, toast, workspaceId],
+    [queue, repairRequired],
   );
 
   const renameGroup = useCallback(
-    (groupId: string, name: string) => save(renameSessionGroup(state, groupId, name)),
-    [save, state],
+    (groupId: string, name: string) =>
+      save((current) => renameSessionGroup(current, groupId, name)),
+    [save],
   );
   const dissolveGroup = useCallback(
-    (groupId: string) => save(dissolveSessionGroup(state, groupId)),
-    [save, state],
+    (groupId: string) => save((current) => dissolveSessionGroup(current, groupId)),
+    [save],
   );
   const addToGroup = useCallback(
-    (groupId: string, agentId: string) => save(addAgentToSessionGroup(state, groupId, agentId)),
-    [save, state],
+    (groupId: string, agentId: string) =>
+      save((current) => addAgentToSessionGroup(current, groupId, agentId)),
+    [save],
   );
   const renameAgent = useCallback(
     async (agentId: string, name: string) => {
@@ -176,11 +199,69 @@ export function useSessionOrganization(serverId: string, workspaceId: string) {
     [agentsById, workspaceKey],
   );
 
+  const organizedIds = useMemo(() => organizedAgentIds(state), [state]);
+  const missingCandidateKey = useStoreWithEqualityFn(
+    useSessionStore,
+    (store) => {
+      const session = store.sessions[serverId];
+      if (!session?.hasHydratedAgents) return "";
+      const missing = organizedIds.filter(
+        (id) => !session.agents.has(id) && !session.agentDetails.has(id),
+      );
+      missing.sort();
+      return missing.join("\u0000");
+    },
+    equal,
+  );
+  const confirmedExistingIds = useRef(new Set<string>());
+  useEffect(() => {
+    confirmedExistingIds.current = new Set<string>();
+  }, [workspaceKey]);
+  const hasHydratedAgents = useSessionStore(
+    (store) => store.sessions[serverId]?.hasHydratedAgents === true,
+  );
+  useEffect(() => {
+    if (
+      !canCleanupDeletedOrganizedAgents({
+        supported,
+        repairRequired,
+        hasHydratedAgents,
+        connected,
+      }) ||
+      !client
+    ) {
+      return;
+    }
+    const missing = missingCandidateKey.split("\u0000").filter(Boolean);
+    const candidates = missing.filter((id) => !confirmedExistingIds.current.has(id));
+    if (candidates.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const result = await probeGhostSessionIds({
+          candidateIds: candidates,
+          fetchAgent: (agentId) => client.fetchAgent({ agentId, timeout: 15_000 }),
+        });
+        if (cancelled) return;
+        for (const id of result.existing) confirmedExistingIds.current.add(id);
+        if (result.deleted.length > 0) {
+          await save((current) => removeOrganizedAgents(current, result.deleted));
+        }
+      } catch {
+        // Transient failures keep the members; a later directory update retries.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [client, connected, hasHydratedAgents, missingCandidateKey, repairRequired, save, supported]);
+
   return {
     supported,
     state,
     raw,
     pending,
+    repairRequired,
     agents,
     agentsById,
     save,

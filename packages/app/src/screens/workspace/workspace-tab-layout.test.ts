@@ -231,6 +231,27 @@ describe("computeWorkspaceTabLayout", () => {
     expect(result.items).toEqual([{ width: 634, showLabel: true }]);
   });
 
+  it("lets a live full-title drag preview stay above 420 until it commits", () => {
+    const preview = computeWorkspaceTabLayout({
+      viewportWidth: 900,
+      tabLabelWidths: [600],
+      tabWidthPreferences: ["full"],
+      tabWidthPreviews: [600],
+      metrics,
+      compact: false,
+    });
+    expect(preview.items).toEqual([{ width: 600, showLabel: true }]);
+
+    const committed = computeWorkspaceTabLayout({
+      viewportWidth: 900,
+      tabLabelWidths: [600],
+      tabWidthPreferences: [420],
+      metrics,
+      compact: false,
+    });
+    expect(committed.items).toEqual([{ width: 420, showLabel: true }]);
+  });
+
   it("sizes a full title from the same chrome, minimum, and label formula TabStrip uses", () => {
     const chrome = computeWorkspaceTabChromeWidth(metrics);
     expect(chrome).toBe(34);

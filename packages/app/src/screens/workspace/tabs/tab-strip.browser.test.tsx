@@ -115,6 +115,12 @@ function memoryTabWidths(
       }
       widths = { ...widths, [tabKey]: preference };
     },
+    prune(tabKeys) {
+      const keep = new Set(tabKeys);
+      widths = Object.fromEntries(
+        Object.entries(widths).filter(([key]) => keep.has(key)),
+      ) as Record<string, WorkspaceTabWidthPreference>;
+    },
     resetAll() {
       widths = {};
     },
@@ -326,6 +332,100 @@ describe("TabStrip", () => {
       nextGrip.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     });
     expect(tabWidths.snapshot()).toEqual({ "agent-a": "full" });
+  });
+
+  it("previews a full-title drag smoothly and commits it under the 420px manual cap", async () => {
+    const tabWidths = memoryTabWidths({ "agent-a": "full" });
+    const longLabel =
+      "A very long session title that stays wider than the manual cap while dragging from full title mode";
+    await renderStrip(["agent-a"], {
+      tabs: [agentItem("agent-a", "agent-a", longLabel)],
+      tabWidths,
+      paneId: "pane-1",
+    });
+    const chipEl = page.getByTestId("workspace-tab-agent_agent-a");
+    await expect.poll(() => chipEl.element().getBoundingClientRect().width).toBeGreaterThan(500);
+    const fullWidth = chipEl.element().getBoundingClientRect().width;
+    const grip = page.getByTestId("workspace-tab-resize-agent-a").element() as HTMLElement;
+    const rect = grip.getBoundingClientRect();
+    const clientY = rect.top + rect.height / 2;
+    const pointer = (type: string, clientX: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        button: 0,
+        buttons: type === "pointerup" ? 0 : 1,
+        clientX,
+        clientY,
+        isPrimary: true,
+        pointerId: 1,
+        pointerType: "mouse",
+      });
+
+    // The first pointer move tracks the pointer instead of snapping to the 420px manual cap.
+    await act(async () => {
+      grip.dispatchEvent(pointer("pointerdown", rect.left + 4));
+      window.dispatchEvent(pointer("pointermove", rect.left + 4 - 40));
+    });
+    await expect.poll(() => chipEl.element().getBoundingClientRect().width).toBeGreaterThan(420);
+    const previewWidth = chipEl.element().getBoundingClientRect().width;
+    expect(previewWidth).toBeLessThan(fullWidth);
+    expect(previewWidth).toBeGreaterThan(420);
+
+    await act(async () => {
+      window.dispatchEvent(pointer("pointerup", rect.left + 4 - 40));
+    });
+    expect(tabWidths.snapshot()).toEqual({ "agent-a": 420 });
+
+    // Keyboard stepping from full lands on the same manual cap.
+    const keyboardWidths = memoryTabWidths({ "agent-a": "full" });
+    await renderStrip(["agent-a"], {
+      tabs: [agentItem("agent-a", "agent-a", longLabel)],
+      tabWidths: keyboardWidths,
+      paneId: "pane-1",
+    });
+    await expect
+      .poll(
+        () =>
+          page.getByTestId("workspace-tab-agent_agent-a").element().getBoundingClientRect().width,
+      )
+      .toBeGreaterThan(500);
+    const keyboardGrip = page.getByTestId("workspace-tab-resize-agent-a").element() as HTMLElement;
+    keyboardGrip.focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(keyboardWidths.snapshot()).toEqual({ "agent-a": 420 });
+  });
+
+  it("does not clamp a short full title to a larger manual value while dragging", async () => {
+    const tabWidths = memoryTabWidths({ "agent-a": "full" });
+    await renderStrip(["agent-a"], {
+      tabs: [agentItem("agent-a", "agent-a", "Tiny")],
+      tabWidths,
+      paneId: "pane-1",
+    });
+    const chipEl = page.getByTestId("workspace-tab-agent_agent-a");
+    await expect.poll(() => chipEl.element().getBoundingClientRect().width).toBeLessThan(420);
+    const fullWidth = chipEl.element().getBoundingClientRect().width;
+    const grip = page.getByTestId("workspace-tab-resize-agent-a").element() as HTMLElement;
+    const rect = grip.getBoundingClientRect();
+    const pointer = (type: string, clientX: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        button: 0,
+        buttons: type === "pointerup" ? 0 : 1,
+        clientX,
+        clientY: rect.top + rect.height / 2,
+        isPrimary: true,
+        pointerId: 1,
+        pointerType: "mouse",
+      });
+    await act(async () => {
+      grip.dispatchEvent(pointer("pointerdown", rect.left + 4));
+      window.dispatchEvent(pointer("pointermove", rect.left + 4 - 24));
+      window.dispatchEvent(pointer("pointerup", rect.left + 4 - 24));
+    });
+    expect(tabWidths.snapshot()).toEqual({ "agent-a": expect.any(Number) });
+    expect(tabWidths.snapshot()["agent-a"]).toBeLessThan(fullWidth);
+    expect(tabWidths.snapshot()["agent-a"]).not.toBe(420);
   });
 
   it("expands a session group to the full title without clipping its resize grip", async () => {

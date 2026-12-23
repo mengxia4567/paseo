@@ -429,9 +429,84 @@ describe("translation resources", () => {
         "settings.voice.providers.openai",
         "sidebar.help.appName",
         "sidebar.help.discord",
+        "workspace.tabs.menu.widthReadout",
         "workspaceSwitcher.hints.cycleKey",
       ].sort(),
     );
+  });
+
+  it("translates session organization and tab width strings in every supported language", () => {
+    const organizationKeys = [
+      "manage",
+      "overviewTitle",
+      "overviewDescription",
+      "newGroup",
+      "editGroup",
+      "groupName",
+      "searchGroup",
+      "openGroup",
+      "pin",
+      "unpin",
+      "moveEarlier",
+      "moveLater",
+      "dissolve",
+      "renameGroup",
+      "joinGroup",
+      "save",
+      "back",
+      "noSessions",
+      "chooseProject",
+      "searchMentionProjects",
+      "searchMentionWorkspaces",
+      "searchMentionSessions",
+      "currentProject",
+      "currentWorkspace",
+      "noProjects",
+      "noWorkspaces",
+      "referenceNotFound",
+      "referenceArchived",
+      "referenceChild",
+      "referenceBackground",
+      "referenceInternal",
+      "referenceWorkspaceMismatch",
+      "referenceUnavailable",
+      "repairTitle",
+      "repairDescription",
+      "noGroupSessions",
+      "noGroupSearchResults",
+      "noOrganizableSessions",
+      "memberCheckbox",
+    ] as const;
+    const tabWidthKeys = [
+      "shorten",
+      "lengthen",
+      "showFullTitle",
+      "resetWidth",
+      "resizeHandle",
+      "dragGroup",
+      "widthTitle",
+      "widthManualHint",
+      "widthFullHint",
+      "widthAutoHint",
+      "widthResizeHint",
+    ] as const;
+    const english = flattenStrings(en);
+    for (const [locale, resource] of Object.entries(locales)) {
+      expect(resource.workspace.sessionOrganization, locale).not.toBe(
+        en.workspace.sessionOrganization,
+      );
+      const strings = flattenStrings(resource);
+      for (const key of organizationKeys) {
+        const path = `workspace.sessionOrganization.${key}`;
+        expect(strings[path], `${locale} ${path}`).toBeTypeOf("string");
+        expect(strings[path], `${locale} ${path}`).not.toBe(english[path]);
+      }
+      for (const key of tabWidthKeys) {
+        const path = `workspace.tabs.menu.${key}`;
+        expect(strings[path], `${locale} ${path}`).toBeTypeOf("string");
+        expect(strings[path], `${locale} ${path}`).not.toBe(english[path]);
+      }
+    }
   });
 
   it("localizes the pull request empty state in every supported language", () => {

@@ -5485,7 +5485,9 @@ export class DaemonClientCore {
     });
 
     if (payload.error) {
-      throw new Error(payload.error);
+      throw Object.assign(new Error(payload.error), {
+        errorCode: payload.errorCode ?? undefined,
+      });
     }
 
     return payload;

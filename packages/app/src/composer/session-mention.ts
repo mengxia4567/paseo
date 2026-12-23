@@ -135,7 +135,27 @@ function cleanId(value: string | null | undefined): string | null {
 
 function matchesQuery(query: string, title: string, id: string): boolean {
   if (!query) return true;
-  return title.toLowerCase().includes(query) || id.toLowerCase().startsWith(query);
+  return title.toLowerCase().includes(query) || id.toLowerCase().includes(query);
+}
+
+/**
+ * Session search covers the display title, the raw title, and the full or short agent id, so two
+ * sessions with the same title or a short id prefix never hide the intended match.
+ */
+function matchesSessionQuery(
+  query: string,
+  input: { id: string; title: string; displayTitle: string },
+): boolean {
+  if (!query) return true;
+  const title = input.title.toLowerCase();
+  const displayTitle = input.displayTitle.toLowerCase();
+  const id = input.id.toLowerCase();
+  return (
+    title.includes(query) ||
+    displayTitle.includes(query) ||
+    id.includes(query) ||
+    id.slice(0, 8).includes(query)
+  );
 }
 
 function byTitle(
@@ -224,6 +244,7 @@ export function buildSessionMentionLists(input: {
           .map((session) => ({
             id: session.id,
             title: session.title?.trim() || session.id.slice(0, 8),
+            rawTitle: session.title?.trim() ?? "",
             lastUserMessageAt: session.lastUserMessageAt ?? null,
           }));
   const titleCounts = new Map<string, number>();
@@ -231,7 +252,9 @@ export function buildSessionMentionLists(input: {
     titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
   }
   const sessions = candidates
-    .filter(({ title, id }) => matchesQuery(query, title, id))
+    .filter(({ id, rawTitle, title }) =>
+      matchesSessionQuery(query, { id, title: rawTitle, displayTitle: title }),
+    )
     .sort((left, right) => {
       const leftAt = left.lastUserMessageAt ?? Number.NEGATIVE_INFINITY;
       const rightAt = right.lastUserMessageAt ?? Number.NEGATIVE_INFINITY;

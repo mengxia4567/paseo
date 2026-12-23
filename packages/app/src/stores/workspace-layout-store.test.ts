@@ -22,6 +22,7 @@ import { useSessionStore, type Agent } from "@/stores/session-store";
 import { setPanelInstanceAttributes } from "@/panels/panel-instance-attributes";
 import { createViewedTimelineSync } from "@/timeline/viewed-timeline-sync";
 import { buildWorkspaceTabPersistenceKey, type WorkspaceTab } from "@/workspace-tabs/model";
+import { useWorkspaceTabWidthStore } from "@/workspace-tabs/tab-width-store";
 import { workspaceRef } from "@/workspace/ref";
 import { defaultChangesState, type ChangesState } from "@/panels/changes/state";
 import { defaultFileState, type FileState } from "@/panels/file/state";
@@ -5041,8 +5042,14 @@ it("persists the once-only PR add after closing, and clears it when purging the 
       (tab) => tab.target.kind,
     ),
   ).not.toContain("pull_request");
+  useWorkspaceTabWidthStore.getState().setWidth(workspaceKey, "tab:one", 320);
+  useWorkspaceTabWidthStore.getState().setWidth("server-1:keep", "tab:other", 240);
   restored.getState().purgeWorkspace(workspaceKey);
   expect(restored.getState().pullRequestTabAutoOpenedByWorkspace[workspaceKey]).toBeUndefined();
+  expect(useWorkspaceTabWidthStore.getState().widthsByWorkspace[workspaceKey]).toBeUndefined();
+  expect(useWorkspaceTabWidthStore.getState().widthsByWorkspace["server-1:keep"]).toEqual({
+    "tab:other": 240,
+  });
   expect(restored.getState().autoOpenPullRequestTab(workspaceKey, placement)).toBe("pull_request");
 });
 

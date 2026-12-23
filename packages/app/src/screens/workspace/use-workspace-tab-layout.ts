@@ -11,6 +11,7 @@ interface UseWorkspaceTabLayoutInput {
   tabLabelWidths: number[];
   tabMinWidths?: number[];
   tabWidthPreferences?: readonly (WorkspaceTabWidthPreference | undefined)[];
+  tabWidthPreviews?: readonly (number | undefined)[];
   viewportWidthOverride?: number | null;
   metrics: WorkspaceTabLayoutMetrics;
   compact: boolean;
@@ -36,6 +37,7 @@ export function useWorkspaceTabLayout(
         tabLabelWidths: input.tabLabelWidths,
         tabMinWidths: input.tabMinWidths,
         tabWidthPreferences: input.tabWidthPreferences,
+        tabWidthPreviews: input.tabWidthPreviews,
         metrics: input.metrics,
         compact: input.compact,
       }),
@@ -45,6 +47,7 @@ export function useWorkspaceTabLayout(
       input.tabLabelWidths,
       input.tabMinWidths,
       input.tabWidthPreferences,
+      input.tabWidthPreviews,
       resolvedViewportWidth,
     ],
   );

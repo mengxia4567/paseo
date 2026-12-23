@@ -1,20 +1,60 @@
 import { z } from "zod";
+import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 
 export const SESSION_ORGANIZATION_KEY = "paseo.sessionOrganization";
 
-const GroupSchema = z.object({ id: z.string(), name: z.string(), members: z.array(z.string()) });
-const OrganizationSchema = z.object({ groups: z.array(GroupSchema), pinned: z.array(z.string()) });
-export type SessionOrganization = z.infer<typeof OrganizationSchema>;
-export type SessionGroup = z.infer<typeof GroupSchema>;
+// Unknown fields are owned by other/future clients. Passthrough keeps them on the hydrated state
+// so every write round-trips the whole record instead of silently dropping them.
+const GroupSchema = z
+  .object({ id: z.string(), name: z.string(), members: z.array(z.string()) })
+  .passthrough();
+const OrganizationSchema = z
+  .object({ groups: z.array(GroupSchema), pinned: z.array(z.string()) })
+  .passthrough();
 
-const empty: SessionOrganization = { groups: [], pinned: [] };
+// Extra fields belong to future/other clients and are JSON metadata. Typing them as JsonValue
+// keeps passthrough fields round-trippable without breaking metadata patch typing.
+export type SessionGroup = {
+  id: string;
+  name: string;
+  members: string[];
+} & Record<string, JsonValue>;
+export type SessionOrganization = {
+  groups: SessionGroup[];
+  pinned: string[];
+} & Record<string, JsonValue>;
+
+const empty: SessionOrganization = { groups: [], pinned: [] } as SessionOrganization;
 export const sessionKey = (id: string) => `agent:${id}`;
 export const groupKey = (id: string) => `group:${id}`;
 
-export function readSessionOrganization(value: unknown): SessionOrganization {
+export type SessionOrganizationParseResult =
+  | { status: "ok"; state: SessionOrganization; raw: unknown }
+  | { status: "repair"; state: SessionOrganization; raw: unknown; reason: string };
+
+/**
+ * Parses stored organization metadata. Missing metadata is healthy empty state; present metadata
+ * that does not match the schema enters a read-only repair state so writes never overwrite it.
+ */
+export function parseSessionOrganization(value: unknown): SessionOrganizationParseResult {
+  if (value === null || value === undefined) {
+    return { status: "ok", state: empty, raw: value ?? null };
+  }
   const parsed = OrganizationSchema.safeParse(value);
-  return parsed.success ? parsed.data : empty;
+  if (parsed.success) {
+    return { status: "ok", state: parsed.data as SessionOrganization, raw: value };
+  }
+  return {
+    status: "repair",
+    state: empty,
+    raw: value,
+    reason: parsed.error.issues.map((issue) => issue.message).join("; "),
+  };
+}
+
+export function readSessionOrganization(value: unknown): SessionOrganization {
+  return parseSessionOrganization(value).state;
 }
 
 export function groupForAgent(state: SessionOrganization, id: string): SessionGroup | undefined {
@@ -50,7 +90,8 @@ export function writeSessionGroup(
     key.startsWith("group:") ? validGroups.has(key) : !members.some((id) => key === sessionKey(id)),
   );
   if (promoted && !pinned.includes(groupKey(next.id))) pinned = [...pinned, groupKey(next.id)];
-  return { groups, pinned };
+  // Keep top-level unknown fields and every group's unknown fields from the hydrated state.
+  return { ...state, groups, pinned };
 }
 
 export function renameSessionGroup(
@@ -97,7 +138,7 @@ export function removeOrganizedAgents(
   const pinned = state.pinned.filter((key) =>
     key.startsWith("group:") ? validGroups.has(key) : !drop.has(key.slice(sessionKey("").length)),
   );
-  return { groups, pinned };
+  return { ...state, groups, pinned };
 }
 
 export function toggleSessionPin(state: SessionOrganization, key: string): SessionOrganization {
@@ -115,6 +156,34 @@ export function moveSessionItem(items: string[], key: string, offset: -1 | 1): s
   const next = [...items];
   [next[index], next[index + offset]] = [key, next[index + offset]!];
   return next;
+}
+
+/** Every agent id referenced by a group or an agent pin. */
+export function organizedAgentIds(state: SessionOrganization): string[] {
+  const ids = new Set<string>();
+  for (const group of state.groups) {
+    for (const id of group.members) ids.add(id);
+  }
+  for (const key of state.pinned) {
+    if (key.startsWith("agent:")) ids.add(key.slice("agent:".length));
+  }
+  return [...ids];
+}
+
+/**
+ * Group editor filtering: match the title, the display fallback, the full agent id, and the short
+ * id so duplicate titles and UUID-like ids never hide the right session.
+ */
+export function matchesSessionGroupQuery(input: {
+  id: string;
+  title: string;
+  query: string;
+}): boolean {
+  const query = input.query.trim().toLowerCase();
+  if (!query) return true;
+  const title = input.title.trim().toLowerCase();
+  const id = input.id.toLowerCase();
+  return title.includes(query) || id.includes(query) || id.slice(0, 8).includes(query);
 }
 
 /**

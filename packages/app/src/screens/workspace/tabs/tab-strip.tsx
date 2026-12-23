@@ -48,6 +48,7 @@ import {
   computeWorkspaceTabChromeWidth,
   computeWorkspaceTabFullWidth,
   computeWorkspaceTabMinimumWidth,
+  type WorkspaceTabLayoutMetrics,
 } from "@/screens/workspace/workspace-tab-layout";
 import { usePruneStaleTabKeys } from "./tab-map-pruning";
 import { useWorkspaceTabsScroll } from "@/screens/workspace/workspace-tabs-scroll";
@@ -86,6 +87,7 @@ import {
   type SessionGroup,
 } from "@/workspace-tabs/session-organization";
 import {
+  type ActiveTabWidthControl,
   ClosedSessionChip,
   SessionGroupChip,
   SessionOrganizationButton,
@@ -431,17 +433,54 @@ function resolveDisplayedTabs(
 
 function resolveTabWidthPreferences(
   displayedTabs: TabStripItem[],
-  liveWidths: Record<string, number>,
   tabWidths: WorkspaceTabWidthController | undefined,
 ): (WorkspaceTabWidthPreference | undefined)[] {
   return displayedTabs.map((item) => {
     if (!isResizableWorkspaceTab(item)) return undefined;
-    const key = getSessionTabDisplayKey(item);
-    const live = liveWidths[key];
-    // Live resize feeds a pixel width so layout treats the chip as a fixed manual size.
-    if (typeof live === "number") return live;
-    return tabWidths?.widths[key];
+    return tabWidths?.widths[getSessionTabDisplayKey(item)];
   });
+}
+
+function resolveTabWidthPreviews(
+  displayedTabs: TabStripItem[],
+  liveWidths: Record<string, number>,
+): (number | undefined)[] {
+  return displayedTabs.map((item) => {
+    if (!isResizableWorkspaceTab(item)) return undefined;
+    return liveWidths[getSessionTabDisplayKey(item)];
+  });
+}
+
+function resolveActiveTabWidthControl(input: {
+  displayedTabs: TabStripItem[];
+  tabWidths: WorkspaceTabWidthController | undefined;
+  tabMinWidths: number[] | undefined;
+  snapshot: { labelWidths: number[] } | null;
+  layoutItems: readonly { width: number }[] | undefined;
+  layoutMetrics: WorkspaceTabLayoutMetrics;
+}): ActiveTabWidthControl | undefined {
+  if (!input.tabWidths) return undefined;
+  const activeIndex = input.displayedTabs.findIndex((item) => item.isActive);
+  const activeItem = activeIndex >= 0 ? input.displayedTabs[activeIndex] : undefined;
+  if (!activeItem || activeItem.closed || !isResizableWorkspaceTab(activeItem)) return undefined;
+  const minWidth = computeWorkspaceTabMinimumWidth(
+    input.tabMinWidths?.[activeIndex],
+    input.layoutMetrics,
+  );
+  const naturalFullWidth = computeWorkspaceTabFullWidth(
+    input.snapshot?.labelWidths[activeIndex] ?? 0,
+    minWidth,
+    computeWorkspaceTabChromeWidth(input.layoutMetrics),
+  );
+  const key = getSessionTabDisplayKey(activeItem);
+  return {
+    name: activeItem.name,
+    width: input.layoutItems?.[activeIndex]?.width ?? minWidth,
+    minWidth,
+    naturalFullWidth,
+    preference: input.tabWidths.widths[key],
+    setWidth: (preference) => input.tabWidths?.setWidth(key, preference),
+  };
 }
 
 function tabKeyExtractor(item: TabStripItem) {
@@ -1171,17 +1210,34 @@ export function TabStrip({
 
   const tabMinWidths = useMemo(() => getWorkspaceTabMinWidths(trackSnapshot), [trackSnapshot]);
   const tabWidthPreferences = useMemo(
-    () => resolveTabWidthPreferences(displayedTabs, liveWidths, tabWidths),
-    [displayedTabs, liveWidths, tabWidths],
+    () => resolveTabWidthPreferences(displayedTabs, tabWidths),
+    [displayedTabs, tabWidths],
+  );
+  const tabWidthPreviews = useMemo(
+    () => resolveTabWidthPreviews(displayedTabs, liveWidths),
+    [displayedTabs, liveWidths],
   );
   const { layout } = useWorkspaceTabLayout({
     tabLabelWidths: trackSnapshot?.labelWidths ?? [],
     tabMinWidths,
     tabWidthPreferences,
+    tabWidthPreviews,
     viewportWidthOverride: tabsContainerWidth > 0 ? tabsContainerWidth : null,
     metrics: layoutMetrics,
     compact: isCompact,
   });
+  const activeTabWidth = useMemo(
+    () =>
+      resolveActiveTabWidthControl({
+        displayedTabs,
+        tabWidths,
+        tabMinWidths,
+        snapshot: trackSnapshot,
+        layoutItems: layout.items,
+        layoutMetrics,
+      }),
+    [displayedTabs, layout.items, layoutMetrics, tabMinWidths, tabWidths, trackSnapshot],
+  );
   const activeTabKey = useMemo(() => {
     const activeTab = displayedTabs.find((item) => item.isActive);
     return activeTab ? tabKeyExtractor(activeTab) : null;
@@ -1400,6 +1456,7 @@ export function TabStrip({
         <SessionOrganizationButton
           controller={organization.controller}
           onResetTabWidths={tabWidths?.resetAll}
+          activeTabWidth={activeTabWidth}
         />
       ) : null}
       <WorkspacePaneToolbarActions
