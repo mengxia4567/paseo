@@ -1578,6 +1578,40 @@ describe("RoomService delivery lanes, retries, and pagination", () => {
     }
   });
 
+  test("does not re-enqueue a pending delivery during the periodic sweep", async () => {
+    const harness = createHarness({
+      agents: [{ id: "a", title: "Alpha" }],
+      retryPollIntervalMs: 0,
+    });
+    try {
+      const room = await harness.service.createRoom({
+        name: "Pending no churn",
+        memberAgentIds: ["a"],
+      });
+      await harness.service.postRoomMessage({
+        roomId: room.id,
+        text: "already queued",
+        poster: { kind: "human" },
+      });
+      const attemptsBefore = harness.delivery.attempts.length;
+      expect(deliveryRow(harness.database, room.id, "a")).toMatchObject({
+        status: "pending",
+        attempt: 1,
+      });
+
+      await harness.service.retryDueWork();
+
+      expect(deliveryRow(harness.database, room.id, "a")).toMatchObject({
+        status: "pending",
+        attempt: 1,
+      });
+      expect(harness.delivery.attempts).toHaveLength(attemptsBefore);
+    } finally {
+      await harness.service.close();
+      harness.database.close();
+    }
+  });
+
   test("periodic retry sweep recovers a due failed delivery while the daemon is running", async () => {
     const harness = createHarness({
       agents: [{ id: "a", title: "Alpha" }],

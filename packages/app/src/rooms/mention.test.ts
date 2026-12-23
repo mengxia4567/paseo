@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   findMentionQuery,
   insertMention,
+  maskRoomIgnoredMentionRegions,
   normalizeRoomHandleKey,
   splitMentionSegments,
 } from "./mention";
@@ -58,6 +59,15 @@ describe("room mentions", () => {
     expect(segments.filter((segment) => segment.kind === "mention")).toEqual([
       { kind: "mention", value: "@impl", start: 0 },
     ]);
+  });
+
+  it("handles curly quotes and long unmatched quote runs linearly", () => {
+    expect(findMentionQuery("“@impl”", 6)).toBeNull();
+    const input = `${"“".repeat(200_000)} @impl`;
+    const started = performance.now();
+    const masked = maskRoomIgnoredMentionRegions(input);
+    expect(masked.endsWith(" @impl")).toBe(true);
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 
   it("replaces the active query and returns the caret after the inserted handle", () => {

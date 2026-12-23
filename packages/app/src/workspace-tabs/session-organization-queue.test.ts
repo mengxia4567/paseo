@@ -220,4 +220,35 @@ describe("session organization save queue", () => {
     queue.observeRaw(target);
     expect(queue.getSnapshot().state).toBe(null);
   });
+
+  it("catches up a raw change that arrived while a write was in flight", async () => {
+    const initial = { groups: [], pinned: ["agent:a"] };
+    const external = { groups: [], pinned: ["agent:external"] };
+    const writeStarted = deferred<void>();
+    const releaseWrite = deferred<void>();
+    let raw: unknown = initial;
+    const queue = new SessionOrganizationQueue({
+      readRaw: () => raw,
+      fetchRaw: async () => raw,
+      write: async (target) => {
+        raw = target;
+        writeStarted.resolve(undefined);
+        await releaseWrite.promise;
+        raw = external;
+        return target;
+      },
+    });
+    queue.observeRaw(initial);
+
+    const saving = queue.enqueue((state) => ({ ...state, pinned: ["agent:b"] }));
+    await writeStarted.promise;
+    queue.observeRaw(external);
+    releaseWrite.resolve(undefined);
+    await saving;
+
+    await vi.waitFor(() => expect(queue.getSnapshot().pending).toBe(false));
+    // Null optimistic state means the reducer queue has accepted the store's external raw value
+    // instead of leaving the local optimistic snapshot on screen.
+    expect(queue.getSnapshot().state).toBeNull();
+  });
 });

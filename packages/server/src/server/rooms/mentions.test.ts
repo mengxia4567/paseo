@@ -102,4 +102,22 @@ describe("room mentions", () => {
     expect(elapsed1m).toBeLessThan(1_000);
     expect(elapsed1m).toBeLessThan(Math.max(100, elapsed200k * 10));
   });
+
+  test("scans long unmatched curly-quote runs without quadratic fallback", () => {
+    const measure = (quote: string, size: number): number => {
+      const input = `${quote.repeat(size)} @impl`;
+      const started = performance.now();
+      const mentions = parseRoomMentions(input, members);
+      const elapsed = performance.now() - started;
+      expect([...mentions.memberAgentIds]).toEqual(["agent-impl"]);
+      return elapsed;
+    };
+
+    measure("“", 200_000);
+    const doubleElapsed = measure("“", 1_000_000);
+    measure("‘", 200_000);
+    const singleElapsed = measure("‘", 1_000_000);
+    expect(doubleElapsed).toBeLessThan(1_000);
+    expect(singleElapsed).toBeLessThan(1_000);
+  });
 });

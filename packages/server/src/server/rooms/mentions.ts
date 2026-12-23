@@ -210,6 +210,30 @@ function matchQuotedSpan(
   return close >= 0 && close < lineEnd ? close + closing.length : null;
 }
 
+function curlyQuoteCloseMap(
+  text: string,
+  lineStart: number,
+  lineEnd: number,
+  opening: string,
+  closing: string,
+): Map<number, number> {
+  const openings: number[] = [];
+  const closes = new Map<number, number>();
+  let nextOpening = 0;
+  let index = lineStart;
+  while (index < lineEnd) {
+    const point = readCodePoint(text, index);
+    if (point.char === opening) {
+      openings.push(index);
+    } else if (point.char === closing && nextOpening < openings.length) {
+      closes.set(openings[nextOpening]!, index + point.width);
+      nextOpening += 1;
+    }
+    index += point.width;
+  }
+  return closes;
+}
+
 interface MentionState {
   memberAgentIds: Set<string>;
   all: boolean;
@@ -229,8 +253,6 @@ function ignoredSpanEnd(text: string, index: number, lineEnd: number): number | 
     return close >= 0 && close < lineEnd ? close + 1 : null;
   }
   if (char === '"') return matchQuotedSpan(text, index, lineEnd, '"', '"');
-  if (char === "“") return matchQuotedSpan(text, index, lineEnd, "“", "”");
-  if (char === "‘") return matchQuotedSpan(text, index, lineEnd, "‘", "’");
   if (char !== "'") return null;
 
   const before = previousCodePoint(text, index);
@@ -239,6 +261,31 @@ function ignoredSpanEnd(text: string, index: number, lineEnd: number): number | 
   if (close < 0 || close >= lineEnd) return null;
   const after = close + 1 < text.length ? readCodePoint(text, close + 1).char : null;
   return !after || !isLetterNumber(after) ? close + 1 : null;
+}
+
+interface CurlyQuoteScopes {
+  double: Map<number, number> | null;
+  single: Map<number, number> | null;
+}
+
+function curlyQuoteStep(
+  text: string,
+  index: number,
+  lineStart: number,
+  lineEnd: number,
+  scopes: CurlyQuoteScopes,
+): ScanStep | null {
+  const character = text[index];
+  if (character !== "“" && character !== "‘") return null;
+  const double = character === "“";
+  let closes = double ? scopes.double : scopes.single;
+  if (!closes) {
+    closes = curlyQuoteCloseMap(text, lineStart, lineEnd, character, double ? "”" : "’");
+    if (double) scopes.double = closes;
+    else scopes.single = closes;
+  }
+  const close = closes.get(index);
+  return close === undefined ? null : { end: close, masked: true };
 }
 
 function recordMentionToken(
@@ -353,7 +400,14 @@ export function parseRoomMentions(
     }
 
     let index = lineStart;
+    const curlyScopes: CurlyQuoteScopes = { double: null, single: null };
     while (index < lineEnd) {
+      const curly = curlyQuoteStep(text, index, lineStart, lineEnd, curlyScopes);
+      if (curly) {
+        index = curly.end;
+        previousMasked = curly.masked;
+        continue;
+      }
       const ignoredEnd = ignoredSpanEnd(text, index, lineEnd);
       if (ignoredEnd !== null) {
         index = ignoredEnd;

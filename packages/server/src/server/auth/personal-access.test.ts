@@ -113,7 +113,21 @@ describe("resolvePersonalAccessSource", () => {
     ).toBe("192.0.2.128");
   });
 
-  test("falls back to the trusted peer for invalid, ambiguous, or all-trusted chains", () => {
+  test("ignores an invalid client-supplied left prefix when a trusted real address follows it", () => {
+    expect(
+      resolvePersonalAccessSource({
+        peerAddress: "127.0.0.1",
+        forwardedFor: "garbage, 203.0.113.9, 10.0.0.3, 10.0.0.2",
+        trustProxy,
+      }),
+    ).toMatchObject({
+      bucket: "203.0.113.9",
+      selectedAddress: "203.0.113.9",
+      forwardedHops: 4,
+    });
+  });
+
+  test("falls back to the trusted peer for invalid or ambiguous chains", () => {
     expect(
       resolvePersonalAccessSource({
         peerAddress: "127.0.0.1",
@@ -127,22 +141,27 @@ describe("resolvePersonalAccessSource", () => {
     expect(
       resolvePersonalAccessSource({
         peerAddress: "127.0.0.1",
-        forwardedFor: "10.0.0.3, 10.0.0.2",
-        trustProxy,
-      }),
-    ).toMatchObject({
-      bucket: "127.0.0.1",
-      review: "ambiguous_forwarded_for",
-    });
-    expect(
-      resolvePersonalAccessSource({
-        peerAddress: "127.0.0.1",
         forwardedFor: ["203.0.113.9", "198.51.100.7"],
         trustProxy,
       }),
     ).toMatchObject({
       bucket: "127.0.0.1",
       review: "ambiguous_forwarded_for",
+    });
+  });
+
+  test("uses the left-most trusted address when every forwarded hop is trusted", () => {
+    expect(
+      resolvePersonalAccessSource({
+        peerAddress: "127.0.0.1",
+        forwardedFor: "10.0.0.3, 10.0.0.2",
+        trustProxy,
+      }),
+    ).toMatchObject({
+      bucket: "10.0.0.3",
+      selectedAddress: "10.0.0.3",
+      forwardedHops: 2,
+      review: "multi_hop",
     });
   });
 });

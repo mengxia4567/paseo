@@ -32,7 +32,10 @@ export const ROOM_SYSTEM_EVENT_CODES = [
 ] as const;
 
 export const RoomSystemEventSchema = z.object({
-  code: z.enum(ROOM_SYSTEM_EVENT_CODES),
+  // Keep the wire value open so a newer daemon can add event codes without dropping the
+  // containing RoomMessage on older clients. Clients localize known codes and keep the legacy
+  // English text for unknown ones.
+  code: z.string().min(1),
   params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
 });
 export type RoomSystemEvent = z.infer<typeof RoomSystemEventSchema>;

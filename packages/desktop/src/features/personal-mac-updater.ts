@@ -17,6 +17,7 @@ import {
   MAC_UPDATE_DEFAULT_QUIT_TIMEOUT_SECONDS,
   MAC_UPDATE_DEFAULT_RECEIPT_TIMEOUT_SECONDS,
   buildMacUpdateInstallerScript,
+  cleanupMacUpdateArtifacts,
   lipoArchForNodeArch,
   macUpdateStageRoot,
   resolveMacBundlePath,
@@ -356,6 +357,7 @@ async function prepareSameVolumeInstall({
   update: PersonalMacUpdate;
   nonce: string;
 }): Promise<PreparedMacInstall> {
+  await cleanupMacUpdateArtifacts({ targetApp });
   await access(path.dirname(targetApp), constants.W_OK);
   const stageRoot = macUpdateStageRoot(targetApp, update.build, nonce);
   const sameVolumeApp = path.join(stageRoot, "Paseo.app");

@@ -1,9 +1,12 @@
+import { existsSync } from "node:fs";
+import { lstat, readdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 
 export const MAC_UPDATE_BACKUP_SUFFIX = ".paseo-update-backup";
 export const MAC_UPDATE_STAGE_PREFIX = ".paseo-update-stage-";
 export const MAC_UPDATE_DEFAULT_QUIT_TIMEOUT_SECONDS = 30;
 export const MAC_UPDATE_DEFAULT_RECEIPT_TIMEOUT_SECONDS = 60;
+export const MAC_UPDATE_ARTIFACT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export function resolveMacBundlePath(execPath: string): string {
   const contentsDir = path.dirname(path.dirname(execPath));
@@ -25,6 +28,54 @@ export function macUpdateBackupPath(targetApp: string): string {
 
 export function macUpdateStageRoot(targetApp: string, build: number, nonce: string): string {
   return path.join(path.dirname(targetApp), `${MAC_UPDATE_STAGE_PREFIX}${build}-${nonce}`);
+}
+
+export interface MacUpdateArtifactCleanup {
+  restoredBackup: boolean;
+  removedStaleBackup: boolean;
+  removedStaleStages: number;
+}
+
+/**
+ * Recover or retire artifacts left by an interrupted macOS update. A backup with no installed app
+ * is restored atomically; a backup beside a healthy installed app is stale and is removed so it
+ * cannot block future updates. Stage directories older than the retention window are pruned best
+ * effort.
+ */
+export async function cleanupMacUpdateArtifacts(input: {
+  targetApp: string;
+  nowMs?: number;
+  maxStageAgeMs?: number;
+}): Promise<MacUpdateArtifactCleanup> {
+  const backup = macUpdateBackupPath(input.targetApp);
+  let restoredBackup = false;
+  let removedStaleBackup = false;
+  if (existsSync(backup)) {
+    if (!existsSync(input.targetApp)) {
+      await rename(backup, input.targetApp);
+      restoredBackup = true;
+    } else {
+      await rm(backup, { recursive: true, force: true });
+      removedStaleBackup = true;
+    }
+  }
+
+  let removedStaleStages = 0;
+  const nowMs = input.nowMs ?? Date.now();
+  const maxStageAgeMs = input.maxStageAgeMs ?? MAC_UPDATE_ARTIFACT_MAX_AGE_MS;
+  try {
+    for (const entry of await readdir(path.dirname(input.targetApp))) {
+      if (!entry.startsWith(MAC_UPDATE_STAGE_PREFIX)) continue;
+      const fullPath = path.join(path.dirname(input.targetApp), entry);
+      const metadata = await lstat(fullPath);
+      if (nowMs - metadata.mtimeMs < maxStageAgeMs) continue;
+      await rm(fullPath, { recursive: true, force: true });
+      removedStaleStages += 1;
+    }
+  } catch {
+    // Pruning diagnostics is best effort; the install path still guards its own backup.
+  }
+  return { restoredBackup, removedStaleBackup, removedStaleStages };
 }
 
 export function buildMacUpdateInstallerScript(): string {
@@ -54,6 +105,7 @@ write_failure_reason() {
 
 fail_before_swap() {
   write_failure_reason "$1"
+  relaunch_old
   exit 1
 }
 
@@ -63,6 +115,18 @@ process_running() {
   stat="$(ps -p "$pid" -o stat= 2>/dev/null || true)"
   stat="\${stat//[[:space:]]/}"
   [[ -n "$stat" && "$stat" != *Z* ]]
+}
+
+relaunch_old() {
+  # The updater normally quits the old app shortly after handing off. Wait briefly so we reopen
+  # the old bundle after that exit rather than racing it with a duplicate launch.
+  local wait_deadline=$((SECONDS + 2))
+  while process_running "$app_pid" && (( SECONDS < wait_deadline )); do
+    sleep 0.2
+  done
+  if ! process_running "$app_pid" && [[ -d "$target" ]]; then
+    "$open_bin" "$target" >/dev/null 2>&1 || true
+  fi
 }
 
 for value in "$app_pid" "$target" "$staged_app" "$stage_root" "$nonce" "$receipt"; do

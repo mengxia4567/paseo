@@ -200,6 +200,33 @@ describe("native room protocol", () => {
       messages: [{ systemEvent: { code: "room_created" } }],
     });
 
+    const futureEvent = RoomInspectResponseSchema.parse({
+      type: "room.inspect.response",
+      payload: {
+        requestId: "future",
+        room: {
+          ...room,
+          messages: [
+            {
+              id: "sys-future",
+              roomId: room.id,
+              seq: 1,
+              author: { kind: "system" },
+              text: "Future event.",
+              createdAt: room.createdAt,
+              systemEvent: { code: "future_room_event", params: { count: 1 } },
+            },
+          ],
+          hasEarlierMessages: false,
+        },
+        error: null,
+      },
+    });
+    expect(futureEvent.payload.room?.messages[0]?.systemEvent).toEqual({
+      code: "future_room_event",
+      params: { count: 1 },
+    });
+
     const list = RoomListResponseSchema.parse({
       type: "room.list.response",
       payload: {

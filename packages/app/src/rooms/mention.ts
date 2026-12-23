@@ -1,9 +1,8 @@
 const MENTION_PATTERN = /(?:^|[^\p{L}\p{N}\p{M}._%+-])@([\p{L}\p{N}\p{M}_-]+)/gu;
 const ACTIVE_MENTION_PATTERN = /(?:^|[^\p{L}\p{N}\p{M}._%+-])@([\p{L}\p{N}\p{M}_-]*)$/u;
-const INLINE_CODE_PATTERN = /`[^`\n]*`/g;
-const QUOTE_PATTERN = /"[^"\n]*"|(?<![\p{L}\p{N}])'[^'\n]*'(?![\p{L}\p{N}])|“[^”\n]*”|‘[^’\n]*’/gu;
 const EMAIL_LOCAL_CHARACTER = /^[\p{L}\p{N}._%+-]$/u;
 const EMAIL_DOMAIN_CHARACTER = /^[\p{L}\p{N}-]$/u;
+const LETTER_NUMBER_CHARACTER = /^[\p{L}\p{N}]$/u;
 
 export interface MentionQuery {
   start: number;
@@ -115,6 +114,121 @@ function maskEmailsLinear(text: string): string {
   return ranges.length > 0 ? maskMatchedRanges(text, ranges) : text;
 }
 
+function codePointBefore(text: string, index: number): string | null {
+  const start = previousCodePointStart(text, index);
+  return start < 0 ? null : String.fromCodePoint(text.codePointAt(start) ?? 0);
+}
+
+function codePointAt(text: string, index: number): string | null {
+  if (index >= text.length) return null;
+  return String.fromCodePoint(text.codePointAt(index) ?? 0);
+}
+
+function curlyQuoteCloseMap(
+  text: string,
+  lineStart: number,
+  lineEnd: number,
+  opening: string,
+  closing: string,
+): Map<number, number> {
+  const openings: number[] = [];
+  const closes = new Map<number, number>();
+  let nextOpening = 0;
+  for (let index = lineStart; index < lineEnd; index += 1) {
+    const character = text[index];
+    if (character === opening) {
+      openings.push(index);
+    } else if (character === closing && nextOpening < openings.length) {
+      closes.set(openings[nextOpening]!, index + 1);
+      nextOpening += 1;
+    }
+  }
+  return closes;
+}
+
+interface CurlyQuoteScopes {
+  double: Map<number, number> | null;
+  single: Map<number, number> | null;
+}
+
+function pairedDelimiterEnd(
+  text: string,
+  index: number,
+  lineEnd: number,
+  delimiter: string,
+): number | null {
+  const close = text.indexOf(delimiter, index + 1);
+  return close >= 0 && close < lineEnd ? close + 1 : null;
+}
+
+function curlyQuoteMaskEnd(
+  text: string,
+  index: number,
+  lineStart: number,
+  lineEnd: number,
+  scopes: CurlyQuoteScopes,
+): number | null {
+  const character = text[index];
+  if (character !== "“" && character !== "‘") return null;
+  const double = character === "“";
+  let closes = double ? scopes.double : scopes.single;
+  if (!closes) {
+    closes = curlyQuoteCloseMap(text, lineStart, lineEnd, character, double ? "”" : "’");
+    if (double) scopes.double = closes;
+    else scopes.single = closes;
+  }
+  return closes.get(index) ?? null;
+}
+
+function singleQuoteMaskEnd(text: string, index: number, lineEnd: number): number | null {
+  const before = codePointBefore(text, index);
+  if (before && LETTER_NUMBER_CHARACTER.test(before)) return null;
+  const close = text.indexOf("'", index + 1);
+  if (close < 0 || close >= lineEnd) return null;
+  const after = codePointAt(text, close + 1);
+  return !after || !LETTER_NUMBER_CHARACTER.test(after) ? close + 1 : null;
+}
+
+function quotedOrCodeMaskEnd(
+  text: string,
+  index: number,
+  lineStart: number,
+  lineEnd: number,
+  scopes: CurlyQuoteScopes,
+): number | null {
+  const character = text[index];
+  if (character === "`" || character === '"') {
+    return pairedDelimiterEnd(text, index, lineEnd, character);
+  }
+  if (character === "“" || character === "‘") {
+    return curlyQuoteMaskEnd(text, index, lineStart, lineEnd, scopes);
+  }
+  return character === "'" ? singleQuoteMaskEnd(text, index, lineEnd) : null;
+}
+
+function maskCodeAndQuotesLinear(text: string): string {
+  const ranges: Array<{ start: number; end: number }> = [];
+  let lineStart = 0;
+  while (lineStart <= text.length) {
+    const newline = text.indexOf("\n", lineStart);
+    const lineEnd = newline === -1 ? text.length : newline;
+    const curlyScopes: CurlyQuoteScopes = { double: null, single: null };
+    let index = lineStart;
+    while (index < lineEnd) {
+      const end = quotedOrCodeMaskEnd(text, index, lineStart, lineEnd, curlyScopes);
+      if (end !== null) {
+        ranges.push({ start: index, end });
+        index = end;
+        continue;
+      }
+      index += 1;
+    }
+    if (newline === -1) break;
+    lineStart = newline + 1;
+  }
+  return ranges.length > 0 ? maskMatchedRanges(text, ranges) : text;
+}
+
 export function maskRoomIgnoredMentionRegions(text: string): string {
   let fence: { char: string; length: number } | null = null;
   let masked = maskLines(text, (line) => {
@@ -131,20 +245,7 @@ export function maskRoomIgnoredMentionRegions(text: string): string {
     }
     return /^\s{0,3}>/.test(line);
   });
-
-  const inlineCodeRanges: Array<{ start: number; end: number }> = [];
-  for (const match of masked.matchAll(INLINE_CODE_PATTERN)) {
-    const start = match.index ?? 0;
-    inlineCodeRanges.push({ start, end: start + match[0].length });
-  }
-  masked = maskMatchedRanges(masked, inlineCodeRanges);
-
-  const quoteRanges: Array<{ start: number; end: number }> = [];
-  for (const match of masked.matchAll(QUOTE_PATTERN)) {
-    const start = match.index ?? 0;
-    quoteRanges.push({ start, end: start + match[0].length });
-  }
-  masked = maskMatchedRanges(masked, quoteRanges);
+  masked = maskCodeAndQuotesLinear(masked);
   return maskEmailsLinear(masked);
 }
 

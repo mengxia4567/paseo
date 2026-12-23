@@ -1281,10 +1281,9 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
             `SELECT ${DELIVERY_COLUMNS_PREFIXED} FROM room_deliveries d ` +
               "JOIN room_members m ON m.room_id = d.room_id AND m.agent_id = d.agent_id " +
               "JOIN rooms r ON r.id = d.room_id " +
-              "WHERE d.status IN ('pending', 'failed') AND m.read_cursor < d.through_seq " +
-              "AND r.paused = 'none' AND (" +
-              "d.status = 'pending' OR (d.next_retry_at IS NOT NULL AND d.next_retry_at <= ?)" +
-              ") ORDER BY d.created_at ASC, d.room_id ASC, d.agent_id ASC",
+              "WHERE d.status = 'failed' AND d.next_retry_at IS NOT NULL AND d.next_retry_at <= ? " +
+              "AND m.read_cursor < d.through_seq AND r.paused = 'none' " +
+              "ORDER BY d.created_at ASC, d.room_id ASC, d.agent_id ASC",
             dueAt,
           )
           .map(rowToDelivery),

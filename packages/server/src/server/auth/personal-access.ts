@@ -170,29 +170,20 @@ function forwardedHopCount(forwarded: string | string[] | undefined): number {
     .filter(Boolean).length;
 }
 
-function parseForwardedAddresses(
+function parseForwardedParts(
   forwarded: string | string[] | undefined,
-):
-  | { addresses: ParsedAddress[] }
-  | { invalid: "ambiguous_forwarded_for" | "invalid_forwarded_for" } {
-  if (forwarded === undefined) return { addresses: [] };
+): string[] | "ambiguous_forwarded_for" {
+  if (forwarded === undefined) return [];
   let value: string | null;
   if (Array.isArray(forwarded)) {
-    if (forwarded.length !== 1) return { invalid: "ambiguous_forwarded_for" };
+    if (forwarded.length !== 1) return "ambiguous_forwarded_for";
     value = forwarded[0]!;
   } else {
     value = forwarded;
   }
-  if (value === null || !value.trim()) return { invalid: "ambiguous_forwarded_for" };
-  const addresses: ParsedAddress[] = [];
-  for (const part of value.split(",")) {
-    const trimmed = part.trim();
-    if (!trimmed) return { invalid: "ambiguous_forwarded_for" };
-    const parsed = parseAddress(trimmed);
-    if (!parsed) return { invalid: "invalid_forwarded_for" };
-    addresses.push(parsed);
-  }
-  return { addresses };
+  if (value === null || !value.trim()) return "ambiguous_forwarded_for";
+  const parts = value.split(",").map((part) => part.trim());
+  return parts.some((part) => !part) ? "ambiguous_forwarded_for" : parts;
 }
 
 /**
@@ -219,16 +210,16 @@ export function resolvePersonalAccessSource(input: {
     };
   }
 
-  const forwarded = parseForwardedAddresses(input.forwardedFor);
-  if ("invalid" in forwarded) {
+  const parts = parseForwardedParts(input.forwardedFor);
+  if (parts === "ambiguous_forwarded_for") {
     return {
       bucket: peerBucket,
       selectedAddress: peer.address,
       forwardedHops: forwardedHopCount(input.forwardedFor),
-      review: forwarded.invalid,
+      review: parts,
     };
   }
-  if (forwarded.addresses.length === 0) {
+  if (parts.length === 0) {
     return {
       bucket: peerBucket,
       selectedAddress: peer.address,
@@ -237,31 +228,47 @@ export function resolvePersonalAccessSource(input: {
     };
   }
 
-  let candidateIndex = forwarded.addresses.length - 1;
+  // Walk the trusted chain from the socket outward. Stop at the first untrusted address and never
+  // inspect anything to its left: a client can prepend arbitrary text to X-Forwarded-For.
+  let selected: ParsedAddress | null = null;
+  let leftmostTrusted: ParsedAddress | null = null;
   let trustIndex = 1;
-  while (
-    candidateIndex >= 0 &&
-    input.trustProxy(forwarded.addresses[candidateIndex]!.raw, trustIndex)
-  ) {
-    candidateIndex -= 1;
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const parsed = parseAddress(parts[index]);
+    if (!parsed) {
+      return {
+        bucket: peerBucket,
+        selectedAddress: peer.address,
+        forwardedHops: parts.length,
+        review: "invalid_forwarded_for",
+      };
+    }
+    if (!input.trustProxy(parsed.raw, trustIndex)) {
+      selected = parsed;
+      break;
+    }
+    leftmostTrusted = parsed;
     trustIndex += 1;
   }
-  if (candidateIndex < 0) {
+  if (!selected) {
+    // Every hop is trusted, for example a LAN client behind an explicitly trusted private range.
+    // Match proxy-addr's left-most behavior instead of collapsing every client into the peer bucket.
+    selected = leftmostTrusted;
+  }
+  if (!selected) {
     return {
       bucket: peerBucket,
       selectedAddress: peer.address,
-      forwardedHops: forwarded.addresses.length,
+      forwardedHops: parts.length,
       review: "ambiguous_forwarded_for",
     };
   }
 
-  const selected = forwarded.addresses[candidateIndex]!;
   return {
     bucket: sourceBucket(selected),
     selectedAddress: selected.address,
-    forwardedHops: forwarded.addresses.length,
-    review:
-      isLoopbackRemoteAddress(peer.address) && forwarded.addresses.length > 1 ? "multi_hop" : null,
+    forwardedHops: parts.length,
+    review: isLoopbackRemoteAddress(peer.address) && parts.length > 1 ? "multi_hop" : null,
   };
 }
 

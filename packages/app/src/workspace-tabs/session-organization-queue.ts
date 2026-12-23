@@ -116,6 +116,7 @@ export class SessionOrganizationQueue {
   private pending: PendingWrite[] = [];
   private optimistic: SessionOrganization | null = null;
   private inFlight = false;
+  private deferredRaw: unknown = undefined;
   private staleRaws: unknown[] = [];
   private listeners = new Set<() => void>();
   private snapshot: SessionOrganizationQueueSnapshot = {
@@ -137,6 +138,9 @@ export class SessionOrganizationQueue {
 
   observeRaw(raw: unknown): void {
     const parsed = parseSessionOrganization(raw);
+    if (this.inFlight && !this.staleRaws.some((stale) => equal(stale, raw))) {
+      this.deferredRaw = raw;
+    }
     if (parsed.status === "repair") {
       this.observedRaw = raw;
       this.repairRequired = true;
@@ -214,6 +218,17 @@ export class SessionOrganizationQueue {
     } finally {
       this.inFlight = false;
       this.publish();
+      // A metadata broadcast that differs from the state we just wrote arrived while the queue
+      // was busy. Replay it once idle; our own write is left for the normal store catch-up so the
+      // optimistic snapshot remains stable until the store acknowledges it.
+      const deferred = this.deferredRaw;
+      this.deferredRaw = undefined;
+      if (deferred !== undefined) {
+        const parsed = parseSessionOrganization(deferred);
+        if (parsed.status === "repair" || !this.baseKnown || !equal(parsed.state, this.baseState)) {
+          this.observeRaw(deferred);
+        }
+      }
     }
   }
 

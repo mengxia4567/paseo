@@ -29,7 +29,7 @@ describe("rooms localization", () => {
       formatRoomSystemMessage(
         {
           ...baseMessage,
-          systemEvent: { code: "unknown_future_event" as "room_created" },
+          systemEvent: { code: "unknown_future_event" },
         },
         i18n.t,
       ),

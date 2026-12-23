@@ -5,7 +5,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +16,9 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildMacUpdateInstallerScript,
+  cleanupMacUpdateArtifacts,
   lipoArchForNodeArch,
+  MAC_UPDATE_STAGE_PREFIX,
   macUpdateBackupPath,
   macUpdateStageRoot,
   resolveMacBundlePath,
@@ -203,6 +207,43 @@ describe("personal Mac install helpers", () => {
     expect(script).toContain('"${stage_root}/failed-Paseo.app"');
     expect(script).toContain('rm -rf "$backup"');
     expect(script).toContain("receipt_ready");
+    expect(script).toContain("relaunch_old");
+  });
+});
+
+describe("personal Mac update artifact cleanup", () => {
+  it("removes a stale backup beside the installed app and prunes old stage directories", async () => {
+    const fixture = createFixture();
+    const backup = macUpdateBackupPath(fixture.target);
+    mkdirSync(backup);
+    writeFileSync(path.join(backup, "version.txt"), "old-backup");
+    const staleStage = path.join(fixture.root, `${MAC_UPDATE_STAGE_PREFIX}stale`);
+    mkdirSync(staleStage);
+    const oldTime = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    utimesSync(staleStage, oldTime, oldTime);
+
+    const result = await cleanupMacUpdateArtifacts({ targetApp: fixture.target });
+
+    expect(result).toEqual({
+      restoredBackup: false,
+      removedStaleBackup: true,
+      removedStaleStages: 1,
+    });
+    expect(existsSync(backup)).toBe(false);
+    expect(existsSync(staleStage)).toBe(false);
+    expect(existsSync(fixture.stageRoot)).toBe(true);
+  });
+
+  it("restores a valid backup when the installed bundle is missing", async () => {
+    const fixture = createFixture();
+    const backup = macUpdateBackupPath(fixture.target);
+    renameSync(fixture.target, backup);
+
+    const result = await cleanupMacUpdateArtifacts({ targetApp: fixture.target });
+
+    expect(result.restoredBackup).toBe(true);
+    expect(existsSync(backup)).toBe(false);
+    expect(readFileSync(path.join(fixture.target, "version.txt"), "utf8")).toBe("old");
   });
 });
 
@@ -316,5 +357,20 @@ describe("personal Mac installer script", () => {
     expect(result.code).not.toBe(0);
     expect(readFileSync(path.join(backup, "keep.txt"), "utf8")).toBe("keep");
     expect(readFileSync(path.join(fixture.target, "version.txt"), "utf8")).toBe("old");
+    expect(readFileSync(fixture.openLog, "utf8")).toBe(fixture.target);
+  });
+
+  it("reopens the old app when a preflight check fails after the updater has handed off", async () => {
+    const fixture = createFixture();
+    rmSync(fixture.stagedApp, { recursive: true, force: true });
+
+    const result = await runInstaller(fixture, {
+      appPid: 999_999,
+      mode: "write-receipt",
+    });
+
+    expect(result.code).not.toBe(0);
+    expect(readFileSync(path.join(fixture.target, "version.txt"), "utf8")).toBe("old");
+    expect(readFileSync(fixture.openLog, "utf8")).toBe(fixture.target);
   });
 });
