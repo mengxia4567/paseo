@@ -39,7 +39,7 @@ import {
 import { searchTimeline } from "./agent/chat-search/index.js";
 import type { BrowserToolsBroker } from "./browser-tools/broker.js";
 import { BrowserAutomationHostCapabilitySchema } from "@getpaseo/protocol/browser-automation/capabilities";
-import type { RoomService } from "./rooms/index.js";
+import { RoomError, type RoomService } from "./rooms/index.js";
 import type {
   SessionEventSubscription,
   UsageReportEntry,
@@ -3253,18 +3253,7 @@ export class Session {
             requirement: SCOPE_DENIAL_REQUIREMENT,
             reason: scopeCheck.reason,
           });
-          const requestId = sessionRequestId(msg);
-          if (requestId) {
-            this.emit({
-              type: "rpc_error",
-              payload: {
-                requestId,
-                requestType: msg.type,
-                error: scopeCheck.reason,
-                code: "access_denied",
-              },
-            });
-          }
+          this.emitScopeDeniedResponse(msg, scopeCheck.reason);
           return;
         }
       }
@@ -3408,6 +3397,7 @@ export class Session {
           ? { id: live.workspaceId, projectId: live.projectId, cwd: live.cwd }
           : undefined;
       },
+      getRoomMemberIds: (roomId) => this.rooms?.listRoomMemberIds(roomId) ?? null,
       getAgentSync: (agentId) => {
         const live = this.agentManager.getAgent(agentId);
         return live ? { workspaceId: live.workspaceId, cwd: live.cwd } : undefined;
@@ -3816,14 +3806,119 @@ export class Session {
     return this.rooms;
   }
 
+  private roomErrorPayload(error: unknown): { error: string; errorCode: string } {
+    return {
+      error: errorToFriendlyMessage(error),
+      errorCode: error instanceof RoomError ? error.code : "internal_error",
+    };
+  }
+
+  private emitScopeDeniedResponse(msg: SessionInboundMessage, reason: string): void {
+    const requestId = sessionRequestId(msg);
+    if (!requestId) return;
+    if (this.emitRoomScopeDenial(msg, requestId, reason)) return;
+    this.emit({
+      type: "rpc_error",
+      payload: {
+        requestId,
+        requestType: msg.type,
+        error: reason,
+        code: "access_denied",
+      },
+    });
+  }
+
+  private emitRoomScopeDenial(
+    msg: SessionInboundMessage,
+    requestId: string,
+    reason: string,
+  ): boolean {
+    const errorCode = reason.startsWith("Agent not found") ? "agent_not_found" : "room_not_found";
+    switch (msg.type) {
+      case "room.list.request":
+        this.emit({
+          type: "room.list.response",
+          payload: { requestId, rooms: [], nextCursor: null, error: reason, errorCode },
+        });
+        return true;
+      case "room.create.request":
+        this.emit({
+          type: "room.create.response",
+          payload: { requestId, room: null, error: reason, errorCode },
+        });
+        return true;
+      case "room.inspect.request":
+        this.emit({
+          type: "room.inspect.response",
+          payload: { requestId, room: null, error: reason, errorCode },
+        });
+        return true;
+      case "room.post.request":
+        this.emit({
+          type: "room.post.response",
+          payload: { requestId, message: null, room: null, error: reason, errorCode },
+        });
+        return true;
+      case "room.add_member.request":
+        this.emit({
+          type: "room.add_member.response",
+          payload: { requestId, room: null, error: reason, errorCode },
+        });
+        return true;
+      case "room.remove_member.request":
+        this.emit({
+          type: "room.remove_member.response",
+          payload: { requestId, room: null, error: reason, errorCode },
+        });
+        return true;
+      case "room.set_paused.request":
+        this.emit({
+          type: "room.set_paused.response",
+          payload: { requestId, room: null, error: reason, errorCode },
+        });
+        return true;
+      case "room.mark_seen.request":
+        this.emit({
+          type: "room.mark_seen.response",
+          payload: { requestId, room: null, error: reason, errorCode },
+        });
+        return true;
+      case "room.delete.request":
+        this.emit({
+          type: "room.delete.response",
+          payload: { requestId, roomId: msg.roomId, error: reason, errorCode },
+        });
+        return true;
+      default:
+        return false;
+    }
+  }
+
   private async handleRoomListRequest(
     msg: Extract<SessionInboundMessage, { type: "room.list.request" }>,
   ): Promise<void> {
     try {
-      const rooms = this.requireRooms().listRooms();
+      const page = this.requireRooms().listRoomsPage({
+        ...(msg.limit !== undefined ? { limit: msg.limit } : {}),
+        ...(msg.cursor !== undefined ? { cursor: msg.cursor } : {}),
+      });
+      let rooms = page.rooms;
+      if (this.authorization.hasScope()) {
+        const visible = await Promise.all(
+          rooms.map((room) =>
+            this.scopeResolver.allowsRoomMembers(room.members.map((member) => member.agentId)),
+          ),
+        );
+        rooms = rooms.filter((_, index) => visible[index]);
+      }
       this.emit({
         type: "room.list.response",
-        payload: { requestId: msg.requestId, rooms, error: null },
+        payload: {
+          requestId: msg.requestId,
+          rooms,
+          nextCursor: page.nextCursor,
+          error: null,
+        },
       });
     } catch (error) {
       this.emit({
@@ -3831,7 +3926,8 @@ export class Session {
         payload: {
           requestId: msg.requestId,
           rooms: [],
-          error: errorToFriendlyMessage(error),
+          nextCursor: null,
+          ...this.roomErrorPayload(error),
         },
       });
     }
@@ -3853,7 +3949,7 @@ export class Session {
     } catch (error) {
       this.emit({
         type: "room.create.response",
-        payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
+        payload: { requestId: msg.requestId, room: null, ...this.roomErrorPayload(error) },
       });
     }
   }
@@ -3874,7 +3970,7 @@ export class Session {
     } catch (error) {
       this.emit({
         type: "room.inspect.response",
-        payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
+        payload: { requestId: msg.requestId, room: null, ...this.roomErrorPayload(error) },
       });
     }
   }
@@ -3906,7 +4002,7 @@ export class Session {
           requestId: msg.requestId,
           message: null,
           room: null,
-          error: errorToFriendlyMessage(error),
+          ...this.roomErrorPayload(error),
         },
       });
     }
@@ -3927,7 +4023,7 @@ export class Session {
     } catch (error) {
       this.emit({
         type: "room.add_member.response",
-        payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
+        payload: { requestId: msg.requestId, room: null, ...this.roomErrorPayload(error) },
       });
     }
   }
@@ -3947,7 +4043,7 @@ export class Session {
     } catch (error) {
       this.emit({
         type: "room.remove_member.response",
-        payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
+        payload: { requestId: msg.requestId, room: null, ...this.roomErrorPayload(error) },
       });
     }
   }
@@ -3968,7 +4064,7 @@ export class Session {
     } catch (error) {
       this.emit({
         type: "room.set_paused.response",
-        payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
+        payload: { requestId: msg.requestId, room: null, ...this.roomErrorPayload(error) },
       });
     }
   }
@@ -3977,7 +4073,7 @@ export class Session {
     msg: Extract<SessionInboundMessage, { type: "room.mark_seen.request" }>,
   ): Promise<void> {
     try {
-      const room = this.requireRooms().markSeen({ roomId: msg.roomId, seq: msg.seq });
+      const room = await this.requireRooms().markSeen({ roomId: msg.roomId, seq: msg.seq });
       this.emit({
         type: "room.mark_seen.response",
         payload: { requestId: msg.requestId, room, error: null },
@@ -3985,7 +4081,7 @@ export class Session {
     } catch (error) {
       this.emit({
         type: "room.mark_seen.response",
-        payload: { requestId: msg.requestId, room: null, error: errorToFriendlyMessage(error) },
+        payload: { requestId: msg.requestId, room: null, ...this.roomErrorPayload(error) },
       });
     }
   }
@@ -4005,7 +4101,7 @@ export class Session {
         payload: {
           requestId: msg.requestId,
           roomId: msg.roomId,
-          error: errorToFriendlyMessage(error),
+          ...this.roomErrorPayload(error),
         },
       });
     }
@@ -12880,6 +12976,11 @@ export class Session {
     const event = sessionEventCategory(message);
     if (!event) return false;
     if (!this.authorization.allowsOutbound(message)) return true;
+    if (this.authorization.hasScope()) {
+      const filtered = filterOutboundScope(message, this.scopeResolver);
+      if (!filtered) return true;
+      message = filtered;
+    }
 
     let isProjectlessAgent = resolvedAgentProjectless ?? false;
     const agentId = resolvedAgentProjectless === undefined ? subscribedAgentId(message) : null;
@@ -12921,6 +13022,11 @@ export class Session {
 
   private emit(msg: SessionOutboundMessage): void {
     if (!this.authorization.allowsOutbound(msg)) return;
+    if (this.authorization.hasScope()) {
+      const filtered = filterOutboundScope(msg, this.scopeResolver);
+      if (!filtered) return;
+      msg = filtered;
+    }
     if (msg.type === "workspace_setup_progress") {
       const { workspaceId, subscriptionId: _subscriptionId, ...snapshot } = msg.payload;
       this.workspaceSetupObservation.publish(workspaceId, snapshot);
@@ -12928,11 +13034,6 @@ export class Session {
     }
     if (this.delivery.reply(msg)) return;
     if (this.emitSubscribedEvent(msg)) return;
-    if (this.authorization.hasScope()) {
-      const filtered = filterOutboundScope(msg, this.scopeResolver);
-      if (!filtered) return;
-      msg = filtered;
-    }
     if (msg.type === "workspace_setup_status_response") {
       if (this.clientSources.size > 0 && this.onMessageToSource) {
         if (this.sessionLogger.isLevelEnabled?.("trace")) {

@@ -84,8 +84,8 @@ describe("native room authorization", () => {
     for (const event of events) {
       expect(requiredPermissionForOutbound(event)).toBe("workspace.read");
     }
+    expect(INBOUND_SCOPE_CHECKERS["room.list.request"]).toBe("unrestricted");
     for (const type of [
-      "room.list.request",
       "room.inspect.request",
       "room.create.request",
       "room.post.request",
@@ -95,7 +95,7 @@ describe("native room authorization", () => {
       "room.mark_seen.request",
       "room.delete.request",
     ] as const) {
-      expect(INBOUND_SCOPE_CHECKERS[type]).toBe("unrestricted");
+      expect(typeof INBOUND_SCOPE_CHECKERS[type]).toBe("function");
     }
   });
 });

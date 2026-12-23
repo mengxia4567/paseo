@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { z } from "zod";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
+import { isDelegatedAgent } from "@getpaseo/protocol/agent-labels";
 import { HostDirectorySchema } from "@getpaseo/protocol/hosts";
 import { resolveWorkspaceIsolation } from "@getpaseo/protocol/workspace-isolation";
 import { ensureValidJson } from "../../json-utils.js";
@@ -754,7 +755,7 @@ function roomToolsAllowed(
 ): boolean {
   if (!options.rooms || !callerAgentId) return false;
   const agent = options.agentManager.getAgent(callerAgentId);
-  return Boolean(agent && !agent.background && !agent.internal);
+  return Boolean(agent && !agent.background && !agent.internal && !isDelegatedAgent(agent));
 }
 
 function createToolCatalog(
@@ -4365,7 +4366,7 @@ function createToolCatalog(
       throw new PaseoToolInputError("Room tools require an agent-scoped session");
     }
     const agent = agentManager.getAgent(callerAgentId);
-    if (!agent || agent.background || agent.internal) {
+    if (!agent || agent.background || agent.internal || isDelegatedAgent(agent)) {
       throw new PaseoToolInputError("Room tools are unavailable for this agent");
     }
     return callerAgentId;
@@ -4420,6 +4421,7 @@ function createToolCatalog(
             lastMessage: detail.lastMessage,
             createdAt: detail.createdAt,
             updatedAt: detail.updatedAt,
+            ...(detail.revision !== undefined ? { revision: detail.revision } : {}),
           },
         }),
       };
@@ -4463,7 +4465,7 @@ function createToolCatalog(
     {
       title: "Read room",
       description:
-        "Read a native Paseo Room you belong to. Returns full stored messages with optional beforeSeq/limit pagination and hasEarlierMessages. Reading advances your room cursor.",
+        "Read a native Paseo Room you belong to. Without beforeSeq, returns a contiguous unread page starting after your read cursor, advances the cursor only across the contiguous returned messages, and reports readMode, readCursor, and hasMoreUnread. Passing beforeSeq reads earlier history without changing your cursor.",
       inputSchema: {
         roomId: z.string().min(1).describe("Room ID."),
         beforeSeq: z
@@ -4471,7 +4473,9 @@ function createToolCatalog(
           .int()
           .positive()
           .optional()
-          .describe("Return messages with seq strictly below this value."),
+          .describe(
+            "History mode: return messages with seq strictly below this value without advancing your cursor.",
+          ),
         limit: z
           .number()
           .int()

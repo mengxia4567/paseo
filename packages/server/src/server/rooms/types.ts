@@ -4,6 +4,7 @@ import type {
   RoomMessageAuthor,
   RoomPauseState,
   RoomSummary,
+  RoomSystemEvent,
 } from "@getpaseo/protocol/rooms/types";
 import type {
   AgentPromptSource,
@@ -21,6 +22,7 @@ export interface RoomRecord {
   humanSeenSeq: number;
   createdAt: string;
   updatedAt: string;
+  revision: number;
 }
 
 export interface RoomMemberRecord {
@@ -40,6 +42,7 @@ export interface RoomMessageRecord {
   text: string;
   createdAt: string;
   humanMentioned: boolean;
+  systemEvent?: RoomSystemEvent;
 }
 
 export interface RoomDeliveryProvenance {
@@ -60,6 +63,8 @@ export interface RoomDeliveryRecord {
   error: string | null;
   createdAt: string;
   updatedAt: string;
+  attempt: number;
+  nextRetryAt: string | null;
 }
 
 export type RoomPoster =
@@ -77,6 +82,7 @@ export interface RoomUnreadBatch {
   room: RoomRecord;
   member: RoomMemberRecord;
   messages: RoomMessage[];
+  hasMore: boolean;
 }
 
 export interface RoomPostResult {
@@ -103,6 +109,7 @@ export interface RoomPauseChangeResult {
 export interface RoomDeleteResult {
   roomId: string;
   pendingDeliveries: Array<{ agentId: string; deliveryId: string }>;
+  memberAgentIds: string[];
 }
 
 export interface AgentRoomRemovalResult {

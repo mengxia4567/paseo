@@ -3862,6 +3862,10 @@ export class VoiceAssistantWebSocketServer {
         pluginAuthentication: true,
         // COMPAT(rooms): added in v0.23.0, keep optional while older daemons remain supported.
         rooms: true,
+        // COMPAT(roomsPagination): cursor-paginated room lists and earlierCount.
+        roomsPagination: true,
+        // COMPAT(roomsScopedEvents): scoped room RPC checks and pre-subscription event filtering.
+        roomsScopedEvents: true,
         ownedSubscriptions: true,
         providerOptionControls: true,
         entityMetadata: true,

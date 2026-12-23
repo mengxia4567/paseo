@@ -32,6 +32,7 @@ import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import { ProjectIconStore } from "../utils/project-custom-icon.js";
 import type { UsageReportEntry, WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
+import type { RoomSummary } from "@getpaseo/protocol/rooms/types";
 import {
   decodeFileTransferFrame,
   encodeFileTransferFrame,
@@ -343,6 +344,8 @@ interface SessionForTestBaseOptions {
   sendToSource?: SessionOptions["onMessageToSource"];
   clientId?: string;
   permissions?: readonly DaemonPermission[];
+  scope?: SessionOptions["scope"];
+  rooms?: SessionOptions["rooms"];
   github?: Partial<ForgeService & GitHubService>;
   checkoutDiffManager?: { scheduleRefreshForCwd: ReturnType<typeof vi.fn> };
   workspaceGitService?: {
@@ -528,6 +531,8 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
     daemonVersion: options.daemonVersion,
     daemonRuntimeConfig: options.daemonRuntimeConfig,
     permissions: options.permissions ?? OWNER_PERMISSIONS,
+    scope: options.scope,
+    rooms: options.rooms,
     getPluginRpcCaller: () => ({
       account: {
         id: "owner",
@@ -6422,6 +6427,124 @@ describe("agent config setters", () => {
       },
     });
   });
+});
+
+test("filters room events before subscription delivery and hides out-of-scope room existence", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  const now = "2026-12-22T08:00:00.000Z";
+  const summary = (id: string, agentIds: string[]): RoomSummary => ({
+    id,
+    name: `Room ${id}`,
+    purpose: null,
+    paused: "none",
+    members: agentIds.map((agentId) => ({
+      agentId,
+      handle: agentId,
+      title: agentId,
+      joinedAt: now,
+    })),
+    unreadMentionCount: 0,
+    lastMessage: null,
+    createdAt: now,
+    updatedAt: now,
+    revision: 1,
+  });
+  const inRoom = summary("in", ["a"]);
+  const mixedRoom = summary("mixed", ["a", "c"]);
+  const roomMembers = new Map<string, string[]>([
+    ["in", ["a"]],
+    ["mixed", ["a", "c"]],
+  ]);
+  const rooms = {
+    listRoomMemberIds: (roomId: string) => roomMembers.get(roomId) ?? null,
+    listRoomsPage: vi.fn(() => ({ rooms: [inRoom, mixedRoom], nextCursor: null })),
+  } as unknown as SessionOptions["rooms"];
+  const agents = new Map([
+    ["a", { id: "a", workspaceId: "ws-in", cwd: "/repo/in/a" }],
+    ["c", { id: "c", workspaceId: "ws-out", cwd: "/repo/out/c" }],
+  ]);
+  const session = createSessionForTest({
+    messages,
+    permissions: ["workspace.read", "workspace.write", "workspace.manage"],
+    scope: { workspaceIds: ["ws-in"] },
+    rooms,
+    workspaceRegistry: {
+      get: vi.fn(),
+      listActive: async () => [],
+      list: async () => [],
+      listAll: async () => [],
+    } as unknown as SessionOptions["workspaceRegistry"],
+    agentManager: {
+      getAgent: (agentId: string) => agents.get(agentId) ?? null,
+    },
+  });
+  try {
+    await session.handleMessage({
+      type: "session.events.set_subscription.request",
+      requestId: "subscribe-rooms",
+      events: ["room.updated", "room.message", "room.deleted"],
+      notifications: true,
+    });
+    messages.length = 0;
+
+    session.publish({ type: "room.updated", payload: { room: inRoom } });
+    session.publish({ type: "room.updated", payload: { room: mixedRoom } });
+    session.publish({
+      type: "room.message",
+      payload: {
+        roomId: "mixed",
+        room: mixedRoom,
+        message: {
+          id: "msg-mixed",
+          roomId: "mixed",
+          seq: 1,
+          author: { kind: "human" },
+          text: "out of scope",
+          createdAt: now,
+        },
+      },
+    });
+    session.publish({
+      type: "room.deleted",
+      payload: { roomId: "mixed", memberAgentIds: ["a", "c"] },
+    });
+    expect(messages.filter((message) => message.type === "room.updated")).toEqual([
+      { type: "room.updated", payload: { room: inRoom } },
+    ]);
+    expect(messages.some((message) => message.type === "room.message")).toBe(false);
+    expect(messages.some((message) => message.type === "room.deleted")).toBe(false);
+
+    messages.length = 0;
+    await session.handleMessage({
+      type: "room.list.request",
+      requestId: "list-scoped",
+    });
+    const list = messages.find((message) => message.type === "room.list.response");
+    expect(list).toMatchObject({
+      type: "room.list.response",
+      payload: {
+        rooms: [inRoom],
+        error: null,
+      },
+    });
+
+    messages.length = 0;
+    await session.handleMessage({
+      type: "room.inspect.request",
+      requestId: "inspect-mixed",
+      roomId: "mixed",
+    });
+    expect(messages.find((message) => message.type === "room.inspect.response")).toMatchObject({
+      type: "room.inspect.response",
+      payload: {
+        room: null,
+        error: "Room not found: mixed",
+        errorCode: "room_not_found",
+      },
+    });
+  } finally {
+    await session.cleanup();
+  }
 });
 
 test("provider snapshots preserve versionless visibility while capabilities update independently", async () => {

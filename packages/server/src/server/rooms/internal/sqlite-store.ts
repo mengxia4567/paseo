@@ -1,14 +1,22 @@
-import type { RoomMember, RoomMessage, RoomSummary } from "@getpaseo/protocol/rooms/types";
+import type {
+  RoomMember,
+  RoomMessage,
+  RoomSummary,
+  RoomSystemEvent,
+} from "@getpaseo/protocol/rooms/types";
 import type { DaemonDatabase, ReadSql, WriteSql } from "../../database/index.js";
 import { RoomError } from "../errors.js";
 import { generateRoomHandle, normalizeRoomHandleKey } from "../handles.js";
 import type {
   AddRoomMemberStoreInput,
+  ListRoomsStoreInput,
   MarkRoomDeliveryDeliveredInput,
   MarkRoomDeliveryFailedInput,
   PostRoomMessageStoreInput,
   RemoveAgentFromRoomsStoreInput,
   RemoveRoomMemberStoreInput,
+  RoomListPage,
+  RoomMessagesAfter,
   RoomStore,
   SaveRoomDeliveryInput,
   SetRoomPausedStoreInput,
@@ -27,18 +35,25 @@ import type {
 } from "../types.js";
 
 const ROOM_COLUMNS =
-  "id, name_json, purpose_json, paused, next_seq, human_seen_seq, created_at, updated_at";
+  "id, name_json, purpose_json, paused, next_seq, human_seen_seq, created_at, updated_at, revision";
 const MEMBER_COLUMNS =
   "room_id, agent_id, position, handle_json, handle_key, title_json, joined_at, read_cursor";
 const MESSAGE_COLUMNS =
   "id, room_id, seq, author_kind, author_agent_id, author_handle_json, author_title_json, " +
-  "text_json, human_mentioned, created_at";
+  "text_json, human_mentioned, system_event_json, created_at";
 const DELIVERY_COLUMNS =
   "room_id, agent_id, delivery_id_json, from_seq, through_seq, status, provenance_json, " +
-  "error_json, created_at, updated_at";
+  "error_json, created_at, updated_at, attempt, next_retry_at";
 const MEMBER_COLUMNS_PREFIXED = MEMBER_COLUMNS.replace(/(^|, )([a-z_]+)/g, "$1m.$2");
 const MESSAGE_COLUMNS_PREFIXED = MESSAGE_COLUMNS.replace(/(^|, )([a-z_]+)/g, "$1m.$2");
 const DELIVERY_COLUMNS_PREFIXED = DELIVERY_COLUMNS.replace(/(^|, )([a-z_]+)/g, "$1d.$2");
+
+export const ROOM_LATEST_NON_SYSTEM_MESSAGE_SQL =
+  `SELECT ${MESSAGE_COLUMNS} FROM room_messages ` +
+  "WHERE room_id = ? AND author_kind IN ('human', 'agent') ORDER BY seq DESC LIMIT 1";
+export const ROOM_LATEST_SYSTEM_MESSAGE_SQL =
+  `SELECT ${MESSAGE_COLUMNS} FROM room_messages ` +
+  "WHERE room_id = ? AND author_kind = 'system' ORDER BY seq DESC LIMIT 1";
 
 interface RoomRow {
   id: string;
@@ -49,6 +64,7 @@ interface RoomRow {
   human_seen_seq: number;
   created_at: string;
   updated_at: string;
+  revision: number;
 }
 
 interface MemberRow {
@@ -72,6 +88,7 @@ interface MessageRow {
   author_title_json: string | null;
   text_json: string;
   human_mentioned: number;
+  system_event_json: string | null;
   created_at: string;
 }
 
@@ -86,6 +103,8 @@ interface DeliveryRow {
   error_json: string | null;
   created_at: string;
   updated_at: string;
+  attempt: number;
+  next_retry_at: string | null;
 }
 
 function encode(value: string): string {
@@ -94,6 +113,10 @@ function encode(value: string): string {
 
 function decode(value: string): string {
   return JSON.parse(value) as string;
+}
+
+function decodeSystemEvent(value: string | null): RoomSystemEvent | undefined {
+  return value === null ? undefined : (JSON.parse(value) as RoomSystemEvent);
 }
 
 function rowToRoom(row: RoomRow): RoomRecord {
@@ -106,6 +129,7 @@ function rowToRoom(row: RoomRow): RoomRecord {
     humanSeenSeq: row.human_seen_seq,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    revision: row.revision,
   };
 }
 
@@ -121,6 +145,7 @@ function rowToMember(row: MemberRow): RoomMemberRecord {
 }
 
 function rowToMessage(row: MessageRow): RoomMessageRecord {
+  const systemEvent = decodeSystemEvent(row.system_event_json);
   if (row.author_kind === "human") {
     return {
       id: row.id,
@@ -130,6 +155,7 @@ function rowToMessage(row: MessageRow): RoomMessageRecord {
       text: decode(row.text_json),
       createdAt: row.created_at,
       humanMentioned: row.human_mentioned === 1,
+      ...(systemEvent ? { systemEvent } : {}),
     };
   }
   if (row.author_kind === "system") {
@@ -141,6 +167,7 @@ function rowToMessage(row: MessageRow): RoomMessageRecord {
       text: decode(row.text_json),
       createdAt: row.created_at,
       humanMentioned: false,
+      ...(systemEvent ? { systemEvent } : {}),
     };
   }
   if (
@@ -163,6 +190,7 @@ function rowToMessage(row: MessageRow): RoomMessageRecord {
     text: decode(row.text_json),
     createdAt: row.created_at,
     humanMentioned: row.human_mentioned === 1,
+    ...(systemEvent ? { systemEvent } : {}),
   };
 }
 
@@ -174,6 +202,7 @@ function storedMessageToProtocol(record: RoomMessageRecord): RoomMessage {
     author: record.author,
     text: record.text,
     createdAt: record.createdAt,
+    ...(record.systemEvent ? { systemEvent: record.systemEvent } : {}),
   };
 }
 
@@ -198,6 +227,8 @@ function rowToDelivery(row: DeliveryRow): RoomDeliveryRecord {
     error: row.error_json === null ? null : decode(row.error_json),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    attempt: row.attempt,
+    nextRetryAt: row.next_retry_at,
   };
 }
 
@@ -217,12 +248,10 @@ function readMembers(sql: ReadSql, roomId: string): RoomMemberRecord[] {
 }
 
 function readLastMessage(sql: ReadSql, roomId: string): RoomMessageRecord | null {
-  const row = sql.get<MessageRow>(
-    `SELECT ${MESSAGE_COLUMNS} FROM room_messages WHERE room_id = ? ` +
-      "ORDER BY CASE WHEN author_kind = 'system' THEN 1 ELSE 0 END ASC, seq DESC LIMIT 1",
-    roomId,
-  );
-  return row ? rowToMessage(row) : null;
+  const nonSystem = sql.get<MessageRow>(ROOM_LATEST_NON_SYSTEM_MESSAGE_SQL, roomId);
+  if (nonSystem) return rowToMessage(nonSystem);
+  const system = sql.get<MessageRow>(ROOM_LATEST_SYSTEM_MESSAGE_SQL, roomId);
+  return system ? rowToMessage(system) : null;
 }
 
 function readUnreadMentionCount(sql: ReadSql, row: RoomRow): number {
@@ -247,12 +276,144 @@ function readSummary(sql: ReadSql, roomRow: RoomRow): RoomSummary {
     lastMessage: last ? storedMessageToProtocol(last) : null,
     createdAt: roomRow.created_at,
     updatedAt: roomRow.updated_at,
+    revision: roomRow.revision,
   };
 }
 
 function readSummaryForId(sql: ReadSql, roomId: string): RoomSummary | null {
   const row = readRoomRow(sql, roomId);
   return row ? readSummary(sql, row) : null;
+}
+
+function readSummariesBatch(sql: ReadSql, roomRows: readonly RoomRow[]): RoomSummary[] {
+  if (roomRows.length === 0) return [];
+  const ids = roomRows.map((row) => row.id);
+  const idsJson = JSON.stringify(ids);
+  const membersByRoom = new Map<string, MemberRow[]>();
+  const mentionCounts = new Map<string, number>();
+  const lastByRoom = new Map<string, MessageRow>();
+
+  for (const row of sql.all<MemberRow>(
+    `SELECT ${MEMBER_COLUMNS} FROM room_members ` +
+      "WHERE room_id IN (SELECT value FROM json_each(?)) ORDER BY room_id ASC, position ASC",
+    idsJson,
+  )) {
+    const members = membersByRoom.get(row.room_id) ?? [];
+    members.push(row);
+    membersByRoom.set(row.room_id, members);
+  }
+  for (const row of sql.all<{ room_id: string; count: number }>(
+    "SELECT m.room_id AS room_id, COUNT(*) AS count FROM room_messages m " +
+      "JOIN rooms r ON r.id = m.room_id " +
+      "WHERE m.room_id IN (SELECT value FROM json_each(?)) " +
+      "AND m.human_mentioned = 1 AND m.seq > r.human_seen_seq GROUP BY m.room_id",
+    idsJson,
+  )) {
+    mentionCounts.set(row.room_id, row.count);
+  }
+  for (const row of sql.all<MessageRow>(
+    `SELECT ${MESSAGE_COLUMNS_PREFIXED} FROM room_messages m ` +
+      "WHERE m.room_id IN (SELECT value FROM json_each(?)) " +
+      "AND m.author_kind IN ('human', 'agent') AND m.seq = (" +
+      "SELECT MAX(m2.seq) FROM room_messages m2 WHERE m2.room_id = m.room_id " +
+      "AND m2.author_kind IN ('human', 'agent'))",
+    idsJson,
+  )) {
+    lastByRoom.set(row.room_id, row);
+  }
+
+  const missingSystemIds = roomRows.filter((row) => !lastByRoom.has(row.id)).map((row) => row.id);
+  if (missingSystemIds.length > 0) {
+    for (const row of sql.all<MessageRow>(
+      `SELECT ${MESSAGE_COLUMNS_PREFIXED} FROM room_messages m ` +
+        "WHERE m.room_id IN (SELECT value FROM json_each(?)) " +
+        "AND m.author_kind = 'system' AND m.seq = (" +
+        "SELECT MAX(m2.seq) FROM room_messages m2 WHERE m2.room_id = m.room_id " +
+        "AND m2.author_kind = 'system')",
+      JSON.stringify(missingSystemIds),
+    )) {
+      lastByRoom.set(row.room_id, row);
+    }
+  }
+
+  return roomRows.map((row) => {
+    const last = lastByRoom.get(row.id);
+    return {
+      id: row.id,
+      name: decode(row.name_json),
+      purpose: row.purpose_json === null ? null : decode(row.purpose_json),
+      paused: row.paused,
+      members: (membersByRoom.get(row.id) ?? []).map((member) =>
+        memberToProtocol(rowToMember(member)),
+      ),
+      unreadMentionCount: mentionCounts.get(row.id) ?? 0,
+      lastMessage: last ? storedMessageToProtocol(rowToMessage(last)) : null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      revision: row.revision,
+    };
+  });
+}
+
+interface RoomListCursor {
+  updatedAt: string;
+  createdAt: string;
+  id: string;
+}
+
+function encodeRoomListCursor(row: RoomRow): string {
+  return `v1:${Buffer.from(
+    JSON.stringify({ u: row.updated_at, c: row.created_at, i: row.id }),
+  ).toString("base64url")}`;
+}
+
+function decodeRoomListCursor(cursor: string): RoomListCursor {
+  if (!cursor.startsWith("v1:")) {
+    throw new RoomError("invalid_input", "Invalid room list cursor");
+  }
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(cursor.slice(3), "base64url").toString("utf8"),
+    ) as Partial<{ u: unknown; c: unknown; i: unknown }>;
+    if (
+      typeof parsed.u !== "string" ||
+      typeof parsed.c !== "string" ||
+      typeof parsed.i !== "string" ||
+      parsed.u.length === 0 ||
+      parsed.c.length === 0 ||
+      parsed.i.length === 0
+    ) {
+      throw new Error("invalid cursor fields");
+    }
+    return { updatedAt: parsed.u, createdAt: parsed.c, id: parsed.i };
+  } catch {
+    throw new RoomError("invalid_input", "Invalid room list cursor");
+  }
+}
+
+function readRoomListPage(sql: ReadSql, input: ListRoomsStoreInput): RoomListPage {
+  const cursor = input.cursor === undefined ? null : decodeRoomListCursor(input.cursor);
+  const where = cursor
+    ? "WHERE updated_at < ? OR (" +
+      "updated_at = ? AND (created_at < ? OR (created_at = ? AND id > ?)))"
+    : "";
+  const params: Array<string | number> = cursor
+    ? [cursor.updatedAt, cursor.updatedAt, cursor.createdAt, cursor.createdAt, cursor.id]
+    : [];
+  if (input.limit !== undefined) params.push(input.limit + 1);
+  const rows = sql.all<RoomRow>(
+    `SELECT ${ROOM_COLUMNS} FROM rooms ${where} ` +
+      "ORDER BY updated_at DESC, created_at DESC, id ASC" +
+      (input.limit === undefined ? "" : " LIMIT ?"),
+    ...params,
+  );
+  let nextCursor: string | null = null;
+  if (input.limit !== undefined && rows.length > input.limit) {
+    rows.pop();
+    const last = rows.at(-1);
+    if (last) nextCursor = encodeRoomListCursor(last);
+  }
+  return { rooms: readSummariesBatch(sql, rows), nextCursor };
 }
 
 function nextPosition(sql: ReadSql, roomId: string): number {
@@ -275,12 +436,13 @@ function insertMessage(
       | { kind: "system" };
     text: string;
     humanMentioned?: boolean;
+    systemEvent?: RoomSystemEvent;
     createdAt: string;
   },
 ): void {
   const agent = input.author.kind === "agent" ? input.author : null;
   sql.run(
-    `INSERT INTO room_messages (${MESSAGE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO room_messages (${MESSAGE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     input.id,
     input.roomId,
     input.seq,
@@ -290,13 +452,21 @@ function insertMessage(
     agent ? encode(agent.title) : null,
     encode(input.text),
     input.humanMentioned ? 1 : 0,
+    input.systemEvent ? JSON.stringify(input.systemEvent) : null,
     input.createdAt,
   );
 }
 
 function insertSystemMessage(
   sql: WriteSql,
-  input: { id: string; roomId: string; seq: number; text: string; createdAt: string },
+  input: {
+    id: string;
+    roomId: string;
+    seq: number;
+    text: string;
+    systemEvent: RoomSystemEvent;
+    createdAt: string;
+  },
 ): RoomMessageRecord {
   insertMessage(sql, {
     id: input.id,
@@ -304,6 +474,7 @@ function insertSystemMessage(
     seq: input.seq,
     author: { kind: "system" },
     text: input.text,
+    systemEvent: input.systemEvent,
     createdAt: input.createdAt,
   });
   return {
@@ -314,6 +485,7 @@ function insertSystemMessage(
     text: input.text,
     createdAt: input.createdAt,
     humanMentioned: false,
+    systemEvent: input.systemEvent,
   };
 }
 
@@ -321,7 +493,7 @@ function readMessagePage(
   sql: ReadSql,
   roomId: string,
   input: { beforeSeq?: number; limit?: number },
-): { messages: RoomMessage[]; hasEarlierMessages: boolean } {
+): { messages: RoomMessage[]; hasEarlierMessages: boolean; earlierCount: number } {
   const where = input.beforeSeq === undefined ? "room_id = ?" : "room_id = ? AND seq < ?";
   const params: Array<string | number> = [roomId];
   if (input.beforeSeq !== undefined) params.push(input.beforeSeq);
@@ -341,19 +513,41 @@ function readMessagePage(
           .toReversed();
 
   const earliest = rows[0]?.seq;
-  const hasEarlierMessages =
-    earliest === undefined
-      ? false
-      : Boolean(
-          sql.get<{ present: number }>(
-            "SELECT 1 AS present FROM room_messages WHERE room_id = ? AND seq < ? LIMIT 1",
-            roomId,
-            earliest,
-          ),
-        );
+  const earlierCount = earliest === undefined ? 0 : earliest - 1;
   return {
     messages: rows.map((row) => storedMessageToProtocol(rowToMessage(row))),
-    hasEarlierMessages,
+    hasEarlierMessages: earlierCount > 0,
+    earlierCount,
+  };
+}
+
+function readRoomMessagesAfter(
+  sql: ReadSql,
+  roomId: string,
+  afterSeq: number,
+  limit?: number,
+): RoomMessagesAfter | null {
+  if (!readRoomRow(sql, roomId)) return null;
+  const rows =
+    limit === undefined
+      ? sql.all<MessageRow>(
+          `SELECT ${MESSAGE_COLUMNS} FROM room_messages ` +
+            "WHERE room_id = ? AND seq > ? ORDER BY seq ASC",
+          roomId,
+          afterSeq,
+        )
+      : sql.all<MessageRow>(
+          `SELECT ${MESSAGE_COLUMNS} FROM room_messages ` +
+            "WHERE room_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
+          roomId,
+          afterSeq,
+          limit + 1,
+        );
+  const hasMore = limit !== undefined && rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  return {
+    messages: page.map((row) => storedMessageToProtocol(rowToMessage(row))),
+    hasMore,
   };
 }
 
@@ -362,8 +556,10 @@ function insertRoomWakes(
   roomId: string,
   seq: number,
   agentIds: readonly string[],
+  excludeAgentId?: string,
 ): void {
   for (const agentId of new Set(agentIds)) {
+    if (agentId === excludeAgentId) continue;
     const member = sql.get<{ present: number }>(
       "SELECT 1 AS present FROM room_members WHERE room_id = ? AND agent_id = ?",
       roomId,
@@ -414,7 +610,7 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
 
         sql.run(
           "INSERT INTO rooms (id, name_json, purpose_json, paused, next_seq, human_seen_seq, " +
-            "created_at, updated_at) VALUES (?, ?, ?, 'none', 2, 0, ?, ?)",
+            "created_at, updated_at, revision) VALUES (?, ?, ?, 'none', 2, 0, ?, ?, 1)",
           input.id,
           encode(input.name),
           input.purpose === null ? null : encode(input.purpose),
@@ -452,6 +648,12 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
           roomId: input.id,
           seq: 1,
           text,
+          systemEvent: {
+            code: "room_created",
+            ...(handles.length > 0
+              ? { params: { handles: handles.map((handle) => `@${handle}`).join(", ") } }
+              : {}),
+          },
           createdAt: input.createdAt,
         });
         const room = readRoomRow(sql, input.id);
@@ -462,6 +664,7 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
             ...summary,
             messages: [storedMessageToProtocol(message)],
             hasEarlierMessages: false,
+            earlierCount: 0,
           },
           message: storedMessageToProtocol(message),
         };
@@ -469,13 +672,11 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
     },
 
     listRooms() {
-      return database.read((sql) =>
-        sql
-          .all<RoomRow>(
-            `SELECT ${ROOM_COLUMNS} FROM rooms ORDER BY updated_at DESC, created_at DESC, id ASC`,
-          )
-          .map((row) => readSummary(sql, row)),
-      );
+      return database.read((sql) => readRoomListPage(sql, {}).rooms);
+    },
+
+    listRoomsPage(input) {
+      return database.read((sql) => readRoomListPage(sql, input));
     },
 
     inspectRoom(input) {
@@ -486,6 +687,12 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
         const page = readMessagePage(sql, input.roomId, input);
         return { ...summary, ...page };
       });
+    },
+
+    readMessagesAfter(input) {
+      return database.read((sql) =>
+        readRoomMessagesAfter(sql, input.roomId, input.afterSeq, input.limit),
+      );
     },
 
     getRoom(roomId) {
@@ -501,6 +708,18 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
 
     listMembers(roomId) {
       return database.read((sql) => (readRoomRow(sql, roomId) ? readMembers(sql, roomId) : null));
+    },
+
+    listRoomIdsForAgent(agentId) {
+      return database.read((sql) =>
+        sql
+          .all<{ room_id: string }>(
+            "SELECT room_id FROM room_members WHERE agent_id = ? " +
+              "ORDER BY joined_at ASC, room_id ASC",
+            agentId,
+          )
+          .map((row) => row.room_id),
+      );
     },
 
     getMember(roomId, agentId) {
@@ -542,7 +761,7 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
 
         const seq = roomRow.next_seq;
         sql.run(
-          "UPDATE rooms SET next_seq = ?, updated_at = ? WHERE id = ?",
+          "UPDATE rooms SET next_seq = ?, updated_at = ?, revision = revision + 1 WHERE id = ?",
           seq + 1,
           input.createdAt,
           input.roomId,
@@ -558,14 +777,21 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
         });
         if (input.clientMessageId !== undefined) {
           sql.run(
-            "INSERT INTO room_post_idempotency (room_id, client_message_id_json, message_id) " +
-              "VALUES (?, ?, ?)",
+            "INSERT INTO room_post_idempotency " +
+              "(room_id, client_message_id_json, message_id, created_at) VALUES (?, ?, ?, ?)",
             input.roomId,
             encode(input.clientMessageId),
             input.messageId,
+            input.createdAt,
           );
         }
-        insertRoomWakes(sql, input.roomId, seq, input.targetAgentIds);
+        insertRoomWakes(
+          sql,
+          input.roomId,
+          seq,
+          input.targetAgentIds,
+          input.author.kind === "agent" ? input.author.agentId : undefined,
+        );
 
         const updatedRoom = readRoomRow(sql, input.roomId);
         if (!updatedRoom) throw new Error(`Room ${input.roomId} disappeared after message insert`);
@@ -625,10 +851,14 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
           roomId: input.roomId,
           seq,
           text: `@${handle} joined the room.`,
+          systemEvent: {
+            code: "member_joined",
+            params: { handle, agentId: input.agentId },
+          },
           createdAt: input.createdAt,
         });
         sql.run(
-          "UPDATE rooms SET next_seq = ?, updated_at = ? WHERE id = ?",
+          "UPDATE rooms SET next_seq = ?, updated_at = ?, revision = revision + 1 WHERE id = ?",
           seq + 1,
           input.createdAt,
           input.roomId,
@@ -676,10 +906,14 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
           roomId: input.roomId,
           seq,
           text: `@${handle} left the room.`,
+          systemEvent: {
+            code: "member_left",
+            params: { handle, agentId: input.agentId },
+          },
           createdAt: input.createdAt,
         });
         sql.run(
-          "UPDATE rooms SET next_seq = ?, updated_at = ? WHERE id = ?",
+          "UPDATE rooms SET next_seq = ?, updated_at = ?, revision = revision + 1 WHERE id = ?",
           seq + 1,
           input.createdAt,
           input.roomId,
@@ -715,10 +949,12 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
           roomId: input.roomId,
           seq,
           text: input.paused ? "Room paused." : "Room resumed.",
+          systemEvent: { code: input.paused ? "room_paused" : "room_resumed" },
           createdAt: input.createdAt,
         });
         sql.run(
-          "UPDATE rooms SET paused = ?, next_seq = ?, updated_at = ? WHERE id = ?",
+          "UPDATE rooms SET paused = ?, next_seq = ?, updated_at = ?, " +
+            "revision = revision + 1 WHERE id = ?",
           input.paused ? "manual" : "none",
           seq + 1,
           input.createdAt,
@@ -742,7 +978,13 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
         const latestSeq = roomRow.next_seq - 1;
         const requested = input.seq ?? latestSeq;
         const nextSeen = Math.max(roomRow.human_seen_seq, Math.min(requested, latestSeq));
-        sql.run("UPDATE rooms SET human_seen_seq = ? WHERE id = ?", nextSeen, input.roomId);
+        if (nextSeen !== roomRow.human_seen_seq) {
+          sql.run(
+            "UPDATE rooms SET human_seen_seq = ?, revision = revision + 1 WHERE id = ?",
+            nextSeen,
+            input.roomId,
+          );
+        }
         return readSummaryForId(sql, input.roomId);
       });
     },
@@ -752,12 +994,18 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
         const roomRow = readRoomRow(sql, roomId);
         if (!roomRow) return null;
         const pendingDeliveries = readPendingDeliveries(sql, roomId);
+        const memberAgentIds = sql
+          .all<{ agent_id: string }>(
+            "SELECT agent_id FROM room_members WHERE room_id = ? ORDER BY position ASC",
+            roomId,
+          )
+          .map((row) => row.agent_id);
         sql.run("DELETE FROM rooms WHERE id = ?", roomId);
-        return { roomId, pendingDeliveries };
+        return { roomId, pendingDeliveries, memberAgentIds };
       });
     },
 
-    listUnreadMessages(roomId, agentId): RoomUnreadBatch | null {
+    listUnreadMessages(roomId, agentId, limit): RoomUnreadBatch | null {
       return database.read((sql) => {
         const roomRow = readRoomRow(sql, roomId);
         if (!roomRow) return null;
@@ -767,40 +1015,46 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
           agentId,
         );
         if (!memberRow) return null;
-        const rows = sql.all<MessageRow>(
-          `SELECT ${MESSAGE_COLUMNS} FROM room_messages ` +
-            "WHERE room_id = ? AND seq > ? AND author_kind IN ('human', 'agent') ORDER BY seq ASC",
-          roomId,
-          memberRow.read_cursor,
-        );
+        const rows =
+          limit === undefined
+            ? sql.all<MessageRow>(
+                `SELECT ${MESSAGE_COLUMNS} FROM room_messages ` +
+                  "WHERE room_id = ? AND seq > ? AND author_kind IN ('human', 'agent') " +
+                  "ORDER BY seq ASC",
+                roomId,
+                memberRow.read_cursor,
+              )
+            : sql.all<MessageRow>(
+                `SELECT ${MESSAGE_COLUMNS} FROM room_messages ` +
+                  "WHERE room_id = ? AND seq > ? AND author_kind IN ('human', 'agent') " +
+                  "ORDER BY seq ASC LIMIT ?",
+                roomId,
+                memberRow.read_cursor,
+                limit + 1,
+              );
+        const hasMore = limit !== undefined && rows.length > limit;
+        const page = hasMore ? rows.slice(0, limit) : rows;
         return {
           room: rowToRoom(roomRow),
           member: rowToMember(memberRow),
-          messages: rows.map((row) => storedMessageToProtocol(rowToMessage(row))),
+          messages: page.map((row) => storedMessageToProtocol(rowToMessage(row))),
+          hasMore,
         };
       });
     },
 
     markUnreadMembersForWake(roomId) {
-      return database.write((sql) => {
-        const members = sql.all<{ agent_id: string; latest_seq: number }>(
-          "SELECT m.agent_id, MAX(msg.seq) AS latest_seq FROM room_members m " +
-            "JOIN room_messages msg ON msg.room_id = m.room_id " +
-            "WHERE m.room_id = ? AND msg.seq > m.read_cursor " +
-            "AND msg.author_kind IN ('human', 'agent') " +
-            "GROUP BY m.agent_id ORDER BY m.position ASC",
-          roomId,
-        );
-        for (const member of members) {
-          sql.run(
-            "INSERT OR IGNORE INTO room_member_wakes (room_id, agent_id, seq) VALUES (?, ?, ?)",
+      return database.read((sql) =>
+        sql
+          .all<{ agent_id: string }>(
+            "SELECT m.agent_id FROM room_members m " +
+              "JOIN room_member_wakes w ON w.room_id = m.room_id AND w.agent_id = m.agent_id " +
+              "WHERE m.room_id = ? AND w.seq > m.read_cursor " +
+              "GROUP BY m.agent_id, m.position ORDER BY m.position ASC",
             roomId,
-            member.agent_id,
-            member.latest_seq,
-          );
-        }
-        return members.map((member) => member.agent_id);
-      });
+          )
+          .map((member) => member.agent_id),
+      );
     },
 
     getWakeMessage(roomId, agentId, afterSeq, throughSeq) {
@@ -834,6 +1088,19 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
       });
     },
 
+    getDelivery(roomId, agentId, deliveryId) {
+      return database.read((sql) => {
+        const row = sql.get<DeliveryRow>(
+          `SELECT ${DELIVERY_COLUMNS} FROM room_deliveries ` +
+            "WHERE room_id = ? AND agent_id = ? AND delivery_id_json = ?",
+          roomId,
+          agentId,
+          encode(deliveryId),
+        );
+        return row ? rowToDelivery(row) : null;
+      });
+    },
+
     listPendingDeliveries(roomId) {
       return database.read((sql) => readPendingDeliveries(sql, roomId));
     },
@@ -841,7 +1108,8 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
     markPendingDeliveriesPaused(roomId, updatedAt) {
       database.write((sql) => {
         sql.run(
-          "UPDATE room_deliveries SET status = 'failed', error_json = ?, updated_at = ? " +
+          "UPDATE room_deliveries SET status = 'failed', error_json = ?, updated_at = ?, " +
+            "next_retry_at = NULL " +
             "WHERE room_id = ? AND status = 'pending'",
           encode("Room paused"),
           updatedAt,
@@ -853,11 +1121,12 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
     saveDelivery(input: SaveRoomDeliveryInput) {
       return database.write((sql) => {
         sql.run(
-          `INSERT INTO room_deliveries (${DELIVERY_COLUMNS}) VALUES (?, ?, ?, ?, ?, 'pending', ?, NULL, ?, ?) ` +
+          `INSERT INTO room_deliveries (${DELIVERY_COLUMNS}) ` +
+            "VALUES (?, ?, ?, ?, ?, 'pending', ?, NULL, ?, ?, 0, NULL) " +
             "ON CONFLICT (room_id, agent_id, delivery_id_json) DO UPDATE SET " +
             "from_seq = excluded.from_seq, through_seq = excluded.through_seq, status = 'pending', " +
             "provenance_json = excluded.provenance_json, error_json = NULL, " +
-            "updated_at = excluded.updated_at",
+            "updated_at = excluded.updated_at, attempt = 0, next_retry_at = NULL",
           input.roomId,
           input.agentId,
           encode(input.deliveryId),
@@ -898,7 +1167,8 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
           };
         }
         sql.run(
-          "UPDATE room_deliveries SET status = 'delivered', error_json = NULL, updated_at = ? " +
+          "UPDATE room_deliveries SET status = 'delivered', error_json = NULL, " +
+            "updated_at = ?, next_retry_at = NULL " +
             "WHERE room_id = ? AND agent_id = ? AND delivery_id_json = ?",
           input.updatedAt,
           input.roomId,
@@ -952,13 +1222,38 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
       });
     },
 
+    markDeliveryAttempted(input) {
+      return database.write((sql) => {
+        sql.run(
+          "UPDATE room_deliveries SET status = 'pending', error_json = NULL, " +
+            "attempt = attempt + 1, next_retry_at = NULL, updated_at = ? " +
+            "WHERE room_id = ? AND agent_id = ? AND delivery_id_json = ?",
+          input.updatedAt,
+          input.roomId,
+          input.agentId,
+          encode(input.deliveryId),
+        );
+        const row = sql.get<DeliveryRow>(
+          `SELECT ${DELIVERY_COLUMNS} FROM room_deliveries ` +
+            "WHERE room_id = ? AND agent_id = ? AND delivery_id_json = ?",
+          input.roomId,
+          input.agentId,
+          encode(input.deliveryId),
+        );
+        return row ? rowToDelivery(row) : null;
+      });
+    },
+
     markDeliveryFailed(input: MarkRoomDeliveryFailedInput): void {
       database.write((sql) => {
         sql.run(
-          "UPDATE room_deliveries SET status = 'failed', error_json = ?, updated_at = ? " +
+          "UPDATE room_deliveries SET status = 'failed', error_json = ?, updated_at = ?, " +
+            "attempt = COALESCE(?, attempt), next_retry_at = ? " +
             "WHERE room_id = ? AND agent_id = ? AND delivery_id_json = ?",
           encode(input.error),
           input.updatedAt,
+          input.attempt ?? null,
+          input.nextRetryAt ?? null,
           input.roomId,
           input.agentId,
           encode(input.deliveryId),
@@ -977,6 +1272,36 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
           )
           .map(rowToDelivery),
       );
+    },
+
+    listDueDeliveries(dueAt) {
+      return database.read((sql) =>
+        sql
+          .all<DeliveryRow>(
+            `SELECT ${DELIVERY_COLUMNS_PREFIXED} FROM room_deliveries d ` +
+              "JOIN room_members m ON m.room_id = d.room_id AND m.agent_id = d.agent_id " +
+              "JOIN rooms r ON r.id = d.room_id " +
+              "WHERE d.status IN ('pending', 'failed') AND m.read_cursor < d.through_seq " +
+              "AND r.paused = 'none' AND (" +
+              "d.status = 'pending' OR (d.next_retry_at IS NOT NULL AND d.next_retry_at <= ?)" +
+              ") ORDER BY d.created_at ASC, d.room_id ASC, d.agent_id ASC",
+            dueAt,
+          )
+          .map(rowToDelivery),
+      );
+    },
+
+    cleanupExpiredMetadata(input) {
+      return database.write((sql) => ({
+        deliveredDeliveries: sql.run(
+          "DELETE FROM room_deliveries WHERE status = 'delivered' AND updated_at < ?",
+          input.deliveredBefore,
+        ).changes,
+        idempotencyRecords: sql.run(
+          "DELETE FROM room_post_idempotency WHERE created_at IS NOT NULL AND created_at < ?",
+          input.idempotencyBefore,
+        ).changes,
+      }));
     },
 
     markMemberRead(input) {
@@ -1040,10 +1365,14 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
             roomId,
             seq,
             text: `@${handle} left the room.`,
+            systemEvent: {
+              code: "member_left",
+              params: { handle, agentId: input.agentId },
+            },
             createdAt: input.createdAt,
           });
           sql.run(
-            "UPDATE rooms SET next_seq = ?, updated_at = ? WHERE id = ?",
+            "UPDATE rooms SET next_seq = ?, updated_at = ?, revision = revision + 1 WHERE id = ?",
             seq + 1,
             input.createdAt,
             roomId,

@@ -29,6 +29,7 @@ export function toScheduleScopeTarget(
 export interface SessionScopeResolver {
   readonly authorization: SessionAuthorization;
   refresh(): Promise<void>;
+  getRoomMemberIds(roomId: string): readonly string[] | null;
   getWorkspace(workspaceId: string): WorkspaceScopeTarget | undefined;
   getAgent(agentId: string): Promise<ScopedLocationTarget | undefined>;
   getAgentSync(agentId: string): ScopedLocationTarget | undefined;
@@ -45,6 +46,10 @@ export interface SessionScopeResolver {
   allowsCwdAndOptionalRelative(cwd: string, relativePath?: string): boolean;
   allowsAgentId(agentId: string): Promise<boolean>;
   allowsAgentIdSync(agentId: string): boolean;
+  allowsRoomMembers(memberAgentIds: readonly string[]): Promise<boolean>;
+  allowsRoomMembersSync(memberAgentIds: readonly string[]): boolean;
+  allowsRoomId(roomId: string): Promise<boolean>;
+  allowsRoomIdSync(roomId: string): boolean;
   allowsTerminalId(terminalId: string): boolean;
   allowsScheduleTarget(target: ScheduleScopeTarget): Promise<boolean>;
   allowsScheduleTargetSync(target: ScheduleScopeTarget): boolean;
@@ -56,6 +61,7 @@ export interface SessionScopeResolverDeps {
   listProjects(): Promise<readonly ProjectScopeTarget[]>;
   listWorkspaces(): Promise<readonly WorkspaceScopeTarget[]>;
   peekWorkspaceSync?(workspaceId: string): WorkspaceScopeTarget | undefined;
+  getRoomMemberIds?(roomId: string): readonly string[] | null;
   getAgent(agentId: string): Promise<ScopedLocationTarget | undefined>;
   getAgentSync(agentId: string): ScopedLocationTarget | undefined;
   getAgentsByHandle(handle: AgentPersistenceHandle): Promise<readonly ScopedLocationTarget[]>;
@@ -88,8 +94,10 @@ function bestMatchByPath<T>(
 export function createSessionScopeResolver(deps: SessionScopeResolverDeps): SessionScopeResolver {
   const projects = new Map<string, ProjectScopeTarget>();
   const workspaces = new Map<string, WorkspaceScopeTarget>();
+  const agentLocations = new Map<string, ScopedLocationTarget>();
   const refresh = async (): Promise<void> => {
     if (!deps.authorization.hasScope()) return;
+    agentLocations.clear();
     const [nextProjects, nextWorkspaces] = await Promise.all([
       deps.listProjects(),
       deps.listWorkspaces(),
@@ -104,6 +112,8 @@ export function createSessionScopeResolver(deps: SessionScopeResolverDeps): Sess
     bestMatchByPath(projects.values(), (project) => project.path, candidatePath);
   const getWorkspace = (workspaceId: string) =>
     workspaces.get(workspaceId) ?? deps.peekWorkspaceSync?.(workspaceId);
+  const getRoomMemberIds = (roomId: string): readonly string[] | null =>
+    deps.getRoomMemberIds?.(roomId) ?? null;
   const getWorkspaceForPath = (candidatePath: string) =>
     bestMatchByPath(workspaces.values(), (workspace) => workspace.cwd, candidatePath);
   const withProjectWorkspaces = (project: ProjectScopeTarget): ProjectScopeTarget => {
@@ -173,13 +183,44 @@ export function createSessionScopeResolver(deps: SessionScopeResolverDeps): Sess
         (target.workspaceId ? getWorkspace(target.workspaceId)?.projectId : undefined) ??
         resolveProjectIdForCwd(target.cwd ?? undefined),
     });
+  const getAgentSync = (agentId: string): ScopedLocationTarget | undefined =>
+    deps.getAgentSync(agentId) ?? agentLocations.get(agentId);
+  const getAgent = async (agentId: string): Promise<ScopedLocationTarget | undefined> => {
+    const location = await deps.getAgent(agentId);
+    if (location) agentLocations.set(agentId, location);
+    else agentLocations.delete(agentId);
+    return location;
+  };
   const allowsAgentId = async (agentId: string): Promise<boolean> => {
-    const agent = await deps.getAgent(agentId);
+    const agent = await getAgent(agentId);
     return agent !== undefined && allowsLocationSync(agent);
   };
   const allowsAgentIdSync = (agentId: string): boolean => {
-    const agent = deps.getAgentSync(agentId);
+    const agent = getAgentSync(agentId);
     return agent !== undefined && allowsLocationSync(agent);
+  };
+  const allowsRoomMembers = async (memberAgentIds: readonly string[]): Promise<boolean> => {
+    if (!deps.authorization.hasScope()) return true;
+    if (memberAgentIds.length === 0) return false;
+    for (const agentId of memberAgentIds) {
+      if (!(await allowsAgentId(agentId))) return false;
+    }
+    return true;
+  };
+  const allowsRoomMembersSync = (memberAgentIds: readonly string[]): boolean => {
+    if (!deps.authorization.hasScope()) return true;
+    if (memberAgentIds.length === 0) return false;
+    return memberAgentIds.every((agentId) => allowsAgentIdSync(agentId));
+  };
+  const allowsRoomId = async (roomId: string): Promise<boolean> => {
+    if (!deps.authorization.hasScope()) return true;
+    const members = getRoomMemberIds(roomId);
+    return members !== null && (await allowsRoomMembers(members));
+  };
+  const allowsRoomIdSync = (roomId: string): boolean => {
+    if (!deps.authorization.hasScope()) return true;
+    const members = getRoomMemberIds(roomId);
+    return members !== null && allowsRoomMembersSync(members);
   };
   const allowsTerminalId = (terminalId: string): boolean => {
     const terminal = deps.getTerminal(terminalId);
@@ -192,9 +233,10 @@ export function createSessionScopeResolver(deps: SessionScopeResolverDeps): Sess
   return {
     authorization: deps.authorization,
     refresh,
+    getRoomMemberIds,
     getWorkspace,
-    getAgent: deps.getAgent,
-    getAgentSync: deps.getAgentSync,
+    getAgent,
+    getAgentSync,
     getAgentsByHandle: deps.getAgentsByHandle,
     listActiveWorkspaceIdsForProject: deps.listActiveWorkspaceIdsForProject,
     getTerminal: deps.getTerminal,
@@ -208,6 +250,10 @@ export function createSessionScopeResolver(deps: SessionScopeResolverDeps): Sess
     allowsCwdAndOptionalRelative,
     allowsAgentId,
     allowsAgentIdSync,
+    allowsRoomMembers,
+    allowsRoomMembersSync,
+    allowsRoomId,
+    allowsRoomIdSync,
     allowsTerminalId,
     allowsScheduleTarget,
     allowsScheduleTargetSync,
@@ -340,6 +386,51 @@ async function checkResumeAgent(
     return deny("Agent persistence handle is outside session scope");
   }
   return ALLOW;
+}
+
+async function roomAgentTargetAllowed(
+  agentId: string,
+  ctx: SessionScopeResolver,
+): Promise<boolean> {
+  const target = await ctx.getAgent(agentId);
+  // Missing agents are left to RoomService so scoped and unscoped sessions return the same error.
+  return target === undefined || ctx.allowsLocationSync(target);
+}
+
+async function checkRoomAccess(
+  msg: InboundOf<
+    | "room.inspect.request"
+    | "room.post.request"
+    | "room.remove_member.request"
+    | "room.set_paused.request"
+    | "room.mark_seen.request"
+    | "room.delete.request"
+  >,
+  ctx: SessionScopeResolver,
+): Promise<ScopeCheckResult> {
+  return (await ctx.allowsRoomId(msg.roomId)) ? ALLOW : deny(`Room not found: ${msg.roomId}`);
+}
+
+async function checkRoomCreate(
+  msg: InboundOf<"room.create.request">,
+  ctx: SessionScopeResolver,
+): Promise<ScopeCheckResult> {
+  for (const agentId of msg.memberAgentIds ?? []) {
+    if (!(await roomAgentTargetAllowed(agentId, ctx))) {
+      return deny(`Agent not found: ${agentId}`);
+    }
+  }
+  return ALLOW;
+}
+
+async function checkRoomAddMember(
+  msg: InboundOf<"room.add_member.request">,
+  ctx: SessionScopeResolver,
+): Promise<ScopeCheckResult> {
+  if (!(await ctx.allowsRoomId(msg.roomId))) return deny(`Room not found: ${msg.roomId}`);
+  return (await roomAgentTargetAllowed(msg.agentId, ctx))
+    ? ALLOW
+    : deny(`Agent not found: ${msg.agentId}`);
 }
 
 type InboundChecker<T extends SessionInboundMessage["type"]> =
@@ -634,14 +725,14 @@ export const INBOUND_SCOPE_CHECKERS: {
   restart_server_request: "unrestricted",
   resume_agent_request: checkResumeAgent,
   "room.list.request": "unrestricted",
-  "room.inspect.request": "unrestricted",
-  "room.create.request": "unrestricted",
-  "room.post.request": "unrestricted",
-  "room.add_member.request": "unrestricted",
-  "room.remove_member.request": "unrestricted",
-  "room.set_paused.request": "unrestricted",
-  "room.mark_seen.request": "unrestricted",
-  "room.delete.request": "unrestricted",
+  "room.inspect.request": checkRoomAccess,
+  "room.create.request": checkRoomCreate,
+  "room.post.request": checkRoomAccess,
+  "room.add_member.request": checkRoomAddMember,
+  "room.remove_member.request": checkRoomAccess,
+  "room.set_paused.request": checkRoomAccess,
+  "room.mark_seen.request": checkRoomAccess,
+  "room.delete.request": checkRoomAccess,
   "schedule/create": checkScheduleMessage,
   "schedule/delete": checkScheduleMessage,
   "schedule/inspect": checkScheduleMessage,
@@ -810,6 +901,20 @@ type OutboundScopePolicy<T extends SessionOutboundMessage["type"]> =
   | "unrestricted"
   | "handled_elsewhere"
   | OutboundFilter<T>;
+
+function allowsRoomMemberRecords(
+  members: readonly { agentId: string }[],
+  ctx: SessionScopeResolver,
+): boolean {
+  return ctx.allowsRoomMembersSync(members.map((member) => member.agentId));
+}
+
+function allowsRoomSummary(
+  room: { members: readonly { agentId: string }[] },
+  ctx: SessionScopeResolver,
+): boolean {
+  return allowsRoomMemberRecords(room.members, ctx);
+}
 
 const OUTBOUND_FILTERS: {
   [T in SessionOutboundMessage["type"]]: OutboundScopePolicy<T>;
@@ -1145,8 +1250,25 @@ const OUTBOUND_FILTERS: {
   "push.unregister.response": "unrestricted",
   read_project_config_response: "unrestricted",
   refresh_providers_snapshot_response: "unrestricted",
-  "room.list.response": "unrestricted",
-  "room.inspect.response": "unrestricted",
+  "room.list.response": (msg, ctx) => ({
+    ...msg,
+    payload: {
+      ...msg.payload,
+      rooms: msg.payload.rooms.filter((room) => allowsRoomSummary(room, ctx)),
+    },
+  }),
+  "room.inspect.response": (msg, ctx) => {
+    if (!msg.payload.room || allowsRoomSummary(msg.payload.room, ctx)) return msg;
+    return {
+      ...msg,
+      payload: {
+        ...msg.payload,
+        room: null,
+        error: `Room not found: ${msg.payload.room.id}`,
+        errorCode: "room_not_found",
+      },
+    };
+  },
   "room.create.response": "unrestricted",
   "room.post.response": "unrestricted",
   "room.add_member.response": "unrestricted",
@@ -1154,11 +1276,18 @@ const OUTBOUND_FILTERS: {
   "room.set_paused.response": "unrestricted",
   "room.mark_seen.response": "unrestricted",
   "room.delete.response": "unrestricted",
-  "room.updated": "unrestricted",
-  "room.message": "unrestricted",
-  "room.members_updated": "unrestricted",
-  "room.mention": "unrestricted",
-  "room.deleted": "unrestricted",
+  "room.updated": (msg, ctx) => (allowsRoomSummary(msg.payload.room, ctx) ? msg : null),
+  "room.message": (msg, ctx) => (allowsRoomSummary(msg.payload.room, ctx) ? msg : null),
+  "room.members_updated": (msg, ctx) => (allowsRoomSummary(msg.payload.room, ctx) ? msg : null),
+  "room.mention": (msg, ctx) => (allowsRoomSummary(msg.payload.room, ctx) ? msg : null),
+  "room.deleted": (msg, ctx) =>
+    msg.payload.memberAgentIds &&
+    allowsRoomMemberRecords(
+      msg.payload.memberAgentIds.map((agentId) => ({ agentId })),
+      ctx,
+    )
+      ? msg
+      : null,
   rpc_error: "unrestricted",
   "schedule/create/response": "unrestricted",
   "schedule/delete/response": "unrestricted",
