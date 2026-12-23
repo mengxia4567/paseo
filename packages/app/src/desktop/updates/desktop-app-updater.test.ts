@@ -114,6 +114,57 @@ describe("desktop app updater — check", () => {
     });
   });
 
+  it("keeps Mac preparation visible and maps a failed Mac build to retryable error state", async () => {
+    const { updater, port } = createUpdater({ now: () => 42 });
+    port.nextCheckResult(
+      buildFakeCheckResult({
+        hasUpdate: false,
+        readyToInstall: false,
+        downloading: false,
+        latestVersion: "0.22.1-mx.8",
+        macStatus: "pending",
+      }),
+    );
+
+    await updater.checkForUpdates({ releaseChannel: "stable" });
+    expect(updater.getSnapshot()).toMatchObject({
+      status: "pending",
+      availableUpdate: { latestVersion: "0.22.1-mx.8", macStatus: "pending" },
+      errorMessage: null,
+    });
+
+    port.nextCheckResult(
+      buildFakeCheckResult({
+        hasUpdate: false,
+        readyToInstall: false,
+        downloading: false,
+        latestVersion: "0.22.1-mx.8",
+        macStatus: "failed",
+      }),
+    );
+    await updater.checkForUpdates({ releaseChannel: "stable" });
+    expect(updater.getSnapshot()).toMatchObject({
+      status: "error",
+      availableUpdate: { latestVersion: "0.22.1-mx.8", macStatus: "failed" },
+      errorMessage: null,
+    });
+
+    port.nextCheckResult(
+      buildFakeCheckResult({
+        hasUpdate: true,
+        readyToInstall: false,
+        downloading: false,
+        latestVersion: "0.22.1-mx.8",
+        macStatus: "ready",
+      }),
+    );
+    await updater.checkForUpdates({ releaseChannel: "stable" });
+    expect(updater.getSnapshot()).toMatchObject({
+      status: "available",
+      availableUpdate: { latestVersion: "0.22.1-mx.8", macStatus: "ready" },
+    });
+  });
+
   it("reports the found update while it is still preparing", async () => {
     const { updater, port } = createUpdater();
     port.nextCheckResult(
@@ -588,6 +639,69 @@ describe("formatStatusText", () => {
         formatLastCheckedAt,
       }),
     ).toBe("Update found: v1.2.3. Downloading... Last checked at time-42.");
+  });
+
+  it("shows Mac preparation and retryable failure states", async () => {
+    expect(
+      formatStatusText({
+        status: "pending",
+        availableUpdate: buildFakeCheckResult({
+          latestVersion: "0.22.1-mx.8",
+          macStatus: "pending",
+        }),
+        installMessage: null,
+        lastCheckedAt: null,
+        formatVersion,
+        formatLastCheckedAt,
+      }),
+    ).toBe(
+      "The Mac update v0.22.1-mx.8 is still being prepared. This check will retry automatically.",
+    );
+    expect(
+      formatStatusText({
+        status: "error",
+        availableUpdate: buildFakeCheckResult({
+          latestVersion: "0.22.1-mx.8",
+          macStatus: "failed",
+        }),
+        installMessage: null,
+        lastCheckedAt: null,
+        formatVersion,
+        formatLastCheckedAt,
+      }),
+    ).toBe("The Mac update v0.22.1-mx.8 could not be prepared. Retry to check again.");
+
+    await i18n.changeLanguage("zh-CN");
+    try {
+      expect(
+        formatStatusText({
+          status: "pending",
+          availableUpdate: buildFakeCheckResult({
+            latestVersion: "0.22.1-mx.8",
+            macStatus: "pending",
+          }),
+          installMessage: null,
+          lastCheckedAt: null,
+          formatVersion,
+          formatLastCheckedAt,
+        }),
+      ).toBe("Mac 更新包 v0.22.1-mx.8 仍在准备中，此检查会自动重试。");
+      expect(
+        formatStatusText({
+          status: "error",
+          availableUpdate: buildFakeCheckResult({
+            latestVersion: "0.22.1-mx.8",
+            macStatus: "failed",
+          }),
+          installMessage: null,
+          lastCheckedAt: null,
+          formatVersion,
+          formatLastCheckedAt,
+        }),
+      ).toBe("Mac 更新包 v0.22.1-mx.8 未能准备好，请重试检查。");
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   it("keeps manual check feedback visible when an update is available", () => {

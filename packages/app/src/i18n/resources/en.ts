@@ -1998,6 +1998,12 @@ export const en = {
         installed: "App update installed. Restart required.",
         failed: "Failed to update app.",
         idle: "Update status has not been checked yet.",
+        macPending: "The Mac update is still being prepared. This check will retry automatically.",
+        macPendingWithVersion:
+          "The Mac update {{version}} is still being prepared. This check will retry automatically.",
+        macFailed: "The Mac update could not be prepared. Retry to check again.",
+        macFailedWithVersion:
+          "The Mac update {{version}} could not be prepared. Retry to check again.",
       },
       installError: "Unable to install the desktop app update.",
       callout: {
@@ -3692,6 +3698,7 @@ export const en = {
         downloadError: "The update could not be downloaded or verified. Try downloading again.",
         installError: "The installer could not open. Try downloading the update again.",
         permission: "Allow installs from Paseo in Android settings, then return to install.",
+        installerOpened: "The system installer is open. Confirm the install there.",
       },
     },
     appearance: {

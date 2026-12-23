@@ -17,7 +17,8 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("personal Android updates", () => {
   it("selects the signed APK from a newer build", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(manifest)));
+    const fetch = vi.fn().mockResolvedValue(Response.json(manifest));
+    vi.stubGlobal("fetch", fetch);
     await expect(checkAndroidUpdate(9)).resolves.toEqual({
       version: "0.20.0-mx.10",
       build: 10,
@@ -25,6 +26,13 @@ describe("personal Android updates", () => {
       size: 4096,
       url: "https://github.com/mengxia4567/paseo/releases/download/personal-v0.20.0-mx.10/Paseo-android.apk",
     });
+    expect(fetch).toHaveBeenCalledWith(
+      "https://github.com/mengxia4567/paseo/releases/latest/download/paseo-update.json",
+      expect.objectContaining({
+        cache: "no-store",
+        signal: expect.any(AbortSignal),
+      }),
+    );
   });
 
   it("does not offer the same build or a downgrade", async () => {
@@ -57,6 +65,20 @@ describe("personal Android updates", () => {
     );
     await expect(checkAndroidUpdate(9)).resolves.toBeNull();
     await expect(checkAndroidUpdate(9)).rejects.toThrow("403");
+  });
+
+  it("rejects leading-zero personal release builds instead of treating them as fresh updates", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json({
+          ...manifest,
+          version: "0.20.0-mx.010",
+          build: 10,
+        }),
+      ),
+    );
+    await expect(checkAndroidUpdate(9)).rejects.toThrow();
   });
 });
 

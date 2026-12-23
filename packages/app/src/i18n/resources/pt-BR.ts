@@ -1964,6 +1964,14 @@ export const ptBR: TranslationResources = {
         installed: "Atualização do app instalada. Reinicialização obrigatória.",
         failed: "Falha ao atualizar o app.",
         idle: "O status de atualização ainda não foi verificado.",
+        macPending:
+          "A atualização do Mac ainda está sendo preparada. Esta verificação será repetida automaticamente.",
+        macPendingWithVersion:
+          "A atualização do Mac {{version}} ainda está sendo preparada. Esta verificação será repetida automaticamente.",
+        macFailed:
+          "Não foi possível preparar a atualização do Mac. Tente novamente para verificar.",
+        macFailedWithVersion:
+          "Não foi possível preparar a atualização do Mac {{version}}. Tente novamente para verificar.",
       },
       installError: "Não foi possível instalar a atualização do app desktop.",
       callout: {
@@ -3550,6 +3558,7 @@ export const ptBR: TranslationResources = {
         installError: "Não foi possível abrir o instalador. Baixe a atualização novamente.",
         permission:
           "Permita instalações pelo Paseo nas configurações do Android e volte para instalar.",
+        installerOpened: "O instalador do sistema está aberto. Confirme a instalação por lá.",
       },
     },
     appearance: {
