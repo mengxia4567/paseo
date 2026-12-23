@@ -19,6 +19,8 @@ export interface HostRoomsState {
   error: string | null;
   rooms: RoomSummary[];
   details: Record<string, RoomDetailState>;
+  nextCursor: string | null;
+  loadingMore: boolean;
 }
 
 export const EMPTY_HOST_ROOMS: HostRoomsState = {
@@ -26,6 +28,8 @@ export const EMPTY_HOST_ROOMS: HostRoomsState = {
   error: null,
   rooms: [],
   details: {},
+  nextCursor: null,
+  loadingMore: false,
 };
 
 export function mergeRoomMessages(
@@ -39,30 +43,53 @@ export function mergeRoomMessages(
 }
 
 export function upsertRoomSummary(rooms: readonly RoomSummary[], room: RoomSummary): RoomSummary[] {
+  const existing = rooms.find((entry) => entry.id === room.id);
+  if (existing && isStaleRoomRevision(existing.revision, room.revision)) return [...rooms];
   const next = rooms.filter((entry) => entry.id !== room.id);
   next.push(room);
   next.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
   return next;
 }
 
+export function isStaleRoomRevision(
+  current: number | undefined,
+  incoming: number | undefined,
+): boolean {
+  if (incoming === undefined) return current !== undefined;
+  if (current === undefined) return false;
+  return incoming < current;
+}
+
 export function applyRoomList(state: HostRoomsState, rooms: RoomSummary[]): HostRoomsState {
-  const details: Record<string, RoomDetailState> = {};
-  for (const room of rooms) {
+  const currentRooms = new Map(state.rooms.map((room) => [room.id, room]));
+  const mergedRooms = rooms.map((room) => {
+    const current = currentRooms.get(room.id);
+    return current && isStaleRoomRevision(current.revision, room.revision) ? current : room;
+  });
+  const details: Record<string, RoomDetailState> = { ...state.details };
+  for (const room of mergedRooms) {
     const detail = state.details[room.id];
-    if (!detail) continue;
-    details[room.id] = detail.room
-      ? {
-          ...detail,
-          room: {
-            ...detail.room,
-            ...room,
-            messages: detail.room.messages,
-            hasEarlierMessages: detail.room.hasEarlierMessages,
-          },
-        }
-      : detail;
+    if (!detail || !detail.room || isStaleRoomRevision(detail.room.revision, room.revision))
+      continue;
+    details[room.id] = {
+      ...detail,
+      room: {
+        ...detail.room,
+        ...room,
+        messages: detail.room.messages,
+        hasEarlierMessages: detail.room.hasEarlierMessages,
+      },
+    };
   }
-  return { ...state, status: "ready", error: null, rooms, details };
+  return { ...state, status: "ready", error: null, rooms: mergedRooms, details };
+}
+
+export function appendRoomList(state: HostRoomsState, rooms: RoomSummary[]): HostRoomsState {
+  let nextRooms = [...state.rooms];
+  for (const room of rooms) {
+    nextRooms = upsertRoomSummary(nextRooms, room);
+  }
+  return { ...state, rooms: nextRooms };
 }
 
 export function applyRoomDetail(
@@ -71,18 +98,37 @@ export function applyRoomDetail(
   options?: { earlier?: boolean },
 ): HostRoomsState {
   const previous = state.details[room.id]?.room;
+  const existingSummary = previous ?? state.rooms.find((entry) => entry.id === room.id);
+  const stale = Boolean(
+    existingSummary && isStaleRoomRevision(existingSummary.revision, room.revision),
+  );
   const messages =
     options?.earlier && previous
       ? mergeRoomMessages(previous.messages, room.messages)
       : mergeRoomMessages(previous?.messages ?? [], room.messages);
+  const earlierCount = room.earlierCount ?? previous?.earlierCount;
   const detail: RoomDetail = {
     ...room,
+    ...(stale && existingSummary
+      ? {
+          name: existingSummary.name,
+          purpose: existingSummary.purpose,
+          paused: existingSummary.paused,
+          members: existingSummary.members,
+          unreadMentionCount: existingSummary.unreadMentionCount,
+          lastMessage: existingSummary.lastMessage,
+          createdAt: existingSummary.createdAt,
+          updatedAt: existingSummary.updatedAt,
+          revision: existingSummary.revision,
+        }
+      : {}),
     messages,
     hasEarlierMessages: room.hasEarlierMessages,
+    ...(earlierCount !== undefined ? { earlierCount } : {}),
   };
   return {
     ...state,
-    rooms: upsertRoomSummary(state.rooms, room),
+    rooms: upsertRoomSummary(state.rooms, stale && existingSummary ? existingSummary : room),
     details: {
       ...state.details,
       [room.id]: {
@@ -96,6 +142,10 @@ export function applyRoomDetail(
 }
 
 export function applyRoomSummary(state: HostRoomsState, room: RoomSummary): HostRoomsState {
+  const listed = state.rooms.find((entry) => entry.id === room.id);
+  const detailRoom = state.details[room.id]?.room;
+  const currentRevision = detailRoom?.revision ?? listed?.revision;
+  if (isStaleRoomRevision(currentRevision, room.revision)) return state;
   const detail = state.details[room.id];
   return {
     ...state,

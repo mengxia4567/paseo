@@ -1,4 +1,4 @@
-import { expect, type Dialog, type Page } from "@playwright/test";
+import { expect, type Dialog, type Locator, type Page } from "@playwright/test";
 import { sessionUiTest as test } from "../support/session-ui-runtime";
 import { seedWorkspace } from "../support/helpers/seed-client";
 
@@ -11,11 +11,30 @@ function acceptNextDialog(page: Page): () => string | null {
   return () => message;
 }
 
+async function expectWithinViewport(locator: Locator, width: number, height: number) {
+  await expect
+    .poll(async () => {
+      const box = await locator.boundingBox();
+      if (!box) return false;
+      return (
+        box.x >= -1 &&
+        box.y >= -1 &&
+        box.x + box.width <= width + 1 &&
+        box.y + box.height <= height + 1
+      );
+    })
+    .toBe(true);
+}
+
 test.describe.configure({ timeout: 90_000 });
 
 test("creates, chats in, manages members, pauses, reloads, and deletes a native room", async ({
   page,
 }, testInfo) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => {
+    pageErrors.push(error.message);
+  });
   const workspace = await seedWorkspace({
     repoPrefix: "native-rooms-",
     title: "Rooms project",
@@ -39,6 +58,9 @@ test("creates, chats in, manages members, pauses, reloads, and deletes a native 
     await page.goto("/rooms", { waitUntil: "commit" });
     await expect(page.getByTestId("rooms-screen")).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId("sidebar-rooms")).toBeVisible({ timeout: 30_000 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+    ).toBeLessThanOrEqual(1);
 
     await page.getByTestId("rooms-new").click();
     const newRoomSheet = page.getByTestId("rooms-new-sheet");
@@ -53,13 +75,45 @@ test("creates, chats in, manages members, pauses, reloads, and deletes a native 
     await page.getByTestId("rooms-create-submit").click();
     await expect(newRoomSheet).toHaveCount(0);
 
+    const roomRow = (name: string) =>
+      page.locator('[data-testid^="room-row-"]').filter({ hasText: name });
+    const composer = page.getByTestId("rooms-composer-input");
     const transcript = page.getByTestId("rooms-transcript");
     await expect(transcript).toContainText("Room created with");
     await expect(page.locator('[data-testid^="room-row-"]').first()).toContainText(
       "Feature 1 · dependency sync",
     );
 
-    const composer = page.getByTestId("rooms-composer-input");
+    await page.getByTestId("rooms-new").click();
+    await expect(newRoomSheet).toBeVisible();
+    await page.getByTestId("rooms-new-name").fill("Feature 2 · scratch");
+    await page.getByTestId("rooms-create-submit").click();
+    await expect(newRoomSheet).toHaveCount(0);
+    await expect(page.locator('[data-testid^="room-row-"]')).toHaveCount(2);
+
+    await roomRow("Feature 1 · dependency sync").click();
+    await composer.fill("Unsent draft only for Feature 1");
+    await roomRow("Feature 2 · scratch").click();
+    await expect(composer).toHaveValue("");
+    await composer.fill("Message for room B");
+    await page.getByTestId("rooms-send").click();
+    await expect(transcript).toContainText("Message for room B");
+    await expect(transcript).not.toContainText("Unsent draft only for Feature 1");
+
+    await roomRow("Feature 1 · dependency sync").click();
+    await expect(composer).toHaveValue("Unsent draft only for Feature 1");
+    await page.getByTestId("rooms-send").click();
+    await expect(transcript).toContainText("Unsent draft only for Feature 1");
+
+    await roomRow("Feature 2 · scratch").click();
+    const readScratchDeleteDialog = acceptNextDialog(page);
+    await page.getByTestId("rooms-delete").click();
+    await expect.poll(readScratchDeleteDialog).not.toBeNull();
+    await expect(page.locator('[data-testid^="room-row-"]')).toHaveCount(1, {
+      timeout: 30_000,
+    });
+    await expect(roomRow("Feature 1 · dependency sync")).toBeVisible();
+
     await composer.fill("Status check: please share your current progress.");
     await page.getByTestId("rooms-send").click();
     await expect(transcript).toContainText("Status check: please share your current progress.");
@@ -84,6 +138,7 @@ test("creates, chats in, manages members, pauses, reloads, and deletes a native 
     await page.getByTestId("rooms-add-members").click();
     const membersSheet = page.getByTestId("rooms-members-sheet");
     await expect(membersSheet).toBeVisible();
+    await expectWithinViewport(membersSheet, 1440, 900);
     await expect(page.getByTestId(`rooms-available-${gamma.id}`)).toBeVisible();
     await page
       .getByTestId(`rooms-available-${gamma.id}`)
@@ -130,6 +185,14 @@ test("creates, chats in, manages members, pauses, reloads, and deletes a native 
     await page.locator('[data-testid^="room-row-"]').first().click();
     await expect(page.getByTestId("rooms-transcript")).toBeVisible();
     await expect(page.getByTestId("rooms-delete")).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+    ).toBeLessThanOrEqual(1);
+    await page.getByTestId("rooms-add-members").click();
+    await expect(membersSheet).toBeVisible();
+    await expectWithinViewport(membersSheet, 390, 844);
+    await page.getByTestId("rooms-members-done").click();
+    await expect(membersSheet).toHaveCount(0);
     await testInfo.attach("native-rooms-compact-detail", {
       body: await page.screenshot(),
       contentType: "image/png",
@@ -140,6 +203,7 @@ test("creates, chats in, manages members, pauses, reloads, and deletes a native 
     await expect.poll(readDeleteDialog).not.toBeNull();
     expect(readDeleteDialog()).toContain("Feature 1 · dependency sync");
     await expect(page.locator('[data-testid^="room-row-"]')).toHaveCount(0, { timeout: 30_000 });
+    expect(pageErrors).toEqual([]);
   } finally {
     await workspace.cleanup();
   }

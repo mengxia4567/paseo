@@ -5,11 +5,13 @@ import { getCurrentNotificationPreferences } from "@/contexts/session-notificati
 import { sendOsNotification } from "@/utils/os-notifications";
 import { i18n } from "@/i18n/i18next";
 import {
+  appendHostRooms,
   clearHostRooms,
   getHostRoomsState,
   getRoomDetail,
   replaceHostRooms,
   setHostRoomsStatus,
+  setHostRoomsLoadingMore,
   setRoomDetailError,
   setRoomDetailLoading,
   setRoomLoadingEarlier,
@@ -19,8 +21,9 @@ import {
   storeRoomMessage,
   storeRoomSummary,
 } from "./store";
+import { isRemovedRoomError, localizeRoomError } from "./errors";
 import { deliverRoomMentionNotification } from "./notifications";
-import { isViewingRoom } from "./viewing";
+import { isActivelyViewingRoom } from "./viewing";
 
 const ROOM_EVENTS: SessionEventSubscription[] = [
   "room.updated",
@@ -31,9 +34,10 @@ const ROOM_EVENTS: SessionEventSubscription[] = [
 ];
 
 export const ROOM_MESSAGE_PAGE_SIZE = 40;
+export const ROOM_LIST_PAGE_SIZE = 25;
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return localizeRoomError(error, i18n.t);
 }
 
 export function mountRoomsSync(input: {
@@ -59,10 +63,13 @@ export function mountRoomsSync(input: {
     if (listInFlight) return listInFlight;
     const current = getHostRoomsState(serverId);
     if (current.status !== "ready") setHostRoomsStatus(serverId, "loading");
+    const paginated = client.supportsRoomsPagination();
     listInFlight = client
-      .listRooms()
-      .then((rooms) => {
-        if (!disposed) replaceHostRooms(serverId, rooms);
+      .listRoomsPage(paginated ? { limit: ROOM_LIST_PAGE_SIZE } : undefined)
+      .then((page) => {
+        if (!disposed) {
+          replaceHostRooms(serverId, page.rooms, paginated ? page.nextCursor : null);
+        }
         return undefined;
       })
       .catch((error: unknown) => {
@@ -92,6 +99,10 @@ export function mountRoomsSync(input: {
           storeRoomDetail(serverId, room);
         } catch (error) {
           if (disposed) return;
+          if (isRemovedRoomError(error)) {
+            storeRoomDeleted(serverId, roomId);
+            return;
+          }
           setRoomDetailError(serverId, roomId, errorMessage(error));
         }
       }),
@@ -113,7 +124,7 @@ export function mountRoomsSync(input: {
         }
         if (message.type === "room.message") {
           storeRoomMessage(serverId, message.payload);
-          if (isViewingRoom(serverId, message.payload.roomId)) {
+          if (isActivelyViewingRoom(serverId, message.payload.roomId)) {
             void client
               .markRoomSeen({
                 roomId: message.payload.roomId,
@@ -196,10 +207,34 @@ export async function refreshHostRooms(input: {
 }): Promise<void> {
   setHostRoomsStatus(input.serverId, "loading");
   try {
-    const rooms = await input.client.listRooms();
-    replaceHostRooms(input.serverId, rooms);
+    const paginated = input.client.supportsRoomsPagination();
+    const page = await input.client.listRoomsPage(
+      paginated ? { limit: ROOM_LIST_PAGE_SIZE } : undefined,
+    );
+    replaceHostRooms(input.serverId, page.rooms, paginated ? page.nextCursor : null);
   } catch (error) {
     setHostRoomsStatus(input.serverId, "error", errorMessage(error));
+  }
+}
+
+export async function loadMoreHostRooms(input: {
+  client: DaemonClient;
+  serverId: string;
+}): Promise<void> {
+  const state = getHostRoomsState(input.serverId);
+  if (!input.client.supportsRoomsPagination() || state.loadingMore || !state.nextCursor) {
+    return;
+  }
+  setHostRoomsLoadingMore(input.serverId, true);
+  try {
+    const page = await input.client.listRoomsPage({
+      limit: ROOM_LIST_PAGE_SIZE,
+      cursor: state.nextCursor,
+    });
+    appendHostRooms(input.serverId, page.rooms, page.nextCursor);
+  } catch (error) {
+    setHostRoomsLoadingMore(input.serverId, false);
+    throw error;
   }
 }
 
@@ -207,6 +242,7 @@ export async function openRoomDetail(input: {
   client: DaemonClient;
   serverId: string;
   roomId: string;
+  markSeen?: boolean;
 }): Promise<void> {
   const existing = getRoomDetail(input.serverId, input.roomId);
   if (existing?.status !== "ready") {
@@ -222,13 +258,19 @@ export async function openRoomDetail(input: {
       return;
     }
     storeRoomDetail(input.serverId, room);
-    const latest = room.messages.at(-1);
-    const seen = await input.client.markRoomSeen({
-      roomId: input.roomId,
-      ...(latest ? { seq: latest.seq } : {}),
-    });
-    storeRoomSummary(input.serverId, seen);
+    if (input.markSeen) {
+      const latest = room.messages.at(-1);
+      const seen = await input.client.markRoomSeen({
+        roomId: input.roomId,
+        ...(latest ? { seq: latest.seq } : {}),
+      });
+      storeRoomSummary(input.serverId, seen);
+    }
   } catch (error) {
+    if (isRemovedRoomError(error)) {
+      storeRoomDeleted(input.serverId, input.roomId);
+      return;
+    }
     setRoomDetailError(input.serverId, input.roomId, errorMessage(error));
   }
 }
