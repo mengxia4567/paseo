@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  Text,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from "react-native";
 import { useTranslation } from "react-i18next";
 import { useLocalSearchParams } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
@@ -7,42 +15,209 @@ import Pause from "lucide-react-native/icons/pause";
 import Play from "lucide-react-native/icons/play";
 import Trash2 from "lucide-react-native/icons/trash";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { HeaderToggleButton } from "@/components/headers/header-toggle-button";
-import type { Theme } from "@/styles/theme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { RoomSummary } from "@getpaseo/protocol/rooms/types";
-import { MenuHeader } from "@/components/headers/menu-header";
+import type { RoomDetail, RoomSummary } from "@getpaseo/protocol/rooms/types";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { CompactHeader } from "@/components/headers/compact-header";
+import { HeaderToggleButton } from "@/components/headers/header-toggle-button";
+import { MenuHeader } from "@/components/headers/menu-header";
 import { HostFilter } from "@/components/hosts/host-filter";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { SearchField } from "@/components/ui/search-field";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { StatusBadge } from "@/components/ui/status-badge";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import { SearchField } from "@/components/ui/search-field";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeClient, useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
+import type { Theme } from "@/styles/theme";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import type { ShortcutKey } from "@/utils/format-shortcut";
-import { buildRoomDirectory, type RoomDirectoryAgent } from "@/rooms/directory";
+import { buildRoomDirectory, directoryAgentById, type RoomDirectoryAgent } from "@/rooms/directory";
+import { localizeRoomError } from "@/rooms/errors";
 import { MembersSheet } from "@/rooms/members-sheet";
 import { NewRoomSheet } from "@/rooms/new-room-sheet";
 import { RoomAvatar } from "@/rooms/room-avatar";
 import { RoomComposer } from "@/rooms/room-composer";
 import { RoomList } from "@/rooms/room-list";
 import { RoomTranscript } from "@/rooms/room-transcript";
-import { loadEarlierRoomMessages, openRoomDetail, refreshHostRooms } from "@/rooms/sync";
-import { storeRoomDeleted, storeRoomSummary, useHostRoomsState } from "@/rooms/store";
+import {
+  loadEarlierRoomMessages,
+  loadMoreHostRooms,
+  openRoomDetail,
+  refreshHostRooms,
+} from "@/rooms/sync";
+import {
+  storeRoomDeleted,
+  storeRoomDetail,
+  storeRoomMessage,
+  storeRoomSummary,
+  useHostRoomsState,
+} from "@/rooms/store";
+import {
+  EMPTY_HOST_ROOMS_UI,
+  setHostCompactDetail,
+  setHostRoomQuery,
+  setHostRoomSelection,
+  setRoomDraft,
+  setSelectedRoomHost,
+  useRoomsUiState,
+} from "@/rooms/ui-store";
 import { setViewingRoom } from "@/rooms/viewing";
-import { navigateToAgent } from "@/utils/navigate-to-agent";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 
 const ThemedPause = withUnistyles(Pause);
 const ThemedPlay = withUnistyles(Play);
 const ThemedTrash = withUnistyles(Trash2);
 const mutedIcon = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const NO_SHORTCUT: ShortcutKey[] = [];
+
+interface RoomsSearchParams {
+  serverId?: string;
+  roomId?: string;
+  new?: string;
+}
+
+function requestedHostIdFor(
+  params: RoomsSearchParams,
+  persistedHostId: string | null,
+): string | null {
+  if (persistedHostId) return persistedHostId;
+  if (typeof params.serverId === "string" && params.serverId) return params.serverId;
+  return null;
+}
+
+function resolveRoomsHostId(
+  hosts: ReadonlyArray<{ serverId: string }>,
+  requestedHostId: string | null,
+): string | null {
+  if (hosts.length === 0) return null;
+  return (
+    hosts.find((entry) => entry.serverId === requestedHostId)?.serverId ??
+    hosts[0]?.serverId ??
+    null
+  );
+}
+
+function routeSelectionFor(params: RoomsSearchParams) {
+  return {
+    routeHost: typeof params.serverId === "string" && params.serverId ? params.serverId : null,
+    routeRoomId: typeof params.roomId === "string" && params.roomId ? params.roomId : null,
+  };
+}
+
+function resolveNewRoomDisabledReason(
+  connected: boolean,
+  supportsRooms: boolean,
+  t: ReturnType<typeof useTranslation>["t"],
+): string | null {
+  if (!connected) return t("rooms.offlineBody");
+  if (!supportsRooms) return t("rooms.unsupportedBody");
+  return null;
+}
+
+function useRoomsHostPersistence(hostId: string | null, selectedHostId: string | null): void {
+  useEffect(() => {
+    if (hostId && selectedHostId !== hostId) setSelectedRoomHost(hostId);
+  }, [hostId, selectedHostId]);
+}
+
+function useRoomsRouteSelection(
+  params: RoomsSearchParams,
+  hostId: string | null,
+  setEngagedRoom: (value: { serverId: string; roomId: string } | null) => void,
+  setNewOpen: (open: boolean) => void,
+  setActionError: (value: string | null) => void,
+): void {
+  const routeKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    const { routeHost, routeRoomId } = routeSelectionFor(params);
+    const routeKey = `${routeHost ?? ""}|${routeRoomId ?? ""}|${params.new ?? ""}`;
+    if (routeKeyRef.current === routeKey) return;
+    if (routeRoomId && !routeHost && !hostId) return;
+    if (routeHost) setSelectedRoomHost(routeHost);
+    routeKeyRef.current = routeKey;
+    if (params.new === "1") setNewOpen(true);
+    if (!routeRoomId) return;
+    const targetHost = routeHost ?? hostId;
+    if (!targetHost) return;
+    setHostRoomSelection(targetHost, routeRoomId, { compactDetail: true });
+    setEngagedRoom({ serverId: targetHost, roomId: routeRoomId });
+    setActionError(null);
+  }, [hostId, params, setActionError, setEngagedRoom, setNewOpen]);
+}
+
+function useRoomsPreviewSelection(input: {
+  hostId: string | null;
+  isCompact: boolean;
+  status: string;
+  selectedRoomId: string | null;
+  filteredRooms: RoomSummary[];
+}): void {
+  useEffect(() => {
+    if (
+      !input.hostId ||
+      input.isCompact ||
+      input.status !== "ready" ||
+      input.selectedRoomId ||
+      !input.filteredRooms[0]
+    ) {
+      return;
+    }
+    setHostRoomSelection(input.hostId, input.filteredRooms[0].id, { compactDetail: false });
+  }, [input.filteredRooms, input.hostId, input.isCompact, input.selectedRoomId, input.status]);
+}
+
+function useRoomsDetailEffects(input: {
+  client: DaemonClient | null;
+  hostId: string | null;
+  selectedRoomId: string | null;
+  supportsRooms: boolean;
+  engaged: boolean;
+  compactDetail: boolean;
+  isCompact: boolean;
+  engagedRoom: { serverId: string; roomId: string } | null;
+  setEngagedRoom: (value: { serverId: string; roomId: string } | null) => void;
+}): void {
+  const {
+    client,
+    hostId,
+    selectedRoomId,
+    supportsRooms,
+    engaged,
+    compactDetail,
+    isCompact,
+    engagedRoom,
+    setEngagedRoom,
+  } = input;
+  useEffect(() => {
+    if (!engagedRoom) return;
+    if (engagedRoom.serverId !== hostId || engagedRoom.roomId !== selectedRoomId) {
+      setEngagedRoom(null);
+    }
+  }, [engagedRoom, hostId, selectedRoomId, setEngagedRoom]);
+
+  useEffect(() => {
+    if (!client || !hostId || !selectedRoomId || !supportsRooms) return;
+    void openRoomDetail({
+      client,
+      serverId: hostId,
+      roomId: selectedRoomId,
+      markSeen: engaged,
+    });
+  }, [client, engaged, hostId, selectedRoomId, supportsRooms]);
+
+  useEffect(() => {
+    const visible = Boolean(hostId && selectedRoomId) && (!isCompact || compactDetail);
+    if (visible && hostId && selectedRoomId) {
+      setViewingRoom(hostId, selectedRoomId, engaged);
+    } else {
+      setViewingRoom(null, null);
+    }
+    return () => setViewingRoom(null, null);
+  }, [compactDetail, engaged, hostId, isCompact, selectedRoomId]);
+}
 
 export function RoomsScreen() {
   const isFocused = useIsFocused();
@@ -61,11 +236,11 @@ function useRoomsScreenModel() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ serverId?: string; roomId?: string; new?: string }>();
   const hosts = useHosts();
-  const [selectedHostId, setSelectedHostId] = useState<string | null>(
-    typeof params.serverId === "string" ? params.serverId : null,
-  );
-  const hostId = selectedHostId ?? hosts[0]?.serverId ?? null;
+  const roomsUi = useRoomsUiState();
+  const requestedHostId = requestedHostIdFor(params, roomsUi.selectedHostId);
+  const hostId = resolveRoomsHostId(hosts, requestedHostId);
   const host = hosts.find((entry) => entry.serverId === hostId) ?? null;
+  const hostUi = hostId ? (roomsUi.hosts[hostId] ?? EMPTY_HOST_ROOMS_UI) : EMPTY_HOST_ROOMS_UI;
   const supportsRooms = useHostFeature(hostId, "rooms");
   const connected = useHostRuntimeIsConnected(hostId ?? "");
   const client = useHostRuntimeClient(hostId ?? "");
@@ -79,15 +254,18 @@ function useRoomsScreenModel() {
       }),
     [session],
   );
-  const [query, setQuery] = useState("");
-  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(
-    typeof params.roomId === "string" ? params.roomId : null,
-  );
-  const [compactDetail, setCompactDetail] = useState(Boolean(params.roomId));
+  const query = hostUi.query;
+  const selectedRoomId = hostUi.selectedRoomId;
+  const compactDetail = hostUi.compactDetail;
   const [membersOpen, setMembersOpen] = useState(false);
+  const [membersFocusAgentId, setMembersFocusAgentId] = useState<string | null>(null);
   const [newOpen, setNewOpen] = useState(params.new === "1");
   const [creating, setCreating] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [engagedRoom, setEngagedRoom] = useState<{ serverId: string; roomId: string } | null>(null);
+  const engaged = Boolean(
+    engagedRoom && engagedRoom.serverId === hostId && engagedRoom.roomId === selectedRoomId,
+  );
 
   const filteredRooms = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -103,62 +281,106 @@ function useRoomsScreenModel() {
     () => hosts.map((entry) => ({ serverId: entry.serverId, label: entry.label })),
     [hosts],
   );
+  const draft = selectedRoomId ? (hostUi.drafts[selectedRoomId] ?? "") : "";
+  const draftRoomIds = useMemo(
+    () =>
+      new Set(
+        Object.entries(hostUi.drafts)
+          .filter(([, value]) => value.trim().length > 0)
+          .map(([roomId]) => roomId),
+      ),
+    [hostUi.drafts],
+  );
+
+  useRoomsHostPersistence(hostId, roomsUi.selectedHostId);
+  useRoomsRouteSelection(params, hostId, setEngagedRoom, setNewOpen, setActionError);
+  useRoomsPreviewSelection({
+    hostId,
+    isCompact,
+    status: roomsState.status,
+    selectedRoomId,
+    filteredRooms,
+  });
+  useRoomsDetailEffects({
+    client,
+    hostId,
+    selectedRoomId,
+    supportsRooms,
+    engaged,
+    compactDetail,
+    isCompact,
+    engagedRoom,
+    setEngagedRoom,
+  });
 
   useEffect(() => {
-    if (!hostId && hosts[0]) setSelectedHostId(hosts[0].serverId);
-  }, [hostId, hosts]);
+    setActionError(null);
+  }, [hostId, selectedRoomId]);
 
-  useEffect(() => {
-    if (typeof params.serverId === "string" && params.serverId) {
-      setSelectedHostId(params.serverId);
-    }
-    if (typeof params.roomId === "string" && params.roomId) {
-      setSelectedRoomId(params.roomId);
-      setCompactDetail(true);
-    }
-    if (params.new === "1") setNewOpen(true);
-  }, [params.new, params.roomId, params.serverId]);
-
-  useEffect(() => {
-    if (!isCompact && !selectedRoomId && roomsState.rooms[0]) {
-      setSelectedRoomId(roomsState.rooms[0].id);
-    }
-  }, [isCompact, roomsState.rooms, selectedRoomId]);
-
-  useEffect(() => {
-    if (!client || !hostId || !selectedRoomId || !supportsRooms) return;
-    void openRoomDetail({ client, serverId: hostId, roomId: selectedRoomId });
-  }, [client, hostId, selectedRoomId, supportsRooms]);
-
-  useEffect(() => {
-    if (hostId && selectedRoomId && (!isCompact || compactDetail)) {
-      setViewingRoom(hostId, selectedRoomId);
-    } else {
-      setViewingRoom(null, null);
-    }
-    return () => setViewingRoom(null, null);
-  }, [compactDetail, hostId, isCompact, selectedRoomId]);
-
-  const selectRoom = useCallback((roomId: string) => {
-    setSelectedRoomId(roomId);
-    setCompactDetail(true);
-  }, []);
+  const selectRoom = useCallback(
+    (roomId: string) => {
+      if (!hostId) return;
+      setHostRoomSelection(hostId, roomId, { compactDetail: true });
+      setEngagedRoom({ serverId: hostId, roomId });
+      setActionError(null);
+      setMembersOpen(false);
+      setMembersFocusAgentId(null);
+    },
+    [hostId],
+  );
 
   const selectHost = useCallback((serverId: string) => {
-    setSelectedHostId(serverId);
-    setSelectedRoomId(null);
-    setCompactDetail(false);
+    setSelectedRoomHost(serverId);
+    setActionError(null);
+    setMembersOpen(false);
+    setMembersFocusAgentId(null);
   }, []);
 
-  const openNew = useCallback(() => setNewOpen(true), []);
-  const closeNew = useCallback(() => setNewOpen(false), []);
-  const openMembers = useCallback(() => setMembersOpen(true), []);
-  const closeMembers = useCallback(() => setMembersOpen(false), []);
-  const closeCompactDetail = useCallback(() => setCompactDetail(false), []);
+  const updateQuery = useCallback(
+    (value: string) => {
+      if (hostId) setHostRoomQuery(hostId, value);
+    },
+    [hostId],
+  );
+  const updateDraft = useCallback(
+    (value: string) => {
+      if (hostId && selectedRoomId) setRoomDraft(hostId, selectedRoomId, value);
+    },
+    [hostId, selectedRoomId],
+  );
+  const engageSelectedRoom = useCallback(() => {
+    if (!hostId || !selectedRoomId) return;
+    setEngagedRoom({ serverId: hostId, roomId: selectedRoomId });
+  }, [hostId, selectedRoomId]);
+
+  const openNew = useCallback(() => {
+    setActionError(null);
+    setNewOpen(true);
+  }, []);
+  const closeNew = useCallback(() => {
+    setActionError(null);
+    setNewOpen(false);
+  }, []);
+  const openMembers = useCallback((agentId?: string) => {
+    setActionError(null);
+    setMembersFocusAgentId(agentId ?? null);
+    setMembersOpen(true);
+  }, []);
+  const closeMembers = useCallback(() => {
+    setActionError(null);
+    setMembersOpen(false);
+    setMembersFocusAgentId(null);
+  }, []);
+  const closeCompactDetail = useCallback(() => {
+    if (hostId) setHostCompactDetail(hostId, false);
+    setActionError(null);
+    setMembersOpen(false);
+    setMembersFocusAgentId(null);
+  }, [hostId]);
 
   const createRoom = useCallback(
     async (input: { name: string; purpose: string; memberAgentIds: string[] }) => {
-      if (!client || !hostId) return;
+      if (!client || !hostId) throw new Error(t("rooms.errors.generic"));
       setCreating(true);
       setActionError(null);
       try {
@@ -167,20 +389,20 @@ function useRoomsScreenModel() {
           purpose: input.purpose || null,
           memberAgentIds: input.memberAgentIds,
         });
-        storeRoomSummary(hostId, room);
+        storeRoomDetail(hostId, room);
         setNewOpen(false);
-        selectRoom(room.id);
-      } catch (error) {
-        setActionError(error instanceof Error ? error.message : String(error));
+        setHostRoomSelection(hostId, room.id, { compactDetail: true });
+        setEngagedRoom({ serverId: hostId, roomId: room.id });
       } finally {
         setCreating(false);
       }
     },
-    [client, hostId, selectRoom],
+    [client, hostId, t],
   );
 
   const togglePause = useCallback(async () => {
     if (!client || !hostId || !selectedRoom) return;
+    setActionError(null);
     try {
       const room = await client.setRoomPaused({
         roomId: selectedRoom.id,
@@ -188,9 +410,9 @@ function useRoomsScreenModel() {
       });
       storeRoomSummary(hostId, room);
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : String(error));
+      setActionError(localizeRoomError(error, t));
     }
-  }, [client, hostId, selectedRoom]);
+  }, [client, hostId, selectedRoom, t]);
 
   const deleteRoom = useCallback(async () => {
     if (!client || !hostId || !selectedRoom) return;
@@ -202,80 +424,85 @@ function useRoomsScreenModel() {
       destructive: true,
     });
     if (!confirmed) return;
+    setActionError(null);
     try {
       await client.deleteRoom(selectedRoom.id);
       storeRoomDeleted(hostId, selectedRoom.id);
-      setSelectedRoomId(null);
-      setCompactDetail(false);
+      setMembersOpen(false);
+      setMembersFocusAgentId(null);
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : String(error));
+      setActionError(localizeRoomError(error, t));
     }
   }, [client, hostId, selectedRoom, t]);
 
   const retryLoad = useCallback(() => {
+    setActionError(null);
     if (client && hostId) void refreshHostRooms({ client, serverId: hostId });
   }, [client, hostId]);
 
-  const handlePausePress = useCallback(() => {
-    void togglePause();
-  }, [togglePause]);
-
-  const handleDeletePress = useCallback(() => {
-    void deleteRoom();
-  }, [deleteRoom]);
+  const retryDetail = useCallback(() => {
+    setActionError(null);
+    if (client && hostId && selectedRoomId) {
+      void openRoomDetail({
+        client,
+        serverId: hostId,
+        roomId: selectedRoomId,
+        markSeen: false,
+      });
+    }
+  }, [client, hostId, selectedRoomId]);
 
   const handleSend = useCallback(
     async (text: string) => {
       if (!client || !hostId || !detail) return;
       setActionError(null);
-      try {
-        const posted = await client.postRoomMessage({ roomId: detail.id, text });
-        storeRoomSummary(hostId, posted.room);
-      } catch (error) {
-        setActionError(error instanceof Error ? error.message : String(error));
-        throw error;
+      const posted = await client.postRoomMessage({ roomId: detail.id, text });
+      storeRoomMessage(hostId, {
+        roomId: posted.room.id,
+        message: posted.message,
+        room: posted.room,
+      });
+      if (!engaged) {
+        setEngagedRoom({ serverId: hostId, roomId: detail.id });
       }
     },
-    [client, detail, hostId],
+    [client, detail, engaged, hostId],
   );
 
   const handleLoadEarlier = useCallback(() => {
     if (!client || !hostId || !detail) return;
+    setActionError(null);
     void loadEarlierRoomMessages({ client, serverId: hostId, roomId: detail.id }).catch((error) => {
-      setActionError(error instanceof Error ? error.message : String(error));
+      setActionError(localizeRoomError(error, t));
     });
-  }, [client, detail, hostId]);
+  }, [client, detail, hostId, t]);
+
+  const loadMore = useCallback(async () => {
+    if (!client || !hostId) return;
+    setActionError(null);
+    try {
+      await loadMoreHostRooms({ client, serverId: hostId });
+    } catch (error) {
+      setActionError(localizeRoomError(error, t));
+    }
+  }, [client, hostId, t]);
 
   const handleAddMember = useCallback(
-    (agentId: string) => {
+    async (agentId: string) => {
       if (!client || !hostId || !selectedRoom) return;
       setActionError(null);
-      void client
-        .addRoomMember({ roomId: selectedRoom.id, agentId })
-        .then((room) => {
-          storeRoomSummary(hostId, room);
-          return room;
-        })
-        .catch((error) => {
-          setActionError(error instanceof Error ? error.message : String(error));
-        });
+      const room = await client.addRoomMember({ roomId: selectedRoom.id, agentId });
+      storeRoomSummary(hostId, room);
     },
     [client, hostId, selectedRoom],
   );
 
   const handleRemoveMember = useCallback(
-    (agentId: string) => {
+    async (agentId: string) => {
       if (!client || !hostId || !selectedRoom) return;
       setActionError(null);
-      void client
-        .removeRoomMember({ roomId: selectedRoom.id, agentId })
-        .then((room) => {
-          storeRoomSummary(hostId, room);
-          return room;
-        })
-        .catch((error) => {
-          setActionError(error instanceof Error ? error.message : String(error));
-        });
+      const room = await client.removeRoomMember({ roomId: selectedRoom.id, agentId });
+      storeRoomSummary(hostId, room);
     },
     [client, hostId, selectedRoom],
   );
@@ -287,17 +514,22 @@ function useRoomsScreenModel() {
     hosts,
     hostId,
     connected,
+    supportsRooms,
     client,
     roomsState,
     directory,
     query,
-    setQuery,
+    setQuery: updateQuery,
     selectedRoomId,
     compactDetail,
+    draft,
+    draftRoomIds,
     membersOpen,
+    membersFocusAgentId,
     newOpen,
     creating,
     actionError,
+    setActionError,
     filteredRooms,
     selectedRoom,
     detailState,
@@ -306,6 +538,8 @@ function useRoomsScreenModel() {
     hostFilterHosts,
     selectRoom,
     selectHost,
+    updateDraft,
+    engageSelectedRoom,
     openNew,
     closeNew,
     openMembers,
@@ -313,10 +547,12 @@ function useRoomsScreenModel() {
     closeCompactDetail,
     createRoom,
     retryLoad,
-    handlePausePress,
-    handleDeletePress,
+    retryDetail,
+    handlePausePress: () => void togglePause(),
+    handleDeletePress: () => void deleteRoom(),
     handleSend,
     handleLoadEarlier,
+    loadMore,
     handleAddMember,
     handleRemoveMember,
   };
@@ -330,6 +566,7 @@ function RoomsScreenView({ model }: { model: ReturnType<typeof useRoomsScreenMod
     hosts,
     hostId,
     connected,
+    supportsRooms,
     client,
     roomsState,
     directory,
@@ -337,10 +574,14 @@ function RoomsScreenView({ model }: { model: ReturnType<typeof useRoomsScreenMod
     setQuery,
     selectedRoomId,
     compactDetail,
+    draft,
+    draftRoomIds,
     membersOpen,
+    membersFocusAgentId,
     newOpen,
     creating,
     actionError,
+    setActionError,
     filteredRooms,
     selectedRoom,
     detailState,
@@ -349,6 +590,8 @@ function RoomsScreenView({ model }: { model: ReturnType<typeof useRoomsScreenMod
     hostFilterHosts,
     selectRoom,
     selectHost,
+    updateDraft,
+    engageSelectedRoom,
     openNew,
     closeNew,
     openMembers,
@@ -356,14 +599,15 @@ function RoomsScreenView({ model }: { model: ReturnType<typeof useRoomsScreenMod
     closeCompactDetail,
     createRoom,
     retryLoad,
+    retryDetail,
     handlePausePress,
     handleDeletePress,
     handleSend,
     handleLoadEarlier,
+    loadMore,
     handleAddMember,
     handleRemoveMember,
   } = model;
-  const supportsRooms = useHostFeature(hostId, "rooms");
   const flags = roomsScreenFlags({
     hostId,
     connected,
@@ -375,6 +619,9 @@ function RoomsScreenView({ model }: { model: ReturnType<typeof useRoomsScreenMod
     isCompact,
     compactDetail,
   });
+  const newRoomDisabled = !connected || !supportsRooms || !hostId;
+  const newRoomReason = resolveNewRoomDisabledReason(connected, supportsRooms, t);
+  const dismissActionError = useCallback(() => setActionError(null), [setActionError]);
   const headerRight = (
     <RoomsHeaderActions
       hostsCount={hosts.length}
@@ -385,6 +632,8 @@ function RoomsScreenView({ model }: { model: ReturnType<typeof useRoomsScreenMod
       onQueryChange={setQuery}
       onSelectHost={selectHost}
       onNewRoom={openNew}
+      newRoomDisabled={newRoomDisabled}
+      newRoomDisabledReason={newRoomReason}
     />
   );
   const compactActions = (
@@ -417,7 +666,8 @@ function RoomsScreenView({ model }: { model: ReturnType<typeof useRoomsScreenMod
         <RoomsHostLine
           connected={connected}
           hostLabel={hostLabel}
-          showHostFilter={hosts.length > 1 && isCompact}
+          offlineReason={connected ? null : t("rooms.offlineBody")}
+          showHostFilter={isCompact && hosts.length > 1}
           hostFilterHosts={hostFilterHosts}
           hostId={hostId}
           onSelectHost={selectHost}
@@ -430,7 +680,21 @@ function RoomsScreenView({ model }: { model: ReturnType<typeof useRoomsScreenMod
         onQueryChange={setQuery}
       />
 
-      {actionError ? <Text style={styles.error}>{actionError}</Text> : null}
+      {actionError ? (
+        <View style={styles.alertWrap}>
+          <Alert
+            variant="error"
+            size="sm"
+            title={t("rooms.actionFailed")}
+            description={actionError}
+            testID="rooms-action-error"
+          >
+            <Button variant="outline" size="sm" onPress={dismissActionError}>
+              {t("rooms.dismiss")}
+            </Button>
+          </Alert>
+        </View>
+      ) : null}
 
       <RoomsMain
         showNoHost={flags.showNoHost}
@@ -443,22 +707,31 @@ function RoomsScreenView({ model }: { model: ReturnType<typeof useRoomsScreenMod
         showEmpty={flags.showEmpty}
         showNoSearch={flags.showNoSearch}
         filteredRooms={filteredRooms}
+        draftRoomIds={draftRoomIds}
+        nextCursor={roomsState.nextCursor}
+        loadingMore={roomsState.loadingMore}
         selectedRoomId={selectedRoomId}
         selectedRoom={selectedRoom}
         detail={detail}
         detailStatus={detailState?.status}
         detailError={detailState?.error}
         loadingEarlier={detailState?.loadingEarlier ?? false}
+        draft={draft}
+        connected={connected}
         hostId={hostId}
         client={client}
         directory={directory}
         onRetry={retryLoad}
+        onRetryDetail={retryDetail}
         onSelectRoom={selectRoom}
+        onLoadMore={loadMore}
         onNewRoom={openNew}
         onPause={handlePausePress}
         onDelete={handleDeletePress}
         onOpenMembers={openMembers}
         onLoadEarlier={handleLoadEarlier}
+        onDraftChange={updateDraft}
+        onEngage={engageSelectedRoom}
         onSend={handleSend}
       />
 
@@ -468,8 +741,10 @@ function RoomsScreenView({ model }: { model: ReturnType<typeof useRoomsScreenMod
         hostLabel={hostLabel}
         directory={directory}
         membersOpen={membersOpen}
+        membersFocusAgentId={membersFocusAgentId}
         newOpen={newOpen}
         creating={creating}
+        connected={connected}
         onCloseMembers={closeMembers}
         onAddMember={handleAddMember}
         onRemoveMember={handleRemoveMember}
@@ -539,8 +814,10 @@ function RoomsSheets({
   hostLabel,
   directory,
   membersOpen,
+  membersFocusAgentId,
   newOpen,
   creating,
+  connected,
   onCloseMembers,
   onAddMember,
   onRemoveMember,
@@ -552,13 +829,15 @@ function RoomsSheets({
   hostLabel: string;
   directory: RoomDirectoryAgent[];
   membersOpen: boolean;
+  membersFocusAgentId: string | null;
   newOpen: boolean;
   creating: boolean;
+  connected: boolean;
   onCloseMembers: () => void;
-  onAddMember: (agentId: string) => void;
-  onRemoveMember: (agentId: string) => void;
+  onAddMember: (agentId: string) => Promise<void>;
+  onRemoveMember: (agentId: string) => Promise<void>;
   onCloseNew: () => void;
-  onCreate: (input: { name: string; purpose: string; memberAgentIds: string[] }) => void;
+  onCreate: (input: { name: string; purpose: string; memberAgentIds: string[] }) => Promise<void>;
 }) {
   return (
     <>
@@ -568,8 +847,10 @@ function RoomsSheets({
           serverId={hostId}
           hostLabel={hostLabel}
           roomName={selectedRoom.name}
+          focusAgentId={membersFocusAgentId}
           members={selectedRoom.members}
           directory={directory}
+          mutationsDisabled={!connected}
           onClose={onCloseMembers}
           onAdd={onAddMember}
           onRemove={onRemoveMember}
@@ -580,6 +861,7 @@ function RoomsSheets({
         hostLabel={hostLabel}
         directory={directory}
         creating={creating}
+        offline={!connected}
         onClose={onCloseNew}
         onCreate={onCreate}
       />
@@ -656,6 +938,8 @@ function RoomsHeaderActions({
   onQueryChange,
   onSelectHost,
   onNewRoom,
+  newRoomDisabled,
+  newRoomDisabledReason,
 }: {
   hostsCount: number;
   hostFilterHosts: Array<{ serverId: string; label: string }>;
@@ -665,11 +949,13 @@ function RoomsHeaderActions({
   onQueryChange: (value: string) => void;
   onSelectHost: (serverId: string) => void;
   onNewRoom: () => void;
+  newRoomDisabled: boolean;
+  newRoomDisabledReason: string | null;
 }) {
   const { t } = useTranslation();
   return (
     <View style={styles.headerRight}>
-      {hostsCount > 1 ? (
+      {!isCompact && hostsCount > 1 ? (
         <HostFilter
           hosts={hostFilterHosts}
           selectedHost={hostId ?? ""}
@@ -690,7 +976,13 @@ function RoomsHeaderActions({
           />
         </View>
       ) : null}
-      <Button variant="default" onPress={onNewRoom} testID="rooms-new">
+      <Button
+        variant="default"
+        onPress={onNewRoom}
+        disabled={newRoomDisabled}
+        accessibilityHint={newRoomDisabledReason ?? undefined}
+        testID="rooms-new"
+      >
         {t("rooms.newRoom")}
       </Button>
     </View>
@@ -741,6 +1033,7 @@ function RoomsCompactActions({
 function RoomsHostLine({
   connected,
   hostLabel,
+  offlineReason,
   showHostFilter,
   hostFilterHosts,
   hostId,
@@ -748,6 +1041,7 @@ function RoomsHostLine({
 }: {
   connected: boolean;
   hostLabel: string;
+  offlineReason: string | null;
   showHostFilter: boolean;
   hostFilterHosts: Array<{ serverId: string; label: string }>;
   hostId: string | null;
@@ -756,7 +1050,10 @@ function RoomsHostLine({
   return (
     <View style={styles.hostLine}>
       <View style={[styles.hostDot, connected ? styles.hostDotOnline : styles.hostDotOffline]} />
-      <Text style={styles.hostLabel}>{hostLabel}</Text>
+      <Text style={styles.hostLabel} numberOfLines={1}>
+        {hostLabel}
+        {offlineReason ? ` · ${offlineReason}` : ""}
+      </Text>
       {showHostFilter ? (
         <HostFilter
           hosts={hostFilterHosts}
@@ -780,22 +1077,31 @@ function RoomsMain({
   showEmpty,
   showNoSearch,
   filteredRooms,
+  draftRoomIds,
+  nextCursor,
+  loadingMore,
   selectedRoomId,
   selectedRoom,
   detail,
   detailStatus,
   detailError,
   loadingEarlier,
+  draft,
+  connected,
   hostId,
   client,
   directory,
   onRetry,
+  onRetryDetail,
   onSelectRoom,
+  onLoadMore,
   onNewRoom,
   onPause,
   onDelete,
   onOpenMembers,
   onLoadEarlier,
+  onDraftChange,
+  onEngage,
   onSend,
 }: {
   showNoHost: boolean;
@@ -808,22 +1114,31 @@ function RoomsMain({
   showEmpty: boolean;
   showNoSearch: boolean;
   filteredRooms: RoomSummary[];
+  draftRoomIds: ReadonlySet<string>;
+  nextCursor: string | null;
+  loadingMore: boolean;
   selectedRoomId: string | null;
   selectedRoom: RoomSummary | null;
-  detail: import("@getpaseo/protocol/rooms/types").RoomDetail | null;
+  detail: RoomDetail | null;
   detailStatus?: string;
   detailError?: string | null;
   loadingEarlier: boolean;
+  draft: string;
+  connected: boolean;
   hostId: string | null;
   client: DaemonClient | null;
   directory: RoomDirectoryAgent[];
   onRetry: () => void;
+  onRetryDetail: () => void;
   onSelectRoom: (roomId: string) => void;
+  onLoadMore: () => void;
   onNewRoom: () => void;
   onPause: () => void;
   onDelete: () => void;
-  onOpenMembers: () => void;
+  onOpenMembers: (agentId?: string) => void;
   onLoadEarlier: () => void;
+  onDraftChange: (value: string) => void;
+  onEngage: () => void;
   onSend: (text: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
@@ -880,8 +1195,12 @@ function RoomsMain({
           isCompact={isCompact}
           showNoSearch={showNoSearch}
           rooms={filteredRooms}
+          draftRoomIds={draftRoomIds}
+          nextCursor={nextCursor}
+          loadingMore={loadingMore}
           selectedRoomId={selectedRoomId}
           onSelect={onSelectRoom}
+          onLoadMore={onLoadMore}
         />
       ) : null}
       {!isCompact || compactDetail ? (
@@ -893,6 +1212,8 @@ function RoomsMain({
           detailStatus={detailStatus}
           detailError={detailError}
           loadingEarlier={loadingEarlier}
+          draft={draft}
+          connected={connected}
           hostId={hostId}
           client={client}
           directory={directory}
@@ -901,6 +1222,9 @@ function RoomsMain({
           onDelete={onDelete}
           onOpenMembers={onOpenMembers}
           onLoadEarlier={onLoadEarlier}
+          onRetryDetail={onRetryDetail}
+          onDraftChange={onDraftChange}
+          onEngage={onEngage}
           onSend={onSend}
         />
       ) : null}
@@ -912,16 +1236,46 @@ function RoomsListPane({
   isCompact,
   showNoSearch,
   rooms,
+  draftRoomIds,
+  nextCursor,
+  loadingMore,
   selectedRoomId,
   onSelect,
+  onLoadMore,
 }: {
   isCompact: boolean;
   showNoSearch: boolean;
   rooms: RoomSummary[];
+  draftRoomIds: ReadonlySet<string>;
+  nextCursor: string | null;
+  loadingMore: boolean;
   selectedRoomId: string | null;
   onSelect: (roomId: string) => void;
+  onLoadMore: () => void;
 }) {
   const { t } = useTranslation();
+  const requestedCursorRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!loadingMore) requestedCursorRef.current = null;
+  }, [loadingMore]);
+
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+      if (
+        !nextCursor ||
+        loadingMore ||
+        requestedCursorRef.current === nextCursor ||
+        contentOffset.y + layoutMeasurement.height < contentSize.height - 160
+      ) {
+        return;
+      }
+      requestedCursorRef.current = nextCursor;
+      onLoadMore();
+    },
+    [loadingMore, nextCursor, onLoadMore],
+  );
+
   return (
     <View style={[styles.listPane, isCompact ? styles.listPaneCompact : null]}>
       <View style={styles.listHead}>
@@ -935,14 +1289,34 @@ function RoomsListPane({
           testID="rooms-no-search"
         />
       ) : (
-        <ScrollView style={styles.listScroll} contentContainerStyle={styles.listScrollContent}>
+        <ScrollView
+          style={styles.listScroll}
+          contentContainerStyle={styles.listScrollContent}
+          onScroll={handleScroll}
+          scrollEventThrottle={16}
+        >
           <RoomList
             rooms={rooms}
             selectedRoomId={selectedRoomId}
+            draftRoomIds={draftRoomIds}
             emptyTitle={t("rooms.emptyListTitle")}
             emptyBody={t("rooms.emptyListBody")}
             onSelect={onSelect}
           />
+          {nextCursor || loadingMore ? (
+            <View style={styles.loadMoreWrap}>
+              <Button
+                variant="ghost"
+                size="sm"
+                onPress={onLoadMore}
+                disabled={loadingMore}
+                loading={loadingMore}
+                testID="rooms-load-more"
+              >
+                {loadingMore ? t("rooms.loadingMoreRooms") : t("rooms.loadMoreRooms")}
+              </Button>
+            </View>
+          ) : null}
         </ScrollView>
       )}
     </View>
@@ -957,6 +1331,8 @@ function RoomsDetailPane({
   detailStatus,
   detailError,
   loadingEarlier,
+  draft,
+  connected,
   hostId,
   client,
   directory,
@@ -965,23 +1341,31 @@ function RoomsDetailPane({
   onDelete,
   onOpenMembers,
   onLoadEarlier,
+  onRetryDetail,
+  onDraftChange,
+  onEngage,
   onSend,
 }: {
   isCompact: boolean;
   showEmpty: boolean;
   selectedRoom: RoomSummary | null;
-  detail: import("@getpaseo/protocol/rooms/types").RoomDetail | null;
+  detail: RoomDetail | null;
   detailStatus?: string;
   detailError?: string | null;
   loadingEarlier: boolean;
+  draft: string;
+  connected: boolean;
   hostId: string | null;
   client: DaemonClient | null;
   directory: RoomDirectoryAgent[];
   onNewRoom: () => void;
   onPause: () => void;
   onDelete: () => void;
-  onOpenMembers: () => void;
+  onOpenMembers: (agentId?: string) => void;
   onLoadEarlier: () => void;
+  onRetryDetail: () => void;
+  onDraftChange: (value: string) => void;
+  onEngage: () => void;
   onSend: (text: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
@@ -1014,7 +1398,7 @@ function RoomsDetailPane({
       <RoomsDetailHeader
         isCompact={isCompact}
         room={selectedRoom}
-        serverId={hostId ?? ""}
+        directory={directory}
         onPause={onPause}
         onDelete={onDelete}
         onOpenMembers={onOpenMembers}
@@ -1035,13 +1419,19 @@ function RoomsDetailPane({
         directory={directory}
         loadingEarlier={loadingEarlier}
         onLoadEarlier={onLoadEarlier}
+        onRetryDetail={onRetryDetail}
         onOpenMembers={onOpenMembers}
       />
       {detail && client && hostId ? (
         <RoomComposer
+          key={`${hostId}:${detail.id}`}
           members={detail.members}
           directory={directory}
           paused={detail.paused === "manual"}
+          disabled={!connected}
+          draft={draft}
+          onDraftChange={onDraftChange}
+          onEngage={onEngage}
           onSend={onSend}
         />
       ) : null}
@@ -1052,17 +1442,17 @@ function RoomsDetailPane({
 function RoomsDetailHeader({
   isCompact,
   room,
-  serverId,
+  directory,
   onPause,
   onDelete,
   onOpenMembers,
 }: {
   isCompact: boolean;
   room: RoomSummary;
-  serverId: string;
+  directory: RoomDirectoryAgent[];
   onPause: () => void;
   onDelete: () => void;
-  onOpenMembers: () => void;
+  onOpenMembers: (agentId?: string) => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -1096,7 +1486,7 @@ function RoomsDetailHeader({
       <MemberStrip
         isCompact={isCompact}
         room={room}
-        serverId={serverId}
+        directory={directory}
         onOpenMembers={onOpenMembers}
         addLabel={t("rooms.addMembers")}
         pausedLabel={t("rooms.paused")}
@@ -1113,36 +1503,62 @@ function RoomsDetailBody({
   directory,
   loadingEarlier,
   onLoadEarlier,
+  onRetryDetail,
   onOpenMembers,
 }: {
   detailStatus?: string;
   detailError?: string | null;
-  detail: import("@getpaseo/protocol/rooms/types").RoomDetail | null;
+  detail: RoomDetail | null;
   hostId: string | null;
   directory: RoomDirectoryAgent[];
   loadingEarlier: boolean;
   onLoadEarlier: () => void;
+  onRetryDetail: () => void;
   onOpenMembers: () => void;
 }) {
   const { t } = useTranslation();
   if (detailStatus === "loading" && !detail) {
     return (
-      <View style={styles.center}>
+      <View style={styles.center} testID="rooms-detail-loading">
         <LoadingSpinner color={styles.spinner.color} />
       </View>
     );
   }
-  if (detailStatus === "error") {
+  if (detailStatus === "error" && !detail) {
     return (
-      <EmptyState
-        title={t("rooms.loadFailed")}
-        body={detailError ?? ""}
-        testID="rooms-detail-error"
-      />
+      <View style={styles.center} testID="rooms-detail-error">
+        <Text style={styles.emptyTitle}>{t("rooms.loadFailed")}</Text>
+        <Text style={styles.muted}>{detailError ?? t("rooms.detailLoadFailedBody")}</Text>
+        <Button variant="default" onPress={onRetryDetail} testID="rooms-detail-retry">
+          {t("rooms.retry")}
+        </Button>
+      </View>
     );
   }
-  if (detail && hostId) {
-    return (
+  if (!detail || !hostId) return null;
+  return (
+    <View style={styles.transcriptWrap}>
+      {detailStatus === "error" ? (
+        <View style={styles.detailAlert}>
+          <Alert
+            variant="error"
+            size="sm"
+            title={t("rooms.detailRefreshFailed")}
+            description={detailError ?? t("rooms.detailLoadFailedBody")}
+            testID="rooms-detail-cached-error"
+          >
+            <Button variant="outline" size="sm" onPress={onRetryDetail} testID="rooms-detail-retry">
+              {t("rooms.retry")}
+            </Button>
+          </Alert>
+        </View>
+      ) : null}
+      {detailStatus === "loading" ? (
+        <View style={styles.refreshing} testID="rooms-detail-refreshing">
+          <LoadingSpinner size={14} color={styles.spinner.color} />
+          <Text style={styles.muted}>{t("rooms.refreshing")}</Text>
+        </View>
+      ) : null}
       <RoomTranscript
         serverId={hostId}
         room={detail}
@@ -1151,9 +1567,8 @@ function RoomsDetailBody({
         onLoadEarlier={onLoadEarlier}
         onAddMembers={onOpenMembers}
       />
-    );
-  }
-  return null;
+    </View>
+  );
 }
 
 function roomMatches(room: RoomSummary, needle: string): boolean {
@@ -1168,21 +1583,22 @@ function roomMatches(room: RoomSummary, needle: string): boolean {
 function MemberStrip({
   isCompact,
   room,
-  serverId,
+  directory,
   onOpenMembers,
   addLabel,
   pausedLabel,
 }: {
   isCompact: boolean;
   room: RoomSummary;
-  serverId: string;
-  onOpenMembers: () => void;
+  directory: RoomDirectoryAgent[];
+  onOpenMembers: (agentId?: string) => void;
   addLabel: string;
   pausedLabel: string;
 }) {
   const { t } = useTranslation();
   const visible = room.members.slice(0, 4);
   const extra = room.members.length - visible.length;
+  const openAllMembers = useCallback(() => onOpenMembers(), [onOpenMembers]);
   return (
     <View style={styles.memberStrip}>
       {isCompact ? (
@@ -1204,16 +1620,16 @@ function MemberStrip({
           {visible.map((member) => (
             <MemberChip
               key={member.agentId}
-              serverId={serverId}
-              agentId={member.agentId}
-              label={member.title || member.handle}
-              handle={member.handle}
+              member={member}
+              agent={directoryAgentById(directory, member.agentId)}
+              onOpenMembers={onOpenMembers}
             />
           ))}
           {extra > 0 ? (
             <PressHighlight
               accessibilityRole="button"
-              onPress={onOpenMembers}
+              accessibilityLabel={t("rooms.openAllMembers", { name: room.name })}
+              onPress={openAllMembers}
               highlightStyle={styles.memberChipHighlight}
               style={styles.memberChip}
             >
@@ -1222,7 +1638,12 @@ function MemberStrip({
           ) : null}
         </>
       )}
-      <Button variant="secondary" onPress={onOpenMembers} testID="rooms-add-members">
+      <Button
+        variant="secondary"
+        onPress={openAllMembers}
+        accessibilityLabel={addLabel}
+        testID="rooms-add-members"
+      >
         {addLabel}
       </Button>
       {!isCompact && room.paused === "manual" ? (
@@ -1233,38 +1654,69 @@ function MemberStrip({
 }
 
 function MemberChip({
-  serverId,
-  agentId,
-  label,
-  handle,
+  member,
+  agent,
+  onOpenMembers,
 }: {
-  serverId: string;
-  agentId: string;
-  label: string;
-  handle: string;
+  member: RoomSummary["members"][number];
+  agent?: RoomDirectoryAgent;
+  onOpenMembers: (agentId?: string) => void;
 }) {
-  const openAgent = useCallback(() => {
-    navigateToAgent({ serverId, agentId });
-  }, [agentId, serverId]);
+  const { t } = useTranslation();
+  const label = member.title || member.handle;
+  const statusLabel = memberStatusLabel(agent, t);
+  const statusDotStyle = memberStatusDotStyle(agent);
+  const openMembers = useCallback(
+    () => onOpenMembers(member.agentId),
+    [member.agentId, onOpenMembers],
+  );
   return (
     <PressHighlight
       accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={openAgent}
+      accessibilityLabel={`${t("rooms.openMembersFor", { name: label })}, ${statusLabel}`}
+      onPress={openMembers}
       highlightStyle={styles.memberChipHighlight}
       style={styles.memberChip}
+      testID={`rooms-member-chip-${member.agentId}`}
     >
-      <RoomAvatar label={label} seed={agentId} size={18} />
-      <Text style={styles.memberChipText}>@{handle}</Text>
+      <RoomAvatar label={label} seed={member.agentId} size={18} />
+      <Text style={styles.memberChipText}>@{member.handle}</Text>
+      <View accessibilityLabel={statusLabel} style={[styles.statusDot, statusDotStyle]} />
     </PressHighlight>
   );
 }
 
-function EmptyState({ title, body, testID }: { title: string; body: string; testID: string }) {
+function memberStatusLabel(
+  agent: RoomDirectoryAgent | undefined,
+  t: ReturnType<typeof useTranslation>["t"],
+): string {
+  if (!agent) return t("rooms.statusUnknown");
+  if (agent.running) return t("rooms.running");
+  return t("rooms.idle");
+}
+
+function memberStatusDotStyle(agent: RoomDirectoryAgent | undefined) {
+  if (!agent) return styles.statusDotUnknown;
+  if (agent.running) return styles.statusDotRunning;
+  return styles.statusDotIdle;
+}
+
+function EmptyState({
+  title,
+  body,
+  testID,
+  children,
+}: {
+  title: string;
+  body: string;
+  testID: string;
+  children?: ReactNode;
+}) {
   return (
     <View style={styles.center} testID={testID}>
       <Text style={styles.emptyTitle}>{title}</Text>
       <Text style={styles.muted}>{body}</Text>
+      {children}
     </View>
   );
 }
@@ -1293,8 +1745,11 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
+    minWidth: 0,
   },
   hostLabel: {
+    flex: 1,
+    minWidth: 0,
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
   },
@@ -1313,6 +1768,10 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.spacing[3],
     paddingBottom: theme.spacing[2],
   },
+  alertWrap: {
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[2],
+  },
   body: {
     flex: 1,
     flexDirection: "row",
@@ -1322,13 +1781,13 @@ const styles = StyleSheet.create((theme) => ({
     width: 320,
     minHeight: 0,
     alignSelf: "stretch",
-    borderRightWidth: 1,
-    borderRightColor: theme.colors.border,
+    borderEndWidth: 1,
+    borderEndColor: theme.colors.border,
   },
   listPaneCompact: {
     width: "100%",
     flex: 1,
-    borderRightWidth: 0,
+    borderEndWidth: 0,
   },
   listScroll: {
     flex: 1,
@@ -1345,6 +1804,10 @@ const styles = StyleSheet.create((theme) => ({
   listHeadLabel: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
+  },
+  loadMoreWrap: {
+    alignItems: "center",
+    paddingVertical: theme.spacing[2],
   },
   detailPane: {
     flex: 1,
@@ -1410,12 +1873,28 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surface0,
   },
   memberAvatarOverlap: {
-    marginLeft: -6,
+    marginStart: -6,
   },
   memberCount: {
-    marginLeft: theme.spacing[1.5],
+    marginStart: theme.spacing[1.5],
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
+  },
+  statusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  statusDotRunning: {
+    backgroundColor: theme.colors.statusSuccess,
+  },
+  statusDotIdle: {
+    backgroundColor: theme.colors.foregroundMuted,
+  },
+  statusDotUnknown: {
+    borderWidth: 1,
+    borderColor: theme.colors.foregroundMuted,
+    backgroundColor: "transparent",
   },
   pauseBanner: {
     flexDirection: "row",
@@ -1429,6 +1908,21 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     color: theme.colors.foreground,
     fontSize: theme.fontSize.sm,
+  },
+  transcriptWrap: {
+    flex: 1,
+    minHeight: 0,
+  },
+  detailAlert: {
+    paddingHorizontal: theme.spacing[3],
+    paddingTop: theme.spacing[2],
+  },
+  refreshing: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: theme.spacing[2],
+    paddingVertical: theme.spacing[2],
   },
   center: {
     flex: 1,
@@ -1447,11 +1941,6 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
     textAlign: "center",
-  },
-  error: {
-    color: theme.colors.destructive,
-    paddingHorizontal: theme.spacing[4],
-    paddingVertical: theme.spacing[2],
   },
   spinner: {
     color: theme.colors.foregroundMuted,

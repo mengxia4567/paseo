@@ -3559,6 +3559,14 @@ export class DaemonClientCore {
     return this.getLastServerInfoMessage()?.features?.rooms === true;
   }
 
+  supportsRoomsPagination(): boolean {
+    return this.getLastServerInfoMessage()?.features?.roomsPagination === true;
+  }
+
+  supportsRoomsScopedEvents(): boolean {
+    return this.getLastServerInfoMessage()?.features?.roomsScopedEvents === true;
+  }
+
   private requireRooms(): void {
     if (!this.isConnected) {
       throw this.unavailableError();
@@ -3571,18 +3579,40 @@ export class DaemonClientCore {
     }
   }
 
-  private throwRoomError(error: string | null): void {
-    if (error) throw new Error(error);
+  private throwRoomError(error: string | null, errorCode?: string | null): void {
+    if (!error) return;
+    if (errorCode) {
+      throw Object.assign(new Error(error), {
+        code: errorCode,
+        errorCode,
+      });
+    }
+    throw new Error(error);
   }
 
   async listRooms(): Promise<RoomSummary[]> {
+    return (await this.listRoomsPage()).rooms;
+  }
+
+  async listRoomsPage(input: { limit?: number; cursor?: string } = {}): Promise<{
+    rooms: RoomSummary[];
+    nextCursor: string | null;
+  }> {
     this.requireRooms();
+    const paginated = this.supportsRoomsPagination();
     const payload = await this.sendCorrelatedSessionRequest({
-      message: { type: "room.list.request" },
+      message: {
+        type: "room.list.request",
+        ...(paginated && input.limit !== undefined ? { limit: input.limit } : {}),
+        ...(paginated && input.cursor !== undefined ? { cursor: input.cursor } : {}),
+      },
       responseType: "room.list.response",
     });
-    this.throwRoomError(payload.error);
-    return payload.rooms;
+    this.throwRoomError(payload.error, payload.errorCode);
+    return {
+      rooms: payload.rooms,
+      nextCursor: payload.nextCursor ?? null,
+    };
   }
 
   async createRoom(input: {
@@ -3600,7 +3630,7 @@ export class DaemonClientCore {
       },
       responseType: "room.create.response",
     });
-    this.throwRoomError(payload.error);
+    this.throwRoomError(payload.error, payload.errorCode);
     if (!payload.room) throw new Error("The host did not return the created room");
     return payload.room;
   }
@@ -3620,7 +3650,7 @@ export class DaemonClientCore {
       },
       responseType: "room.inspect.response",
     });
-    this.throwRoomError(payload.error);
+    this.throwRoomError(payload.error, payload.errorCode);
     return payload.room;
   }
 
@@ -3639,7 +3669,7 @@ export class DaemonClientCore {
       },
       responseType: "room.post.response",
     });
-    this.throwRoomError(payload.error);
+    this.throwRoomError(payload.error, payload.errorCode);
     if (!payload.message || !payload.room) {
       throw new Error("The host did not return the posted room message");
     }
@@ -3656,7 +3686,7 @@ export class DaemonClientCore {
       },
       responseType: "room.add_member.response",
     });
-    this.throwRoomError(payload.error);
+    this.throwRoomError(payload.error, payload.errorCode);
     if (!payload.room) throw new Error("The host did not return the updated room");
     return payload.room;
   }
@@ -3671,7 +3701,7 @@ export class DaemonClientCore {
       },
       responseType: "room.remove_member.response",
     });
-    this.throwRoomError(payload.error);
+    this.throwRoomError(payload.error, payload.errorCode);
     if (!payload.room) throw new Error("The host did not return the updated room");
     return payload.room;
   }
@@ -3686,7 +3716,7 @@ export class DaemonClientCore {
       },
       responseType: "room.set_paused.response",
     });
-    this.throwRoomError(payload.error);
+    this.throwRoomError(payload.error, payload.errorCode);
     if (!payload.room) throw new Error("The host did not return the updated room");
     return payload.room;
   }
@@ -3701,7 +3731,7 @@ export class DaemonClientCore {
       },
       responseType: "room.mark_seen.response",
     });
-    this.throwRoomError(payload.error);
+    this.throwRoomError(payload.error, payload.errorCode);
     if (!payload.room) throw new Error("The host did not return the updated room");
     return payload.room;
   }
@@ -3712,7 +3742,7 @@ export class DaemonClientCore {
       message: { type: "room.delete.request", roomId },
       responseType: "room.delete.response",
     });
-    this.throwRoomError(payload.error);
+    this.throwRoomError(payload.error, payload.errorCode);
     return payload.roomId;
   }
 
