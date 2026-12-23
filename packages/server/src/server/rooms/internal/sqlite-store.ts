@@ -1291,6 +1291,23 @@ export function createSqliteRoomStore(database: DaemonDatabase): RoomStore {
       );
     },
 
+    listOrphanWakes() {
+      return database.read((sql) =>
+        sql
+          .all<{ room_id: string; agent_id: string }>(
+            "SELECT DISTINCT w.room_id, w.agent_id FROM room_member_wakes w " +
+              "JOIN room_members m ON m.room_id = w.room_id AND m.agent_id = w.agent_id " +
+              "JOIN rooms r ON r.id = w.room_id " +
+              "WHERE w.seq > m.read_cursor AND r.paused = 'none' AND NOT EXISTS (" +
+              "SELECT 1 FROM room_deliveries d WHERE d.room_id = w.room_id " +
+              "AND d.agent_id = w.agent_id AND d.status IN ('pending', 'failed') " +
+              "AND d.through_seq > m.read_cursor" +
+              ") ORDER BY w.room_id ASC, w.agent_id ASC",
+          )
+          .map((row) => ({ roomId: row.room_id, agentId: row.agent_id })),
+      );
+    },
+
     cleanupExpiredMetadata(input) {
       return database.write((sql) => ({
         deliveredDeliveries: sql.run(

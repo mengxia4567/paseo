@@ -496,6 +496,7 @@ export class RoomService {
       const retryable = this.store.listRetryableDeliveries();
       await this.withdrawPausedDeliveries(retryable);
       await this.deliverRetryRecords(retryable, { ignoreBackoff: true });
+      await this.deliverOrphanWakes();
       await this.retryDueWithdrawals({ ignoreBackoff: true });
     });
   }
@@ -597,6 +598,7 @@ export class RoomService {
     await this.trackRetrySweep(async () => {
       const due = this.store.listDueDeliveries(this.now());
       await this.deliverRetryRecords(due, { ignoreBackoff: false });
+      await this.deliverOrphanWakes();
       await this.retryDueWithdrawals({ ignoreBackoff: false });
     });
   }
@@ -1070,6 +1072,21 @@ export class RoomService {
           ignoreBackoff: options.ignoreBackoff,
         }).catch((error) =>
           this.logger.warn({ err: error, ...pair }, "Failed to retry room delivery"),
+        ),
+      ),
+    );
+  }
+
+  private async deliverOrphanWakes(): Promise<void> {
+    const wakes = this.store.listOrphanWakes();
+    if (wakes.length === 0) return;
+    await Promise.allSettled(
+      wakes.map(({ roomId, agentId }) =>
+        this.deliverMember(roomId, agentId, {
+          retryPending: true,
+          ignoreBackoff: true,
+        }).catch((error) =>
+          this.logger.warn({ err: error, roomId, agentId }, "Failed to schedule orphan room wake"),
         ),
       ),
     );

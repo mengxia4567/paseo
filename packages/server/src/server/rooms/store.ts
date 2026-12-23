@@ -159,6 +159,8 @@ export interface RoomStore {
   markDeliveryFailed(input: MarkRoomDeliveryFailedInput): void;
   listRetryableDeliveries(): RoomDeliveryRecord[];
   listDueDeliveries(dueAt: string): RoomDeliveryRecord[];
+  /** Wakes that have no open delivery, e.g. after a crash between message commit and scheduling. */
+  listOrphanWakes(): Array<{ roomId: string; agentId: string }>;
   markMemberRead(input: { roomId: string; agentId: string; seq: number }): RoomMemberRecord | null;
   cleanupExpiredMetadata(input: CleanupRoomMetadataInput): CleanupRoomMetadataResult;
   removeAgentEverywhere(input: RemoveAgentFromRoomsStoreInput): AgentRoomRemovalResult[];

@@ -1166,6 +1166,42 @@ describe("RoomService delivery lanes, retries, and pagination", () => {
     }
   });
 
+  test("replays a persisted wake that has no delivery row after a restart", async () => {
+    const harness = createHarness({
+      agents: [{ id: "a", title: "Alpha" }],
+      retryPollIntervalMs: 0,
+    });
+    try {
+      const room = await harness.service.createRoom({
+        name: "Orphan wake",
+        memberAgentIds: ["a"],
+      });
+      harness.store.postRoomMessage({
+        roomId: room.id,
+        messageId: "msg_orphan_wake",
+        text: "recover this wake",
+        author: { kind: "human" },
+        humanMentioned: false,
+        targetAgentIds: ["a"],
+        createdAt: "2026-12-22T08:00:01.000Z",
+      });
+      expect(harness.delivery.enqueues).toHaveLength(0);
+      await harness.service.close();
+
+      const restarted = harness.createService({ retryPollIntervalMs: 0 });
+      try {
+        await restarted.start();
+        expect(harness.delivery.enqueues).toHaveLength(1);
+        expect(harness.delivery.enqueues[0]).toMatchObject({ recipientId: "a" });
+        expect(harness.delivery.enqueues[0]!.text).toContain("recover this wake");
+      } finally {
+        await restarted.close();
+      }
+    } finally {
+      harness.database.close();
+    }
+  });
+
   test("rechecks room state and revision after resolveAgent and before enqueue", async () => {
     const harness = createHarness({
       agents: [{ id: "a", title: "Alpha" }],
