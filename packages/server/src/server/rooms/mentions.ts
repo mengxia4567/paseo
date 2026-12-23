@@ -218,20 +218,24 @@ function curlyQuoteCloseMap(
   closing: string,
 ): Map<number, number> {
   const openings: number[] = [];
-  const closes = new Map<number, number>();
-  let nextOpening = 0;
+  const closes: number[] = [];
   let index = lineStart;
   while (index < lineEnd) {
     const point = readCodePoint(text, index);
-    if (point.char === opening) {
-      openings.push(index);
-    } else if (point.char === closing && nextOpening < openings.length) {
-      closes.set(openings[nextOpening]!, index + point.width);
-      nextOpening += 1;
-    }
+    if (point.char === opening) openings.push(index);
+    else if (point.char === closing) closes.push(index + point.width);
     index += point.width;
   }
-  return closes;
+  const pairs = new Map<number, number>();
+  let closeIndex = 0;
+  for (const openingIndex of openings) {
+    while (closeIndex < closes.length && closes[closeIndex]! <= openingIndex) {
+      closeIndex += 1;
+    }
+    if (closeIndex >= closes.length) break;
+    pairs.set(openingIndex, closes[closeIndex]!);
+  }
+  return pairs;
 }
 
 interface MentionState {

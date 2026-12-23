@@ -208,6 +208,7 @@ describe("personal Mac install helpers", () => {
     expect(script).toContain('rm -rf "$backup"');
     expect(script).toContain("receipt_ready");
     expect(script).toContain("relaunch_old");
+    expect(script).toContain("interrupt_swap");
   });
 });
 

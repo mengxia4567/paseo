@@ -63,6 +63,11 @@ describe("room mentions", () => {
 
   it("handles curly quotes and long unmatched quote runs linearly", () => {
     expect(findMentionQuery("“@impl”", 6)).toBeNull();
+    expect(
+      splitMentionSegments("“a “@impl” c “@实现工程师”", {
+        handles: ["impl", "实现工程师"],
+      }).filter((segment) => segment.kind === "mention"),
+    ).toEqual([]);
     const input = `${"“".repeat(200_000)} @impl`;
     const started = performance.now();
     const masked = maskRoomIgnoredMentionRegions(input);

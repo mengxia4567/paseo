@@ -86,6 +86,11 @@ describe("room mentions", () => {
     expect(parseRoomMentions("mail a@example.com", members).explicit).toBe(false);
   });
 
+  test("keeps mentions masked in overlapping curly quote spans", () => {
+    const parsed = parseRoomMentions("“a “@impl” c “@实现工程师”", members);
+    expect([...parsed.memberAgentIds]).toEqual([]);
+  });
+
   test("scans 200KB and 1MB continuous text in linear time", () => {
     const measure = (size: number): number => {
       const input = `${"a1._%+-".repeat(Math.ceil(size / 7)).slice(0, size)} @impl`;

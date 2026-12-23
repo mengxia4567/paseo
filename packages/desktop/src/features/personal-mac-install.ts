@@ -105,7 +105,9 @@ write_failure_reason() {
 
 fail_before_swap() {
   write_failure_reason "$1"
-  relaunch_old
+  if [[ "\${2:-}" != "keep-running" ]]; then
+    relaunch_old
+  fi
   exit 1
 }
 
@@ -118,9 +120,9 @@ process_running() {
 }
 
 relaunch_old() {
-  # The updater normally quits the old app shortly after handing off. Wait briefly so we reopen
-  # the old bundle after that exit rather than racing it with a duplicate launch.
-  local wait_deadline=$((SECONDS + 2))
+  # The updater normally quits the old app shortly after handing off. Wait for that exit before
+  # reopening so we do not race it with a duplicate launch.
+  local wait_deadline=$((SECONDS + wait_timeout))
   while process_running "$app_pid" && (( SECONDS < wait_deadline )); do
     sleep 0.2
   done
@@ -165,18 +167,36 @@ fi
 wait_start=$SECONDS
 while process_running "$app_pid"; do
   if (( SECONDS - wait_start >= wait_timeout )); then
-    fail_before_swap "timed out waiting for the running app to quit"
+    fail_before_swap "timed out waiting for the running app to quit" "keep-running"
   fi
   sleep 0.2
 done
 
+swapping=0
+interrupt_swap() {
+  if [[ "$swapping" -eq 1 && -e "$backup" ]]; then
+    if [[ -e "$target" ]]; then
+      mv "$target" "\${stage_root}/interrupted-Paseo.app" 2>/dev/null || true
+    fi
+    mv "$backup" "$target" 2>/dev/null || true
+  fi
+  write_failure_reason "installer interrupted during swap"
+  exit 1
+}
+trap interrupt_swap HUP INT TERM
+
+swapping=1
 if ! mv "$target" "$backup"; then
+  swapping=0
   fail_before_swap "could not move the installed app to backup"
 fi
 if ! mv "$staged_app" "$target"; then
+  swapping=0
   mv "$backup" "$target" 2>/dev/null || true
   fail_before_swap "could not move the staged app into place"
 fi
+swapping=0
+trap - HUP INT TERM
 xattr -dr com.apple.quarantine "$target" 2>/dev/null || true
 
 new_pid=""
