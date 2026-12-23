@@ -83,6 +83,14 @@ test("personal-mac confirms the same Personal Release run's verify job", () => {
   const publishSteps = jobStepsText(workflow.jobs.publish);
   assert.match(publishSteps, /actions\/runs\/\$RELEASE_RUN_ID\/jobs/);
   assert.match(publishSteps, /verify_line.*!= "completed success"/);
+
+  for (const steps of [versionSteps, publishSteps]) {
+    const jobQueries = steps
+      .split("\n")
+      .filter((line) => line.includes("actions/runs/$RELEASE_RUN_ID/jobs"));
+    assert.ok(jobQueries.length > 0);
+    assert.ok(jobQueries.every((line) => line.includes("gh api -X GET")));
+  }
 });
 
 test("personal-mac publish always reports ready or failed without leaking logs or tokens", () => {

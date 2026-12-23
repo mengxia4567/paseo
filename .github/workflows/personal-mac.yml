@@ -127,7 +127,7 @@ jobs:
             run_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID" 2>/dev/null || true)"
             run_status="$(jq -r '.status // empty' <<< "$run_json" 2>/dev/null || true)"
             run_conclusion="$(jq -r '.conclusion // empty' <<< "$run_json" 2>/dev/null || true)"
-            jobs_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID/jobs" -F per_page=100 2>/dev/null || true)"
+            jobs_json="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID/jobs" -F per_page=100 2>/dev/null || true)"
             verify_line="$(jq -r '.jobs[] | select(.name == "verify") | "\(.status) \(.conclusion // "")"' <<< "$jobs_json" 2>/dev/null | head -1 || true)"
             if [[ -n "$verify_line" ]]; then
               verify_status="${verify_line%% *}"
@@ -305,7 +305,7 @@ jobs:
         if: ${{ needs.version.outputs.sha != '' && needs.version.outputs.version != '' }}
         run: |
           set -euo pipefail
-          verify_line="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID/jobs" -F per_page=100 \
+          verify_line="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID/jobs" -F per_page=100 \
             --jq '.jobs[] | select(.name == "verify") | "\(.status) \(.conclusion // "")"' | head -1 || true)"
           if [[ "$verify_line" != "completed success" ]]; then
             echo "::error::Personal Release verify did not succeed (got: ${verify_line:-missing})"
