@@ -249,7 +249,7 @@ describe("TabStrip", () => {
     });
 
     const chipEl = page.getByTestId("workspace-tab-agent_agent-a");
-    await expect.element(page.getByTestId("workspace-tab-resize-agent-a")).toBeVisible();
+    await expect.element(page.getByTestId("workspace-resize-grip-agent-a")).toBeVisible();
     const autoWidth = chipEl.element().getBoundingClientRect().width;
 
     await page.getByTestId("menu-show-full-title").click();
@@ -279,7 +279,7 @@ describe("TabStrip", () => {
       paneId: "pane-1",
       onSelect,
     });
-    const grip = page.getByTestId("workspace-tab-resize-agent-a");
+    const grip = page.getByTestId("workspace-resize-grip-agent-a");
     await expect
       .element(grip)
       .toHaveAttribute("aria-label", "Resize Keyboard resize session title");
@@ -298,7 +298,7 @@ describe("TabStrip", () => {
       paneId: "pane-1",
       onSelect,
     });
-    const grip = page.getByTestId("workspace-tab-resize-agent-a").element() as HTMLElement;
+    const grip = page.getByTestId("workspace-resize-grip-agent-a").element() as HTMLElement;
     const rect = grip.getBoundingClientRect();
     const clientY = rect.top + rect.height / 2;
     const pointer = (type: string, clientX: number) =>
@@ -327,7 +327,7 @@ describe("TabStrip", () => {
     expect(tabWidths.snapshot()["agent-a"]).toEqual(expect.any(Number));
     expect(onSelect.mock.calls).toEqual([]);
 
-    const nextGrip = page.getByTestId("workspace-tab-resize-agent-a").element() as HTMLElement;
+    const nextGrip = page.getByTestId("workspace-resize-grip-agent-a").element() as HTMLElement;
     await act(async () => {
       nextGrip.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     });
@@ -346,7 +346,7 @@ describe("TabStrip", () => {
     const chipEl = page.getByTestId("workspace-tab-agent_agent-a");
     await expect.poll(() => chipEl.element().getBoundingClientRect().width).toBeGreaterThan(500);
     const fullWidth = chipEl.element().getBoundingClientRect().width;
-    const grip = page.getByTestId("workspace-tab-resize-agent-a").element() as HTMLElement;
+    const grip = page.getByTestId("workspace-resize-grip-agent-a").element() as HTMLElement;
     const rect = grip.getBoundingClientRect();
     const clientY = rect.top + rect.height / 2;
     const pointer = (type: string, clientX: number) =>
@@ -389,7 +389,7 @@ describe("TabStrip", () => {
           page.getByTestId("workspace-tab-agent_agent-a").element().getBoundingClientRect().width,
       )
       .toBeGreaterThan(500);
-    const keyboardGrip = page.getByTestId("workspace-tab-resize-agent-a").element() as HTMLElement;
+    const keyboardGrip = page.getByTestId("workspace-resize-grip-agent-a").element() as HTMLElement;
     keyboardGrip.focus();
     await userEvent.keyboard("{ArrowLeft}");
     expect(keyboardWidths.snapshot()).toEqual({ "agent-a": 420 });
@@ -405,7 +405,7 @@ describe("TabStrip", () => {
     const chipEl = page.getByTestId("workspace-tab-agent_agent-a");
     await expect.poll(() => chipEl.element().getBoundingClientRect().width).toBeLessThan(420);
     const fullWidth = chipEl.element().getBoundingClientRect().width;
-    const grip = page.getByTestId("workspace-tab-resize-agent-a").element() as HTMLElement;
+    const grip = page.getByTestId("workspace-resize-grip-agent-a").element() as HTMLElement;
     const rect = grip.getBoundingClientRect();
     const pointer = (type: string, clientX: number) =>
       new PointerEvent(type, {

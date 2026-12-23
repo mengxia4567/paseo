@@ -93,6 +93,7 @@ interface RoomHarness {
   delivery: FakeRoomDelivery;
   events: RoomEvent[];
   service: RoomService;
+  createService: (overrides?: Partial<RoomServiceOptions>) => RoomService;
   setAgents: (...agents: FakeAgent[]) => void;
   setNow: (value: string) => void;
   setAgentStorageGet: (
@@ -181,9 +182,9 @@ function createHarness(
       ? { maintenanceIntervalMs: input.maintenanceIntervalMs }
       : {}),
   };
-  const service = new RoomService({
-    ...serviceOptions,
-  });
+  const createService = (overrides: Partial<RoomServiceOptions> = {}) =>
+    new RoomService({ ...serviceOptions, ...overrides });
+  const service = createService();
   service.subscribe((event) => events.push(event));
   if (input.autoDeliver) {
     delivery.autoDeliver = async (message) => {
@@ -196,6 +197,7 @@ function createHarness(
     delivery,
     events,
     service,
+    createService,
     setAgents,
     setNow: (value) => {
       now = value;
@@ -963,6 +965,54 @@ describe("RoomService remediation behavior", () => {
     }
   });
 
+  test("uses the configured technical page size when agent room_read omits limit", async () => {
+    const harness = createHarness({
+      agents: [{ id: "a", title: "Alpha" }],
+      deliveryBatchSize: 2,
+    });
+    try {
+      const room = await harness.service.createRoom({
+        name: "Default read page",
+        memberAgentIds: ["a"],
+      });
+      for (let index = 1; index <= 5; index += 1) {
+        await harness.service.postRoomMessage({
+          roomId: room.id,
+          text: `m${index}`,
+          poster: { kind: "human" },
+        });
+      }
+
+      const first = await harness.service.readRoomAsAgent({
+        roomId: room.id,
+        agentId: "a",
+      });
+      expect(first.messages.map((message) => message.text)).toEqual(["m1", "m2"]);
+      expect(first).toMatchObject({
+        readMode: "unread",
+        readCursor: 3,
+        hasMoreUnread: true,
+      });
+
+      const second = await harness.service.readRoomAsAgent({
+        roomId: room.id,
+        agentId: "a",
+      });
+      expect(second.messages.map((message) => message.text)).toEqual(["m3", "m4"]);
+      expect(second).toMatchObject({ readCursor: 5, hasMoreUnread: true });
+
+      const third = await harness.service.readRoomAsAgent({
+        roomId: room.id,
+        agentId: "a",
+      });
+      expect(third.messages.map((message) => message.text)).toEqual(["m5"]);
+      expect(third).toMatchObject({ readCursor: 6, hasMoreUnread: false });
+    } finally {
+      await harness.service.close();
+      harness.database.close();
+    }
+  });
+
   test("persists English system text with optional systemEvent codes", async () => {
     const harness = createHarness({
       agents: [
@@ -1078,6 +1128,40 @@ describe("RoomService delivery lanes, retries, and pagination", () => {
       expect(harness.delivery.withdraws).toHaveLength(1);
     } finally {
       await harness.service.close();
+      harness.database.close();
+    }
+  });
+
+  test("withdraws queued deliveries for a paused room when the service restarts", async () => {
+    const harness = createHarness({
+      agents: [{ id: "a", title: "Alpha" }],
+      retryPollIntervalMs: 0,
+    });
+    try {
+      const room = await harness.service.createRoom({
+        name: "Paused restart",
+        memberAgentIds: ["a"],
+      });
+      await harness.service.postRoomMessage({
+        roomId: room.id,
+        text: "queued before pause",
+        poster: { kind: "human" },
+      });
+      harness.delivery.withdrawFailuresRemaining = 1;
+      await harness.service.setPaused({ roomId: room.id, paused: true });
+      expect(harness.delivery.withdrawAttempts).toHaveLength(1);
+      expect(harness.delivery.withdraws).toHaveLength(0);
+      await harness.service.close();
+
+      const restarted = harness.createService({ retryPollIntervalMs: 0 });
+      try {
+        await restarted.start();
+        expect(harness.delivery.withdrawAttempts).toHaveLength(2);
+        expect(harness.delivery.withdraws).toHaveLength(1);
+      } finally {
+        await restarted.close();
+      }
+    } finally {
       harness.database.close();
     }
   });

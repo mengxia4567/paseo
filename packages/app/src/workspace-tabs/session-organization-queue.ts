@@ -38,22 +38,46 @@ function isCasConflict(error: unknown): boolean {
   return error instanceof Error && CAS_CONFLICT_PATTERN.test(error.message);
 }
 
-function mergeGroupsPreservingExtras(
-  currentGroups: SessionOrganization["groups"],
+interface GroupDelta {
+  removedIds: Set<string>;
+  upserts: SessionOrganization["groups"];
+}
+
+function deriveGroupDelta(
+  previousGroups: SessionOrganization["groups"],
   nextGroups: SessionOrganization["groups"],
+): GroupDelta {
+  const previousById = new Map(previousGroups.map((group) => [group.id, group]));
+  const nextIds = new Set(nextGroups.map((group) => group.id));
+  return {
+    removedIds: new Set(
+      previousGroups.filter((group) => !nextIds.has(group.id)).map((group) => group.id),
+    ),
+    upserts: nextGroups.filter((group) => !equal(group, previousById.get(group.id))),
+  };
+}
+
+function applyGroupDelta(
+  currentGroups: SessionOrganization["groups"],
+  delta: GroupDelta,
 ): SessionOrganization["groups"] {
-  const currentById = new Map(currentGroups.map((group) => [group.id, group]));
-  return nextGroups.map((group) => {
-    const existing = currentById.get(group.id);
-    if (!existing) return { ...group, members: [...group.members] };
-    return {
-      ...group,
+  const groups = currentGroups.filter((group) => !delta.removedIds.has(group.id));
+  for (const next of delta.upserts) {
+    const index = groups.findIndex((group) => group.id === next.id);
+    if (index < 0) {
+      groups.push({ ...next, members: [...next.members] });
+      continue;
+    }
+    const existing = groups[index]!;
+    groups[index] = {
       ...existing,
-      id: group.id,
-      name: group.name,
-      members: [...group.members],
+      ...next,
+      id: next.id,
+      name: next.name,
+      members: [...next.members],
     };
-  });
+  }
+  return groups;
 }
 
 /**
@@ -69,9 +93,10 @@ function deriveReducer(
   const groupsChanged = !equal(update.groups, current.groups);
   const pinnedChanged = !equal(update.pinned, current.pinned);
   if (!groupsChanged && !pinnedChanged) return (state) => state;
+  const groupDelta = groupsChanged ? deriveGroupDelta(current.groups, update.groups) : null;
   return (state) => ({
     ...state,
-    ...(groupsChanged ? { groups: mergeGroupsPreservingExtras(state.groups, update.groups) } : {}),
+    ...(groupDelta ? { groups: applyGroupDelta(state.groups, groupDelta) } : {}),
     ...(pinnedChanged ? { pinned: [...update.pinned] } : {}),
   });
 }

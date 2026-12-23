@@ -590,6 +590,20 @@ describe("rooms UI", () => {
     ]);
   });
 
+  it("keeps the caret position when completing a mention in the middle of a draft", async () => {
+    const view = mount(
+      <ControlledComposer members={members} directory={directory} onSend={noop} />,
+    );
+    const input = view.querySelector<HTMLTextAreaElement>('[data-testid="rooms-composer-input"]');
+    await userEvent.click(input!);
+    await userEvent.keyboard("hello world");
+    await userEvent.keyboard("{ArrowLeft}".repeat(5));
+    await userEvent.keyboard("@im");
+    expect(view.querySelector('[data-testid="rooms-mention-impl"]')).not.toBeNull();
+    await userEvent.keyboard("{Enter}");
+    expect(input?.value).toBe("hello @impl world");
+  });
+
   it("shows unknown member state and keeps sheet operation errors inline", async () => {
     const unknown: RoomMember = {
       agentId: "agent_missing",

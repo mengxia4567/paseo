@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
-import { buildRoomDirectory, isRoomEligibleAgent } from "./directory";
+import { buildRoomDirectory, isRoomEligibleAgent, roomHandleForAgent } from "./directory";
 
 function agent(overrides: Partial<Agent> & { internal?: boolean } = {}): Agent {
   return {
@@ -61,5 +61,11 @@ describe("room directory eligibility", () => {
     });
     expect(rows.map((row) => row.agentId)).toEqual(["ok"]);
     expect(rows[0]).toMatchObject({ available: true, running: false });
+  });
+
+  it("derives the same Unicode handle base as the daemon", () => {
+    expect(roomHandleForAgent(agent({ title: "レビュー担当" }))).toBe("レビュー担当");
+    expect(roomHandleForAgent(agent({ title: "Développeur · API" }))).toBe("développeur-api");
+    expect(roomHandleForAgent(agent({ id: "agent_1", title: "Human" }))).toBe("human-2");
   });
 });

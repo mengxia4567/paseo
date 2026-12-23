@@ -8,9 +8,12 @@ import {
 
 const requestId = z.string();
 const roomId = z.string().min(1);
-const messageText = z.string().min(1).refine((value) => value.trim().length > 0, {
-  message: "Room message cannot be empty",
-});
+const messageText = z
+  .string()
+  .min(1)
+  .refine((value) => value.trim().length > 0, {
+    message: "Room message cannot be empty",
+  });
 const responseErrorFields = {
   error: z.string().nullable(),
   errorCode: z.string().nullable().optional(),

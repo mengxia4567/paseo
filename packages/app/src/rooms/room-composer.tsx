@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   Platform,
   ScrollView,
@@ -17,6 +17,7 @@ import { FormTextInput } from "@/components/ui/form-field";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { isWeb } from "@/constants/platform";
 import { KeyboardTranslateView } from "@/keyboard/shift";
 import { findMentionQuery, insertMention, normalizeRoomHandleKey } from "./mention";
 import type { RoomDirectoryAgent } from "./directory";
@@ -34,6 +35,27 @@ interface MentionOption {
 interface SelectionRange {
   start: number;
   end: number;
+}
+
+function readSelectionAfterNativeChange(
+  inputRef: RefObject<EditingTextInputHandle | null>,
+  valueLength: number,
+  previous: SelectionRange,
+): SelectionRange {
+  if (isWeb) {
+    const native = inputRef.current?.getNativeRef?.() as
+      | { selectionStart?: unknown; selectionEnd?: unknown }
+      | null
+      | undefined;
+    if (typeof native?.selectionStart === "number" && typeof native?.selectionEnd === "number") {
+      const start = Math.max(0, Math.min(native.selectionStart, valueLength));
+      const end = Math.max(start, Math.min(native.selectionEnd, valueLength));
+      return { start, end };
+    }
+  }
+  const start = Math.max(0, Math.min(previous.start, valueLength));
+  const end = Math.max(start, Math.min(previous.end, valueLength));
+  return { start, end };
 }
 
 export function RoomComposer({
@@ -164,9 +186,13 @@ export function RoomComposer({
 
   const handleChangeText = useCallback(
     (value: string) => {
-      const nextSelection = { start: value.length, end: value.length };
+      const nextSelection = readSelectionAfterNativeChange(
+        inputRef,
+        value.length,
+        selectionRef.current,
+      );
       selectionRef.current = nextSelection;
-      setCursor(value.length);
+      setCursor(nextSelection.end);
       setMentionIndex(0);
       setDismissedMentionStart(null);
       setSendError(null);

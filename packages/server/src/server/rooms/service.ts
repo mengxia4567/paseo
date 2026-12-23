@@ -409,11 +409,12 @@ export class RoomService {
           `Agent ${input.agentId} is not a member of room ${input.roomId}`,
         );
       }
+      const limit = input.limit ?? this.deliveryBatchSize;
       if (input.beforeSeq !== undefined) {
         const detail = this.store.inspectRoom({
           roomId: input.roomId,
           beforeSeq: input.beforeSeq,
-          ...(input.limit !== undefined ? { limit: input.limit } : {}),
+          limit,
         });
         if (!detail) throw new RoomError("room_not_found", `Room not found: ${input.roomId}`);
         return {
@@ -426,7 +427,7 @@ export class RoomService {
       const page = this.store.readMessagesAfter({
         roomId: input.roomId,
         afterSeq: member.readCursor,
-        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+        limit,
       });
       if (!page) throw new RoomError("room_not_found", `Room not found: ${input.roomId}`);
 
@@ -493,6 +494,7 @@ export class RoomService {
     this.ensureTimers();
     await this.trackRetrySweep(async () => {
       const retryable = this.store.listRetryableDeliveries();
+      await this.withdrawPausedDeliveries(retryable);
       await this.deliverRetryRecords(retryable, { ignoreBackoff: true });
       await this.retryDueWithdrawals({ ignoreBackoff: true });
     });
@@ -991,6 +993,13 @@ export class RoomService {
   ): Promise<void> {
     for (const pending of deliveries) {
       await this.withdrawDelivery(pending.agentId, pending.deliveryId, true);
+    }
+  }
+
+  private async withdrawPausedDeliveries(deliveries: readonly RoomDeliveryRecord[]): Promise<void> {
+    for (const delivery of deliveries) {
+      if (this.store.getRoom(delivery.roomId)?.paused !== "manual") continue;
+      await this.withdrawDelivery(delivery.agentId, delivery.deliveryId, true);
     }
   }
 

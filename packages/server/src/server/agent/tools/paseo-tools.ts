@@ -4465,7 +4465,7 @@ function createToolCatalog(
     {
       title: "Read room",
       description:
-        "Read a native Paseo Room you belong to. Without beforeSeq, returns a contiguous unread page starting after your read cursor, advances the cursor only across the contiguous returned messages, and reports readMode, readCursor, and hasMoreUnread. Passing beforeSeq reads earlier history without changing your cursor.",
+        "Read a native Paseo Room you belong to. Without beforeSeq, returns a contiguous unread page starting after your read cursor, advances the cursor only across the contiguous returned messages, and reports readMode, readCursor, and hasMoreUnread. Passing beforeSeq reads earlier history without changing your cursor. Omit limit for the default technical page size; more messages remain available with another read.",
       inputSchema: {
         roomId: z.string().min(1).describe("Room ID."),
         beforeSeq: z
@@ -4481,7 +4481,9 @@ function createToolCatalog(
           .int()
           .positive()
           .optional()
-          .describe("Maximum messages for this page. There is no product cap."),
+          .describe(
+            "Maximum messages for this page. Omit for the default technical page size; there is no product cap.",
+          ),
       },
       outputSchema: {
         room: RoomDetailSchema,

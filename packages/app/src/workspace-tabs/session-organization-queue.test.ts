@@ -154,6 +154,46 @@ describe("session organization save queue", () => {
     });
   });
 
+  it("replays a snapshot group edit without dropping a group added by another client", async () => {
+    const initialRaw = {
+      groups: [{ id: "g1", name: "Builds", members: ["a"] }],
+      pinned: [] as string[],
+    };
+    const freshRaw = {
+      groups: [
+        { id: "g1", name: "Builds", members: ["a"] },
+        { id: "external", name: "Other device", members: ["x"] },
+      ],
+      pinned: ["agent:x"],
+    };
+    let conflict = true;
+    const { queue, writes } = makeQueue(initialRaw, {
+      fetchRaw: vi.fn(async () => freshRaw),
+      write: vi.fn(async (target, expected) => {
+        writes.push({ target, expected });
+        if (conflict) {
+          conflict = false;
+          throw new Error("Workspace metadata changed. Retry with the current workspace state.");
+        }
+        return target;
+      }) as SessionOrganizationQueueClient["write"],
+    });
+    queue.observeRaw(initialRaw);
+
+    await queue.enqueue({
+      ...initialRaw,
+      groups: [{ id: "g1", name: "Reviews", members: ["a"] }],
+    });
+
+    expect(writes[1]?.target).toEqual({
+      groups: [
+        { id: "g1", name: "Reviews", members: ["a"] },
+        { id: "external", name: "Other device", members: ["x"] },
+      ],
+      pinned: ["agent:x"],
+    });
+  });
+
   it("enters read-only repair state and refuses to write over corrupt metadata", async () => {
     const corrupt = { groups: {}, pinned: [] };
     const { queue, client } = makeQueue(corrupt);

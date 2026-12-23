@@ -1710,7 +1710,7 @@ function ResizableTabSlot({
             minWidth,
             naturalFullWidth,
             preference,
-            testID: `workspace-tab-resize-${item.tab.tabId}`,
+            testID: `workspace-resize-grip-${item.tab.tabId}`,
             onLiveWidth,
             onCommit: setItemWidth,
           }
