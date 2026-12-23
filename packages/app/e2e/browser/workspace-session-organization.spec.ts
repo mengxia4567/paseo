@@ -1,6 +1,10 @@
 import { expect, test } from "../support/fixtures";
 import { sessionUiTest } from "../support/session-ui-runtime";
-import { composerLocator, submitMessageWithButton } from "../support/helpers/composer";
+import {
+  composerLocator,
+  expectComposerText,
+  submitMessageWithButton,
+} from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { decodeWsTextFrame, parseWsJsonFrame } from "../support/helpers/ws-frames";
@@ -158,7 +162,7 @@ test("organizes sessions across layouts and sends selected source context", asyn
     await page.getByRole("button", { name: "Pin Builds", exact: true }).click();
     await expect(page.getByRole("button", { name: "Unpin Builds", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
-    const groupLabel = page.getByRole("button", { name: "Builds", exact: true });
+    const groupLabel = page.getByRole("button", { name: /^(Drag group )?Builds$/ });
     await expect(groupLabel).toBeVisible();
     await expect
       .poll(() =>
@@ -208,11 +212,11 @@ test("organizes sessions across layouts and sends selected source context", asyn
       .click();
     await client.archiveAgent(b.id);
     await submitMessageWithButton(page, "Source now archived");
-    await expect(page.getByText(/Could not read.*Server B/)).toBeVisible();
+    await expect(page.getByText(/Could not read .*Server B|Server B.* is archived/)).toBeVisible();
     await expect(page.getByTestId("composer-session-reference")).toHaveCount(1);
 
     await runWorkspaceActionFromCommandCenter(page, "New agent");
-    await expect(composerLocator(page)).toHaveValue("");
+    await expectComposerText(page, "");
     await composerLocator(page).fill("@Android");
     await page
       .getByTestId("composer-autocomplete-popover")
@@ -264,17 +268,21 @@ test("creates a single-member group from the tab menu, renames it, and dissolves
     await expect(page.getByTestId("session-join-group")).toBeHidden();
 
     const tabs = page.getByTestId("workspace-tabs-row");
-    await tabs.getByRole("button", { name: "Solo group", exact: true }).click({ button: "right" });
+    await tabs
+      .getByRole("button", { name: /^(Drag group )?Solo group$/ })
+      .click({ button: "right" });
     await page.getByRole("menuitem", { name: "Rename group" }).click();
     const renameDialog = page.getByRole("dialog");
     await renameDialog.getByRole("textbox").fill("Renamed group");
     await renameDialog.getByRole("button", { name: "Rename", exact: true }).click();
 
     await tabs
-      .getByRole("button", { name: "Renamed group", exact: true })
+      .getByRole("button", { name: /^(Drag group )?Renamed group$/ })
       .click({ button: "right" });
     await page.getByRole("menuitem", { name: "Ungroup" }).click();
-    await expect(tabs.getByRole("button", { name: "Renamed group", exact: true })).toHaveCount(0);
+    await expect(tabs.getByRole("button", { name: /^(Drag group )?Renamed group$/ })).toHaveCount(
+      0,
+    );
     await expect(soloTab).toBeVisible();
   } finally {
     await workspace.cleanup();

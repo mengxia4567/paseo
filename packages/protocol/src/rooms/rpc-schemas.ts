@@ -8,10 +8,22 @@ import {
 
 const requestId = z.string();
 const roomId = z.string().min(1);
+const messageText = z
+  .string()
+  .min(1)
+  .refine((value) => value.trim().length > 0, {
+    message: "Room message cannot be empty",
+  });
+const responseErrorFields = {
+  error: z.string().nullable(),
+  errorCode: z.string().nullable().optional(),
+} as const;
 
 export const RoomListRequestSchema = z.object({
   type: z.literal("room.list.request"),
   requestId,
+  limit: z.number().int().positive().optional(),
+  cursor: z.string().min(1).optional(),
 });
 
 export const RoomListResponseSchema = z.object({
@@ -19,7 +31,8 @@ export const RoomListResponseSchema = z.object({
   payload: z.object({
     requestId,
     rooms: z.array(RoomSummarySchema),
-    error: z.string().nullable(),
+    nextCursor: z.string().nullable().optional(),
+    ...responseErrorFields,
   }),
 });
 
@@ -36,7 +49,7 @@ export const RoomCreateResponseSchema = z.object({
   payload: z.object({
     requestId,
     room: RoomDetailSchema.nullable(),
-    error: z.string().nullable(),
+    ...responseErrorFields,
   }),
 });
 
@@ -53,7 +66,7 @@ export const RoomInspectResponseSchema = z.object({
   payload: z.object({
     requestId,
     room: RoomDetailSchema.nullable(),
-    error: z.string().nullable(),
+    ...responseErrorFields,
   }),
 });
 
@@ -61,7 +74,7 @@ export const RoomPostRequestSchema = z.object({
   type: z.literal("room.post.request"),
   requestId,
   roomId,
-  text: z.string().trim().min(1),
+  text: messageText,
   clientMessageId: z.string().min(1).optional(),
 });
 
@@ -71,7 +84,7 @@ export const RoomPostResponseSchema = z.object({
     requestId,
     message: RoomMessageSchema.nullable(),
     room: RoomSummarySchema.nullable(),
-    error: z.string().nullable(),
+    ...responseErrorFields,
   }),
 });
 
@@ -87,7 +100,7 @@ export const RoomAddMemberResponseSchema = z.object({
   payload: z.object({
     requestId,
     room: RoomSummarySchema.nullable(),
-    error: z.string().nullable(),
+    ...responseErrorFields,
   }),
 });
 
@@ -103,7 +116,7 @@ export const RoomRemoveMemberResponseSchema = z.object({
   payload: z.object({
     requestId,
     room: RoomSummarySchema.nullable(),
-    error: z.string().nullable(),
+    ...responseErrorFields,
   }),
 });
 
@@ -119,7 +132,7 @@ export const RoomSetPausedResponseSchema = z.object({
   payload: z.object({
     requestId,
     room: RoomSummarySchema.nullable(),
-    error: z.string().nullable(),
+    ...responseErrorFields,
   }),
 });
 
@@ -135,7 +148,7 @@ export const RoomMarkSeenResponseSchema = z.object({
   payload: z.object({
     requestId,
     room: RoomSummarySchema.nullable(),
-    error: z.string().nullable(),
+    ...responseErrorFields,
   }),
 });
 
@@ -150,7 +163,7 @@ export const RoomDeleteResponseSchema = z.object({
   payload: z.object({
     requestId,
     roomId,
-    error: z.string().nullable(),
+    ...responseErrorFields,
   }),
 });
 
@@ -197,6 +210,8 @@ export const RoomDeletedMessageSchema = z.object({
   payload: z.object({
     subscriptionId: z.string().optional(),
     roomId,
+    // COMPAT(roomsScopedEvents): lets scoped sessions filter a deletion after members are gone.
+    memberAgentIds: z.array(z.string().min(1)).optional(),
   }),
 });
 

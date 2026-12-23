@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+repo_root="$(cd "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 personal_build="${EXPO_PUBLIC_PASEO_PERSONAL_RELEASE:?Missing personal build number}"
 personal_version="${PERSONAL_VERSION:?Missing personal version}"
-[[ "$personal_build" =~ ^[1-9][0-9]*$ ]]
-[[ "$personal_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-mx\."$personal_build"$ ]]
-version_code=$((100000000 + personal_build))
+node "$repo_root/scripts/personal-release-version.mjs" validate-build \
+  "$personal_version" "$personal_build" >/dev/null
+version_code="$(node "$repo_root/scripts/personal-release-version.mjs" android-version-code "$personal_build")"
 
 cd "$(dirname -- "${BASH_SOURCE[0]}")/../packages/app/android"
 sed -i -E \

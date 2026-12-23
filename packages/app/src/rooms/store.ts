@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import {
+  appendRoomList,
   applyRoomDeleted,
   applyRoomDetail,
   applyRoomList,
@@ -10,6 +11,7 @@ import {
   type HostRoomsState,
   type RoomDetailState,
 } from "./state";
+import { removeRoomFromUi } from "./ui-store";
 import type {
   RoomDetail,
   RoomMember,
@@ -57,8 +59,34 @@ export function setHostRoomsStatus(
   patchHostRoomsState(serverId, (state) => ({ ...state, status, error }));
 }
 
-export function replaceHostRooms(serverId: string, rooms: RoomSummary[]): void {
-  patchHostRoomsState(serverId, (state) => applyRoomList(state, rooms));
+export function replaceHostRooms(
+  serverId: string,
+  rooms: RoomSummary[],
+  nextCursor: string | null = null,
+): void {
+  patchHostRoomsState(serverId, (state) => ({
+    ...applyRoomList(state, rooms),
+    nextCursor,
+    loadingMore: false,
+  }));
+}
+
+export function appendHostRooms(
+  serverId: string,
+  rooms: RoomSummary[],
+  nextCursor: string | null,
+): void {
+  patchHostRoomsState(serverId, (state) => ({
+    ...appendRoomList(state, rooms),
+    nextCursor,
+    loadingMore: false,
+  }));
+}
+
+export function setHostRoomsLoadingMore(serverId: string, loadingMore: boolean): void {
+  patchHostRoomsState(serverId, (state) =>
+    state.loadingMore === loadingMore ? state : { ...state, loadingMore },
+  );
 }
 
 export function setRoomDetailLoading(serverId: string, roomId: string): void {
@@ -70,7 +98,7 @@ export function setRoomDetailLoading(serverId: string, roomId: string): void {
         status: "loading",
         error: null,
         room: state.details[roomId]?.room ?? null,
-        loadingEarlier: false,
+        loadingEarlier: state.details[roomId]?.loadingEarlier ?? false,
       },
     },
   }));
@@ -137,6 +165,7 @@ export function storeRoomMembers(
 
 export function storeRoomDeleted(serverId: string, roomId: string): void {
   patchHostRoomsState(serverId, (state) => applyRoomDeleted(state, roomId));
+  removeRoomFromUi(serverId, roomId);
 }
 
 export function clearHostRooms(serverId: string): void {

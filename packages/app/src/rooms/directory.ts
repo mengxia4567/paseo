@@ -1,4 +1,5 @@
 import { isAgentTurnRunning } from "@getpaseo/protocol/agent-state-bucket";
+import { isDelegatedAgent } from "@getpaseo/protocol/agent-labels";
 import type { Agent } from "@/stores/session-store";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
 
@@ -10,20 +11,40 @@ export interface RoomDirectoryAgent {
   project: string;
   workspace: string;
   running: boolean;
+  available: boolean;
+}
+
+const RESERVED_ROOM_HANDLES = new Set(["human", "all", "system"]);
+
+function sanitizeRoomHandleSource(value: string): string {
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\p{M}_-]+/gu, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[-_]+|[-_]+$/g, "");
+}
+
+export function isRoomEligibleAgent(
+  agent: Agent & { internal?: boolean },
+  workspace?: WorkspaceDescriptor,
+): boolean {
+  return (
+    !agent.archivedAt &&
+    !agent.background &&
+    !agent.internal &&
+    !agent.parentAgentId &&
+    !isDelegatedAgent(agent) &&
+    workspace?.background !== true &&
+    !workspace?.archivingAt
+  );
 }
 
 export function roomHandleForAgent(agent: Pick<Agent, "id" | "title" | "labels">): string {
-  const labeled = agent.labels["paseo.handle"] ?? agent.labels.handle;
-  if (labeled?.trim()) return labeled.trim();
-  const title = agent.title?.trim();
-  if (title) {
-    const slug = title
-      .toLowerCase()
-      .replace(/[^a-z0-9\u4e00-\u9fff]+/g, "-")
-      .replace(/^-+|-+$/g, "");
-    if (slug) return slug;
-  }
-  return agent.id;
+  const fromTitle = sanitizeRoomHandleSource(agent.title ?? "");
+  const fromId = sanitizeRoomHandleSource(agent.id);
+  const base = fromTitle || fromId || "agent";
+  return RESERVED_ROOM_HANDLES.has(base) ? `${base}-2` : base;
 }
 
 export function buildRoomDirectory(input: {
@@ -32,8 +53,8 @@ export function buildRoomDirectory(input: {
 }): RoomDirectoryAgent[] {
   const rows: RoomDirectoryAgent[] = [];
   for (const agent of input.agents) {
-    if (agent.archivedAt || agent.background) continue;
     const workspace = agent.workspaceId ? input.workspaces.get(agent.workspaceId) : undefined;
+    if (!isRoomEligibleAgent(agent, workspace)) continue;
     rows.push({
       agentId: agent.id,
       handle: roomHandleForAgent(agent),
@@ -42,6 +63,7 @@ export function buildRoomDirectory(input: {
       project: workspace?.projectDisplayName ?? workspace?.project?.projectName ?? agent.cwd,
       workspace: workspace?.title?.trim() || workspace?.name || agent.cwd,
       running: isAgentTurnRunning(agent),
+      available: true,
     });
   }
   rows.sort((left, right) => left.title.localeCompare(right.title));

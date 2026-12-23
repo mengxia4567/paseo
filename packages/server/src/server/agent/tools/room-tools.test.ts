@@ -7,6 +7,7 @@ import type { ProviderSnapshotManager } from "../provider-snapshot-manager.js";
 import type { BrowserToolsBroker } from "../../browser-tools/broker.js";
 import type { ChangeRequestWatches } from "../change-request-watches/index.js";
 import { createTestProjectConfigStore } from "../../../test-utils/project-config-store.js";
+import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { openDaemonDatabase } from "../../database/index.js";
 import { createSqliteRoomStore } from "../../rooms/internal/sqlite-store.js";
 import { roomsSchema } from "../../rooms/schema.js";
@@ -43,6 +44,7 @@ interface TestAgent {
   background?: boolean;
   internal?: boolean;
   archivedAt?: string | null;
+  labels?: Record<string, string>;
 }
 
 function createRoomToolHarness() {
@@ -51,6 +53,19 @@ function createRoomToolHarness() {
     ["agent-b", { id: "agent-b", title: "Beta" }],
     ["agent-c", { id: "agent-c", title: "Gamma" }],
     ["agent-bg", { id: "agent-bg", title: "Background", background: true }],
+    ["agent-internal", { id: "agent-internal", title: "Internal", internal: true }],
+    [
+      "agent-archived",
+      { id: "agent-archived", title: "Archived", archivedAt: "2026-12-01T00:00:00.000Z" },
+    ],
+    [
+      "agent-delegated",
+      {
+        id: "agent-delegated",
+        title: "Delegated",
+        labels: { [PARENT_AGENT_ID_LABEL]: "agent-a" },
+      },
+    ],
   ]);
   const agentManager = {
     getAgent: (id: string) => {
@@ -61,6 +76,7 @@ function createRoomToolHarness() {
         config: { title: agent.title },
         background: agent.background,
         internal: agent.internal,
+        labels: agent.labels ?? {},
       } as unknown as ManagedAgent;
     },
     listAgents: () =>
@@ -71,6 +87,7 @@ function createRoomToolHarness() {
             config: { title: agent.title },
             background: agent.background,
             internal: agent.internal,
+            labels: agent.labels ?? {},
           }) as unknown as ManagedAgent,
       ),
     getPluginTools: () => [],
@@ -92,6 +109,7 @@ function createRoomToolHarness() {
         internal: agent.internal,
         background: agent.background,
         archivedAt: agent.archivedAt ?? null,
+        labels: agent.labels ?? {},
       } as unknown as StoredAgentRecord;
     },
     listActive: async () => [],
@@ -204,6 +222,11 @@ describe("native room agent tools", () => {
       expect(background.getTool("room_post")).toBeUndefined();
       expect(background.getTool("room_read")).toBeUndefined();
 
+      const delegated = createPaseoToolCatalog(harness.deps("agent-delegated"));
+      expect(delegated.getTool("room_start")).toBeUndefined();
+      expect(delegated.getTool("room_post")).toBeUndefined();
+      expect(delegated.getTool("room_read")).toBeUndefined();
+
       const topLevel = createPaseoToolCatalog(harness.deps(undefined));
       expect(topLevel.getTool("room_start")).toBeUndefined();
     } finally {
@@ -216,6 +239,17 @@ describe("native room agent tools", () => {
     const harness = createRoomToolHarness();
     try {
       const catalogA = createPaseoToolCatalog(harness.deps("agent-a"));
+      expect(catalogA.getTool("room_read")?.description).toContain(
+        "advances the cursor only across the contiguous returned messages",
+      );
+      for (const invalid of ["agent-bg", "agent-internal", "agent-archived", "agent-delegated"]) {
+        await expect(
+          catalogA.executeTool("room_start", {
+            name: `Invalid member ${invalid}`,
+            memberAgentIds: [invalid],
+          }),
+        ).rejects.toThrow();
+      }
       for (let index = 0; index < 11; index += 1) {
         const created = await catalogA.executeTool("room_start", {
           name: `Agent-created room ${index}`,
@@ -262,6 +296,8 @@ describe("native room agent tools", () => {
       expect(read.structuredContent).toMatchObject({
         room: {
           id: startedRoom.id,
+          readMode: "unread",
+          hasMoreUnread: false,
           messages: expect.arrayContaining([
             expect.objectContaining({ text: "@beta identity comes from context" }),
           ]),
@@ -275,6 +311,72 @@ describe("native room agent tools", () => {
       await expect(catalogC.executeTool("room_read", { roomId: startedRoom.id })).rejects.toThrow(
         "not a member",
       );
+    } finally {
+      await harness.rooms.close();
+      harness.database.close();
+    }
+  });
+
+  test("room_read pages contiguous unread messages and treats beforeSeq as history", async () => {
+    const harness = createRoomToolHarness();
+    try {
+      const catalog = createPaseoToolCatalog(harness.deps("agent-a"));
+      const started = await catalog.executeTool("room_start", {
+        name: "Read pages",
+        memberAgentIds: ["agent-b"],
+      });
+      const roomId = (started.structuredContent as { room: { id: string } }).room.id;
+      for (let index = 1; index <= 4; index += 1) {
+        await harness.rooms.postRoomMessage({
+          roomId,
+          text: `human-${index}`,
+          poster: { kind: "human" },
+        });
+      }
+
+      const first = await catalog.executeTool("room_read", { roomId, limit: 2 });
+      const firstRoom = (
+        first.structuredContent as {
+          room: {
+            messages: Array<{ text: string }>;
+            readMode: string;
+            readCursor: number;
+            hasMoreUnread: boolean;
+          };
+        }
+      ).room;
+      expect(firstRoom.messages.map((message) => message.text)).toEqual(["human-1", "human-2"]);
+      expect(firstRoom).toMatchObject({
+        readMode: "unread",
+        readCursor: 3,
+        hasMoreUnread: true,
+      });
+
+      const history = await catalog.executeTool("room_read", {
+        roomId,
+        beforeSeq: 4,
+        limit: 1,
+      });
+      expect(history.structuredContent).toMatchObject({
+        room: {
+          messages: [expect.objectContaining({ text: "human-2" })],
+          readMode: "history",
+          readCursor: 3,
+        },
+      });
+
+      const second = await catalog.executeTool("room_read", { roomId, limit: 2 });
+      expect(second.structuredContent).toMatchObject({
+        room: {
+          messages: [
+            expect.objectContaining({ text: "human-3" }),
+            expect.objectContaining({ text: "human-4" }),
+          ],
+          readMode: "unread",
+          readCursor: 5,
+          hasMoreUnread: false,
+        },
+      });
     } finally {
       await harness.rooms.close();
       harness.database.close();

@@ -142,7 +142,9 @@ describe("personal access on a protected daemon", () => {
     };
     try {
       const landing = await request("/h/test/workspace/123");
-      expect(await landing.text()).toContain("登录 Paseo");
+      const landingHtml = await landing.text();
+      expect(landingHtml).toContain('data-login-text="heading"');
+      expect(landingHtml).toContain('id="login"');
       expect(landing.headers.get("cache-control")).toBe("no-store");
       expect(await request("/api/status")).toHaveProperty("status", 401);
       expect(await request("/api/files/download?token=invalid")).toHaveProperty("status", 401);

@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { getAutocompleteFallbackIndex } from "@/components/ui/autocomplete-utils";
+import { i18n } from "@/i18n/i18next";
 import { UserComposerAttachmentSchema } from "@/stores/draft-store/state";
-import { resolveWorkspaceSessionAttachments } from "@/composer/attachments/session-references";
+import {
+  readSessionReferenceErrorCode,
+  resolveWorkspaceSessionAttachments,
+  sessionReferenceFailureKey,
+} from "@/composer/attachments/session-references";
 import {
   backSessionMentionPicker,
   buildSessionMentionLists,
@@ -240,6 +245,33 @@ describe("session mention candidates", () => {
     expect(byId.map((item) => item.id)).toEqual(["abc123"]);
   });
 
+  it("searches the raw title, display title, full id, and short id without missing duplicates", () => {
+    const makeSession = (id: string, title: string | null, lastUserMessageAt = 0) =>
+      session({ id, title, workspaceId: notesWorkspace.id, lastUserMessageAt });
+    const options = {
+      ...directory(),
+      sessions: [
+        makeSession("12345678-aaaa", "Build log", 30),
+        makeSession("12345678-bbbb", "Build log", 20),
+        makeSession("zzzz9999-cccc", null, 10),
+      ],
+      currentProjectId: notes.id,
+      currentWorkspaceId: notesWorkspace.id,
+      scopeProjectId: null,
+      scopeWorkspaceId: null,
+      pendingProjectId: null,
+      excludeSessionIds: new Set<string>(),
+    };
+    const search = (query: string) => buildSessionMentionLists({ ...options, query }).sessions;
+
+    expect(search("bUild").map((item) => item.id)).toEqual(["12345678-aaaa", "12345678-bbbb"]);
+    expect(search("-bbbb").map((item) => item.id)).toEqual(["12345678-bbbb"]);
+    expect(search("5678").map((item) => item.id)).toEqual(["12345678-aaaa", "12345678-bbbb"]);
+    expect(search("9999").map((item) => item.id)).toEqual(["zzzz9999-cccc"]);
+    expect(search("zzzz").map((item) => item.id)).toEqual(["zzzz9999-cccc"]);
+    expect(search("nothing")).toEqual([]);
+  });
+
   it("only shows short IDs for duplicate titles among available sessions, before filtering", () => {
     const makeSession = (id: string, title: string, extra?: Partial<MentionSessionInput>) =>
       session({ id, title, workspaceId: notesWorkspace.id, ...extra });
@@ -437,5 +469,79 @@ describe("session reference source", () => {
       { agentId: "remote", referenceWorkspaceId: "ws-dev" },
       { agentId: "legacy", referenceWorkspaceId: "ws-notes" },
     ]);
+  });
+
+  it("localizes known reference failures, hides internal details, and keeps the original error", async () => {
+    const cases = [
+      ["not_found", "workspace.sessionOrganization.referenceNotFound"],
+      ["archived", "workspace.sessionOrganization.referenceArchived"],
+      ["child", "workspace.sessionOrganization.referenceChild"],
+      ["background", "workspace.sessionOrganization.referenceBackground"],
+      ["internal", "workspace.sessionOrganization.referenceInternal"],
+      ["workspace_mismatch", "workspace.sessionOrganization.referenceWorkspaceMismatch"],
+    ] as const;
+
+    for (const [code, key] of cases) {
+      const original = Object.assign(new Error(`/private/daemon/path ${code}`), {
+        errorCode: code,
+      });
+      const client = {
+        buildAgentForkContext: vi.fn(async () => {
+          throw original;
+        }),
+      };
+      let failure: (Error & { cause?: unknown; errorCode?: string }) | undefined;
+      try {
+        await resolveWorkspaceSessionAttachments(
+          [{ kind: "workspace_session", agentId: "a", title: "Server B" }],
+          client as unknown as NonNullable<
+            Parameters<typeof resolveWorkspaceSessionAttachments>[1]
+          >,
+          "ws-notes",
+        );
+      } catch (error) {
+        failure = error as Error & { cause?: unknown; errorCode?: string };
+      }
+      expect(failure).toBeInstanceOf(Error);
+      expect(failure?.message).toBe(i18n.t(key, { name: "Server B" }));
+      expect(failure?.message).not.toContain("/private/daemon/path");
+      expect(failure?.cause).toBe(original);
+      expect(failure?.errorCode).toBe(code);
+      expect(sessionReferenceFailureKey(original)).toBe(key);
+    }
+  });
+
+  it("falls back to generic copy for unknown codes and old daemons without a code", async () => {
+    const genericKey = "workspace.sessionOrganization.referenceUnavailable";
+    const unknown = Object.assign(new Error("internal detail"), { errorCode: "future_reason" });
+    const legacy = new Error("The referenced session is unavailable in this workspace.");
+
+    expect(readSessionReferenceErrorCode(unknown)).toBe("future_reason");
+    expect(readSessionReferenceErrorCode(legacy)).toBeNull();
+    expect(sessionReferenceFailureKey(unknown)).toBe(genericKey);
+    expect(sessionReferenceFailureKey(legacy)).toBe(genericKey);
+    expect(
+      readSessionReferenceErrorCode(Object.assign(new Error("rpc"), { code: "archived" })),
+    ).toBe("archived");
+
+    for (const original of [unknown, legacy]) {
+      const client = {
+        buildAgentForkContext: vi.fn(async () => {
+          throw original;
+        }),
+      };
+      await expect(
+        resolveWorkspaceSessionAttachments(
+          [{ kind: "workspace_session", agentId: "a", title: "Server B" }],
+          client as unknown as NonNullable<
+            Parameters<typeof resolveWorkspaceSessionAttachments>[1]
+          >,
+          "ws-notes",
+        ),
+      ).rejects.toMatchObject({
+        message: i18n.t(genericKey, { name: "Server B" }),
+        cause: original,
+      });
+    }
   });
 });

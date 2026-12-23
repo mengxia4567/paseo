@@ -3,6 +3,7 @@ import {
   RoomCreateRequestSchema,
   RoomDeletedMessageSchema,
   RoomInspectResponseSchema,
+  RoomListResponseSchema,
   RoomMembersUpdatedMessageSchema,
   RoomMentionMessageSchema,
   RoomMessageMessageSchema,
@@ -145,9 +146,97 @@ describe("native room protocol", () => {
       ServerInfoStatusPayloadSchema.parse({
         status: "server_info",
         serverId: "server-1",
-        features: { rooms: true },
+        features: { rooms: true, roomsPagination: true, roomsScopedEvents: true },
       }).features?.rooms,
     ).toBe(true);
+  });
+
+  test("accepts remediation optional fields while keeping legacy payloads valid", () => {
+    const legacy = RoomInspectResponseSchema.parse({
+      type: "room.inspect.response",
+      payload: {
+        requestId: "legacy",
+        room: { ...room, messages: [], hasEarlierMessages: false },
+        error: "Room not found",
+      },
+    });
+    expect(legacy.payload.room?.revision).toBeUndefined();
+    expect(legacy.payload.errorCode).toBeUndefined();
+
+    const modern = RoomInspectResponseSchema.parse({
+      type: "room.inspect.response",
+      payload: {
+        requestId: "modern",
+        room: {
+          ...room,
+          revision: 4,
+          messages: [
+            {
+              id: "sys-1",
+              roomId: room.id,
+              seq: 1,
+              author: { kind: "system" },
+              text: "Room created.",
+              createdAt: room.createdAt,
+              systemEvent: { code: "room_created" },
+            },
+          ],
+          hasEarlierMessages: false,
+          earlierCount: 0,
+          readMode: "unread",
+          hasMoreUnread: true,
+          readCursor: 3,
+        },
+        error: null,
+        errorCode: null,
+      },
+    });
+    expect(modern.payload.room).toMatchObject({
+      revision: 4,
+      earlierCount: 0,
+      readMode: "unread",
+      hasMoreUnread: true,
+      readCursor: 3,
+      messages: [{ systemEvent: { code: "room_created" } }],
+    });
+
+    const futureEvent = RoomInspectResponseSchema.parse({
+      type: "room.inspect.response",
+      payload: {
+        requestId: "future",
+        room: {
+          ...room,
+          messages: [
+            {
+              id: "sys-future",
+              roomId: room.id,
+              seq: 1,
+              author: { kind: "system" },
+              text: "Future event.",
+              createdAt: room.createdAt,
+              systemEvent: { code: "future_room_event", params: { count: 1 } },
+            },
+          ],
+          hasEarlierMessages: false,
+        },
+        error: null,
+      },
+    });
+    expect(futureEvent.payload.room?.messages[0]?.systemEvent).toEqual({
+      code: "future_room_event",
+      params: { count: 1 },
+    });
+
+    const list = RoomListResponseSchema.parse({
+      type: "room.list.response",
+      payload: {
+        requestId: "list",
+        rooms: [room],
+        nextCursor: "v1:cursor",
+        error: null,
+      },
+    });
+    expect(list.payload.nextCursor).toBe("v1:cursor");
   });
 
   test("advertises the rooms tool group and room event subscriptions", () => {

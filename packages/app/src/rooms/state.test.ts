@@ -5,6 +5,8 @@ import {
   applyRoomDetail,
   applyRoomList,
   applyRoomMessage,
+  applyRoomSummary,
+  appendRoomList,
   EMPTY_HOST_ROOMS,
   mergeRoomMessages,
   unreadMentionTotal,
@@ -89,5 +91,42 @@ describe("rooms state", () => {
         summary({ id: "b", unreadMentionCount: 3 }),
       ]),
     ).toBe(5);
+  });
+
+  it("ignores stale room summaries and raises detail revision from live messages", () => {
+    const loaded = applyRoomDetail(EMPTY_HOST_ROOMS, {
+      ...summary({ revision: 4 }),
+      messages: [message("a", 1)],
+      hasEarlierMessages: false,
+    });
+    const stale = applyRoomSummary(loaded, summary({ revision: 2, name: "Old name" }));
+    expect(stale.rooms[0]?.name).toBe("Feature 1");
+    expect(stale.details.room_1?.room?.revision).toBe(4);
+
+    const live = applyRoomMessage(loaded, {
+      roomId: "room_1",
+      message: message("b", 2),
+      room: summary({ revision: 5, lastMessage: message("b", 2), name: "Feature 1" }),
+    });
+    expect(live.details.room_1?.room?.revision).toBe(5);
+    expect(live.details.room_1?.room?.lastMessage?.id).toBe("b");
+  });
+
+  it("keeps old-daemon summaries compatible when revision is absent", () => {
+    const loaded = applyRoomDetail(EMPTY_HOST_ROOMS, {
+      ...summary(),
+      messages: [message("a", 1)],
+      hasEarlierMessages: false,
+    });
+    const updated = applyRoomSummary(loaded, summary({ name: "Renamed" }));
+    expect(updated.rooms[0]?.name).toBe("Renamed");
+    expect(updated.details.room_1?.room?.name).toBe("Renamed");
+  });
+
+  it("appends paginated rooms without dropping earlier pages", () => {
+    const first = applyRoomList(EMPTY_HOST_ROOMS, [summary({ id: "a" })]);
+    const page = appendRoomList(first, [summary({ id: "b" }), summary({ id: "a", revision: 2 })]);
+    expect(page.rooms.map((room) => room.id).sort()).toEqual(["a", "b"]);
+    expect(page.rooms.find((room) => room.id === "a")?.revision).toBe(2);
   });
 });

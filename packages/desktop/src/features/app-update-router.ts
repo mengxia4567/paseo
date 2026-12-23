@@ -1,6 +1,10 @@
+import { isPersonalReleaseVersion } from "@getpaseo/protocol/personal-release-version";
 import type { AppUpdateCheckResult, AppUpdateInstallResult } from "./app-update-service.js";
 import type { AppReleaseChannel, AppUpdateCheckIntent } from "./app-update-types.js";
-import { isPersonalMacVersion } from "./personal-mac-release.js";
+
+function isPersonalMacBuild(currentVersion: string): boolean {
+  return process.platform === "darwin" && isPersonalReleaseVersion(currentVersion);
+}
 
 /**
  * Chooses the updater for the running build. Personal Mac builds use the
@@ -11,14 +15,18 @@ export async function checkDesktopAppUpdate({
   currentVersion,
   getReleaseChannel,
   intent,
+  signal,
 }: {
   currentVersion: string;
   getReleaseChannel: () => Promise<AppReleaseChannel>;
   intent: AppUpdateCheckIntent;
+  signal?: AbortSignal;
 }): Promise<AppUpdateCheckResult> {
-  if (isPersonalMacVersion(currentVersion)) {
+  if (isPersonalMacBuild(currentVersion)) {
     const { checkPersonalMacAppUpdate } = await import("./personal-mac-updater.js");
-    return checkPersonalMacAppUpdate(currentVersion);
+    return signal
+      ? checkPersonalMacAppUpdate(currentVersion, { signal })
+      : checkPersonalMacAppUpdate(currentVersion);
   }
   const { checkForAppUpdate } = await import("./auto-updater.js");
   return checkForAppUpdate({
@@ -37,7 +45,7 @@ export async function installDesktopAppUpdate({
   getReleaseChannel: () => Promise<AppReleaseChannel>;
   onBeforeQuit?: () => Promise<void>;
 }): Promise<AppUpdateInstallResult> {
-  if (isPersonalMacVersion(currentVersion)) {
+  if (isPersonalMacBuild(currentVersion)) {
     const { downloadAndInstallPersonalMacAppUpdate } = await import("./personal-mac-updater.js");
     return downloadAndInstallPersonalMacAppUpdate({ currentVersion, onBeforeQuit });
   }
@@ -51,7 +59,7 @@ export async function installDesktopAppUpdate({
 export async function cancelDesktopAppUpdateDownload(
   currentVersion: string,
 ): Promise<{ cancelled: boolean }> {
-  if (!isPersonalMacVersion(currentVersion)) {
+  if (!isPersonalMacBuild(currentVersion)) {
     return { cancelled: false };
   }
   const { cancelPersonalMacAppUpdateDownload } = await import("./personal-mac-updater.js");

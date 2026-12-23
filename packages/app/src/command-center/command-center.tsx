@@ -1344,7 +1344,10 @@ function ArchivedWorkspaceResultRow({
   const unarchiving = useWorkspaceUnarchiving(key);
   const canDelete =
     useArchivedWorkspaceDeletion(result.serverId) && Boolean(result.archiveTimestamp);
-  const { pending: deletePending, remove } = useDeleteArchivedWorkspace();
+  const { pending: deletePending, remove } = useDeleteArchivedWorkspace({
+    serverId: result.serverId,
+    workspaceId: result.workspaceId,
+  });
   const deleteWorkspace = useCallback(() => {
     if (!result.archiveTimestamp) return;
     void remove({

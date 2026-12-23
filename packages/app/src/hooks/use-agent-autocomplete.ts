@@ -542,8 +542,12 @@ const EMPTY_MENTION_DIRECTORY: MentionDirectory = {
   currentProjectId: null,
 };
 
-/** One host's projects, workspaces, and sessions. Other hosts stay out of this map. */
-function readMentionDirectory(
+/**
+ * One host's projects, workspaces, and sessions. Only `session.agents` (the authoritative
+ * directory replica) is a candidate source; `agentDetails` holds fetched-by-id history for open
+ * panes and must never leak into the mention list.
+ */
+export function readMentionDirectory(
   session: SessionState | undefined,
   currentWorkspaceId: string | null | undefined,
 ): MentionDirectory {
@@ -568,7 +572,9 @@ function readMentionDirectory(
       workspaceId: agent.workspaceId,
       archived: Boolean(agent.archivedAt),
       background: agent.background === true,
-      parentAgentId: getParentAgentIdFromLabels(agent.labels),
+      // The daemon already omits internal agents from the directory; keep the guard explicit.
+      internal: (agent as unknown as { internal?: unknown }).internal === true,
+      parentAgentId: getParentAgentIdFromLabels(agent.labels) ?? agent.parentAgentId,
       lastUserMessageAt: agent.lastUserMessageAt?.getTime() ?? null,
     })),
   };

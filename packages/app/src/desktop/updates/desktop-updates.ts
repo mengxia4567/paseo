@@ -13,6 +13,8 @@ export interface DesktopAppUpdateDownloadProgress {
   bytesPerSecond: number;
 }
 
+export type DesktopAppUpdateMacStatus = "pending" | "ready" | "failed";
+
 export interface DesktopAppUpdateCheckResult {
   hasUpdate: boolean;
   readyToInstall: boolean;
@@ -22,6 +24,7 @@ export interface DesktopAppUpdateCheckResult {
   body: string | null;
   date: string | null;
   errorMessage: string | null;
+  macStatus?: DesktopAppUpdateMacStatus;
 }
 
 export interface DesktopAppUpdateInstallResult {
@@ -155,6 +158,10 @@ export async function checkDesktopAppUpdate({
 
   const hasUpdate = result.hasUpdate === true;
   const readyToInstall = result.readyToInstall === true;
+  const macStatus =
+    result.macStatus === "pending" || result.macStatus === "ready" || result.macStatus === "failed"
+      ? result.macStatus
+      : undefined;
   return {
     hasUpdate,
     readyToInstall,
@@ -165,6 +172,7 @@ export async function checkDesktopAppUpdate({
     body: toStringOrNull(result.body),
     date: toStringOrNull(result.date),
     errorMessage: toStringOrNull(result.errorMessage),
+    ...(macStatus ? { macStatus } : {}),
   };
 }
 

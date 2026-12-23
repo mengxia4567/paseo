@@ -19,6 +19,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
+import {
+  parsePersonalBuildNumber,
+  parsePersonalReleaseVersion,
+} from "@getpaseo/protocol/personal-release-version";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import Settings from "lucide-react-native/icons/settings";
 import Palette from "lucide-react-native/icons/palette";
@@ -391,6 +395,7 @@ function GeneralSection({ settings, handleLanguageChange }: GeneralSectionProps)
 }
 
 function PersonalSignOutRow() {
+  const { t } = useTranslation();
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState(false);
   const handleSignOut = useCallback(() => {
@@ -401,9 +406,12 @@ function PersonalSignOutRow() {
       .finally(() => setWorking(false));
   }, []);
   return (
-    <SettingsRow label="Paseo" error={failed ? "暂时无法退出登录，请重试。" : undefined}>
+    <SettingsRow
+      label="Paseo"
+      error={failed ? t("settings.general.personalAccess.signOutFailed") : undefined}
+    >
       <Button variant="secondary" disabled={working} onPress={handleSignOut}>
-        退出登录
+        {t("settings.general.personalAccess.signOut")}
       </Button>
     </SettingsRow>
   );
@@ -616,7 +624,8 @@ function AboutSection({
 }: AboutSectionProps) {
   const { t } = useTranslation();
   const release = process.env.EXPO_PUBLIC_PASEO_PERSONAL_RELEASE;
-  const build = Number(/^(?:\d+\.\d+\.\d+-mx\.)?([1-9]\d*)$/.exec(release ?? "")?.[1]);
+  const releaseVersion = parsePersonalReleaseVersion(release ?? "");
+  const build = releaseVersion?.build ?? parsePersonalBuildNumber(release ?? "") ?? Number.NaN;
   let updateRow: ReactNode = null;
   if (isDesktopApp) {
     updateRow = <DesktopAppUpdateRow />;
@@ -624,8 +633,8 @@ function AboutSection({
     updateRow = <PersonalUpdateRow platform={Platform.OS} build={build} />;
   }
   let displayedVersion = appVersionText;
-  if (release?.includes("-mx.")) {
-    displayedVersion = formatVersionWithPrefix(release);
+  if (releaseVersion) {
+    displayedVersion = formatVersionWithPrefix(releaseVersion.version);
   } else if (Platform.OS === "android" && Number.isSafeInteger(build)) {
     displayedVersion = `${appVersionText}-mx.${build}`;
   }
@@ -719,8 +728,10 @@ function getUpdateConfirmDialogCopy(t: TFunction, isUpdateReady: boolean) {
 
 function isPersonalAppBuild(): boolean {
   const release = process.env.EXPO_PUBLIC_PASEO_PERSONAL_RELEASE ?? "";
-  if (release.includes("-mx.")) return true;
-  return (resolveAppVersion() ?? "").includes("-mx.");
+  if (parsePersonalReleaseVersion(release) || parsePersonalBuildNumber(release) !== null) {
+    return true;
+  }
+  return parsePersonalReleaseVersion(resolveAppVersion() ?? "") !== null;
 }
 
 function getReleaseChannelHint(t: TFunction, status: ReleaseChannelStatus): string {
@@ -744,6 +755,7 @@ function DesktopAppUpdateActions({
   isInstalling,
   isUpdateActionable,
   isUpdateReady,
+  isMacUpdateFailed,
   actionableVersion,
   downloadProgress,
   showCancelDownload,
@@ -756,6 +768,7 @@ function DesktopAppUpdateActions({
   isInstalling: boolean;
   isUpdateActionable: boolean;
   isUpdateReady: boolean;
+  isMacUpdateFailed: boolean;
   actionableVersion: string | null | undefined;
   downloadProgress: { percent: number } | null;
   showCancelDownload: boolean;
@@ -763,10 +776,16 @@ function DesktopAppUpdateActions({
   onCancel: () => void;
   onInstall: () => void;
 }) {
+  let checkLabel = t("settings.about.updates.check");
+  if (isChecking) {
+    checkLabel = t("settings.about.updates.checking");
+  } else if (isMacUpdateFailed) {
+    checkLabel = t("common.actions.retry");
+  }
   return (
     <View style={styles.aboutUpdateActions}>
       <Button variant="outline" onPress={onCheck} disabled={isChecking || isInstalling}>
-        {isChecking ? t("settings.about.updates.checking") : t("settings.about.updates.check")}
+        {checkLabel}
       </Button>
       {showCancelDownload ? (
         <Button variant="outline" onPress={onCancel} testID="settings-about-update-cancel">
@@ -887,6 +906,7 @@ function DesktopAppUpdateRow() {
 
   const isUpdateReady = availableUpdate?.readyToInstall === true;
   const isUpdateActionable = status === "available" && availableUpdate?.hasUpdate === true;
+  const isMacUpdateFailed = availableUpdate?.macStatus === "failed";
   const readyUpdateVersion = isUpdateReady ? availableUpdate?.latestVersion : null;
   const actionableVersion = isUpdateActionable ? availableUpdate?.latestVersion : null;
   const downloadPercent =
@@ -995,6 +1015,7 @@ function DesktopAppUpdateRow() {
             isInstalling={isInstalling}
             isUpdateActionable={isUpdateActionable}
             isUpdateReady={isUpdateReady}
+            isMacUpdateFailed={isMacUpdateFailed}
             actionableVersion={actionableVersion}
             downloadProgress={downloadProgress}
             showCancelDownload={showCancelDownload}

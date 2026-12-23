@@ -77,8 +77,11 @@ export const en = {
     searchPlaceholder: "Search rooms or members",
     searchLabel: "Search rooms",
     close: "Close",
+    dismiss: "Dismiss",
     allRooms: "All rooms",
     sameHost: "Same host",
+    draft: "Draft",
+    unreadMentions: "{{count}} unread mentions",
     paused: "Paused",
     pause: "Pause",
     resume: "Resume",
@@ -93,11 +96,19 @@ export const en = {
     addMembers: "Add members",
     loading: "Loading rooms",
     loadFailed: "Unable to load rooms",
+    actionFailed: "Action failed",
     retry: "Try again",
+    detailLoadFailedBody:
+      "The room may have changed or the connection timed out. Retry to load it.",
+    detailRefreshFailed: "Unable to refresh this room",
+    refreshing: "Refreshing...",
+    loadMoreRooms: "Load more rooms",
+    loadingMoreRooms: "Loading more rooms...",
     noHostTitle: "Connect a host",
     noHostBody: "Add a host to load rooms for that computer.",
     offlineTitle: "Host is offline",
     offlineBody: "Reconnect to this host to load rooms.",
+    offlineNewRoomBody: "Reconnect to this host before creating a room. Your form stays here.",
     unsupportedTitle: "This host needs an update",
     unsupportedBody:
       "This host does not support rooms yet. After you upgrade and reconnect, rooms will appear here.",
@@ -113,6 +124,8 @@ export const en = {
     emptyTranscriptTitle: "No messages yet",
     emptyTranscriptBody: "Add members, then send a message to start the collaboration.",
     loadEarlier: "Load earlier messages",
+    loadEarlierCount: "Load earlier ({{count}})",
+    loadingEarlier: "Loading earlier...",
     you: "You",
     openAgent: "Open {{name}}",
     composerPlaceholder:
@@ -120,7 +133,12 @@ export const en = {
     composerLabel: "Room message",
     mention: "Mention",
     mentionMembers: "Mention a member",
+    mentionMenuLabel: "Mention a member",
+    mentionMenuScope: "This room",
     mentionHint: "↑ ↓ to choose · Enter to confirm · Esc to close",
+    mentionEmptyHint: "No matches. Enter sends the message.",
+    mentionCount: "{{count}} candidates",
+    mentionOptionLabel: "@{{handle}}, {{title}}, {{status}}",
     mentionAll: "Everyone",
     send: "Send",
     sendHint: "Send to the current room",
@@ -128,6 +146,7 @@ export const en = {
     membersTitle: "Room members",
     membersSubtitle: "{{name}} · all members come from {{host}}",
     memberCount: "{{count}} members",
+    memberRowLabel: "{{name}}, @{{handle}}, {{status}}",
     done: "Done",
     memberSearch: "Search session name or @handle",
     currentMembers: "Current members · {{count}}",
@@ -137,14 +156,32 @@ export const en = {
     allJoined: "Every other session on {{host}} is already in this room",
     remove: "Remove",
     add: "Add",
+    adding: "Adding...",
+    removing: "Removing...",
+    memberAdded: "Added",
+    memberRemoved: "Removed",
+    operationFailed: "Failed",
     running: "Running",
     idle: "Idle",
+    statusUnknown: "Status unknown",
+    notDeliverable: "Not deliverable",
+    removeUnavailableTitle: "Remove unavailable member",
+    removeUnavailableBody:
+      "{{name}} cannot receive room deliveries. Remove them from this room? Their session and chat history stay intact.",
+    removeUnavailableConfirm: "Remove member",
     newTitle: "New room",
     newSubtitle:
       "Put sessions that need to stay in sync into one room. Members can come from different workspaces and projects.",
     selectedCount: "{{count}} members selected",
     addLater: "You can add members later",
     create: "Create room",
+    creating: "Creating...",
+    noSessionsTitle: "No eligible sessions",
+    noSessionsBody:
+      "Only active top-level sessions can join. You can create the room and add members later.",
+    noSessionSearchTitle: "No matching sessions",
+    noSessionSearchBody:
+      "Try a different session name or @handle. You can still create the room and add members later.",
     nameRequired: "Enter a room name",
     nameLabel: "Room name",
     namePlaceholder: "For example: Feature 1 · depends on Feature 2",
@@ -153,6 +190,37 @@ export const en = {
     initialMembers: "Initial members",
     sessionSearch: "Search sessions on {{host}}",
     selected: "Selected",
+    removeSelectedMember: "Remove @{{handle}} from the selection",
+    openMembersFor: "Open members for {{name}}",
+    openAllMembers: "Open all members for {{name}}",
+    today: "Today",
+    yesterday: "Yesterday",
+    systemEvents: {
+      roomCreated: "Room created.",
+      roomCreatedWith: "Room created with {{handles}}.",
+      memberJoined: "@{{handle}} joined the room.",
+      memberLeft: "@{{handle}} left the room.",
+      roomPaused: "Room paused.",
+      roomResumed: "Room resumed.",
+      generic: "Room activity updated.",
+    },
+    errors: {
+      roomNotFound: "This room is no longer available.",
+      roomNameConflict: "A room with this name already exists.",
+      agentNotFound: "That session is no longer available.",
+      agentArchived: "Archived sessions cannot join rooms.",
+      agentInternal: "Internal sessions cannot join rooms.",
+      agentBackground: "Background sessions cannot join rooms.",
+      agentDelegated: "Delegated sessions cannot join rooms. Choose a top-level session.",
+      agentNotEligible: "This session cannot join rooms.",
+      memberNotFound: "That member is no longer in this room.",
+      notMember: "That session is not a member of this room.",
+      invalidInput: "Check the room details and try again.",
+      accessDenied: "You no longer have access to this room.",
+      hostUpdateRequired: "Update this host to use this room feature.",
+      rateLimited: "Too many requests. Wait a moment and try again.",
+      generic: "The room action could not be completed. Try again.",
+    },
     notificationTitle: "Mentioned in {{room}}",
     notificationFallback: "You were mentioned in a room",
   },
@@ -510,16 +578,18 @@ export const en = {
     loading: "Loading...",
     loadFailed: "Could not load archived agents: {{message}}",
     deleteTitle: "Delete permanently",
-    deleteOne:
+    deleteMessage_one:
       "Delete “{{name}}” from this daemon. This removes the archive record and conversation history, including hidden sessions and subagent records. Detached subagents are outside this cascade. Project records, the Git repository, and remote branches are unaffected. This cannot be restored.",
-    deleteMany:
+    deleteMessage_other:
       "Delete these {{count}} archived sessions from this daemon. This removes the archive records and conversation history, including hidden sessions and subagent records. Detached subagents are outside this cascade. Project records, the Git repository, and remote branches are unaffected. This cannot be restored.",
     deleteConfirm: "Delete permanently",
     deleteAction: "Delete",
     select: "Select",
     cancelSelect: "Cancel",
-    selectedCount: "{{count}} selected",
+    selectedCount_one: "{{count}} selected",
+    selectedCount_other: "{{count}} selected",
     deleteFailed: "Could not delete: {{reason}}",
+    cleanupFailed: "The archived sessions were deleted, but local cleanup failed: {{reason}}",
   },
   archivedWorkspaces: {
     deleteMenu: "Delete permanently…",
@@ -534,6 +604,31 @@ export const en = {
     deleteAction: "Delete",
     deleteFailed: "Could not delete: {{reason}}",
     hostUnavailable: "Host is not connected.",
+    cleanupFailed: "The workspace was deleted, but local view cleanup failed: {{reason}}",
+    deleteErrors: {
+      activeAgents_one:
+        "This workspace still has {{count}} active session. Re-archive it, then try again.",
+      activeAgents_other:
+        "This workspace still has {{count}} active sessions. Re-archive them, then try again.",
+      activeAgentsUnknown:
+        "This workspace still has active sessions. Re-archive them, then try again.",
+      partialFailure:
+        "Some deletion steps finished, but cleanup did not complete. Continue cleanup to finish safely.",
+      notArchived: "This workspace is no longer archived. Refresh the list.",
+      archiveChanged:
+        "This workspace was restored or archived again. Refresh the list, then try again.",
+      workspaceNotFound: "This workspace is already gone from this host.",
+      deletionFailed: "The host could not start the deletion. Try again.",
+      generic: "The host could not delete this workspace. Try again.",
+      timeout:
+        "The host did not confirm the deletion in time. Refresh the list to check the result.",
+      disconnected:
+        "The host disconnected before confirming the deletion. Refresh the list to check the result.",
+      rearchiveAndRetry: "Re-archive and retry",
+      openActiveSession: "Open active session",
+      continueCleanup: "Continue cleanup",
+      rearchiveUnavailable: "Update the host to re-archive active sessions.",
+    },
   },
   agentList: {
     fallbackTitle: "New session",
@@ -712,9 +807,15 @@ export const en = {
   workspace: {
     sessionOrganization: {
       manage: "Manage sessions",
+      overviewTitle: "Session organization",
+      overviewDescription:
+        "Group sessions, pin important ones, and reorder them. Changes save to this workspace.",
       resetTabWidths: "Reset tab widths",
       newGroup: "New session group",
+      editGroup: "Edit group",
       groupName: "Group name",
+      groupEditorDescription:
+        "Choose sessions for this group. Reorder selected sessions with the arrow buttons.",
       searchGroup: "Search sessions",
       openGroup: "Open {{name}} sessions",
       groupSummary: "{{group}}, {{count}} total, {{running}} running",
@@ -730,6 +831,13 @@ export const en = {
       hiddenArchived: "Hidden sessions: {{count}}",
       save: "Save group",
       back: "Back",
+      memberCheckbox: "Select {{name}} ({{id}})",
+      noGroupSessions: "No sessions available to add",
+      noGroupSearchResults: "No sessions match your search",
+      noOrganizableSessions: "No sessions to organize yet",
+      repairTitle: "Session organization needs repair",
+      repairDescription:
+        "The saved session organization data could not be read. Editing is disabled so it will not be overwritten. Fix the workspace metadata to continue.",
       saveError: "Could not save session organization: {{reason}}",
       savePending: "Another session group change is saving. Try again in a moment.",
       session: "Session",
@@ -746,6 +854,13 @@ export const en = {
       currentWorkspace: "Current workspace",
       noProjects: "No matching projects",
       noWorkspaces: "No matching workspaces",
+      referenceNotFound: "Session “{{name}}” no longer exists. Remove the reference.",
+      referenceArchived: "Session “{{name}}” is archived. Unarchive it before referencing.",
+      referenceChild: "“{{name}}” is a child session and cannot be referenced.",
+      referenceBackground: "“{{name}}” is a background session and cannot be referenced.",
+      referenceInternal: "“{{name}}” is an internal session and cannot be referenced.",
+      referenceWorkspaceMismatch:
+        "“{{name}}” is in a different workspace and cannot be referenced here.",
       referenceUnavailable: "Could not read “{{name}}”. Remove the reference or try again.",
       pinnedDropBlocked: "Pinned items can only be reordered in the pinned zone",
       unpinnedDropBlocked: "Unpinned items can only be reordered in the unpinned zone",
@@ -1025,6 +1140,16 @@ export const en = {
         resetWidth: "Reset width",
         resizeHandle: "Resize {{name}}",
         dragGroup: "Drag group {{name}}",
+        widthTitle: "Tab width",
+        widthAuto: "Auto",
+        widthManual: "Manual (≤{{max}}px)",
+        widthManualShort: "Manual ≤{{max}}",
+        widthFull: "Full title",
+        widthReadout: "{{mode}} · {{width}}px",
+        widthManualHint: "Manual width, capped at {{max}}px",
+        widthFullHint: "Full title uses the natural width",
+        widthAutoHint: "Auto width fits the available tab strip",
+        widthResizeHint: "Drag or use arrow keys. Manual widths are capped at {{max}}px.",
       },
       actions: {
         newTab: "New tab",
@@ -1998,6 +2123,12 @@ export const en = {
         installed: "App update installed. Restart required.",
         failed: "Failed to update app.",
         idle: "Update status has not been checked yet.",
+        macPending: "The Mac update is still being prepared. This check will retry automatically.",
+        macPendingWithVersion:
+          "The Mac update {{version}} is still being prepared. This check will retry automatically.",
+        macFailed: "The Mac update could not be prepared. Retry to check again.",
+        macFailedWithVersion:
+          "The Mac update {{version}} could not be prepared. Retry to check again.",
       },
       installError: "Unable to install the desktop app update.",
       callout: {
@@ -3483,6 +3614,10 @@ export const en = {
         description: "Run the welcome guide again",
         action: "Show",
       },
+      personalAccess: {
+        signOut: "Sign out",
+        signOutFailed: "Couldn't sign out. Try again.",
+      },
       pluginExecutionBypass: {
         label: "Run plugins without asking",
         description:
@@ -3692,6 +3827,7 @@ export const en = {
         downloadError: "The update could not be downloaded or verified. Try downloading again.",
         installError: "The installer could not open. Try downloading the update again.",
         permission: "Allow installs from Paseo in Android settings, then return to install.",
+        installerOpened: "The system installer is open. Confirm the install there.",
       },
     },
     appearance: {
@@ -4503,6 +4639,9 @@ type ProjectConfirmationPluralKey =
 type DeviceCountPluralKey = `deviceCount_${PluralCategory}`;
 type LabelDeletePluralKey = `deleteMessage_${PluralCategory}`;
 type ArchivedWorkspaceDeletePluralKey = `deleteMessage_${PluralCategory}`;
+type ArchivedWorkspaceDeleteErrorPluralKey = `activeAgents_${PluralCategory}`;
+type ArchivedAgentDeletePluralKey = `deleteMessage_${PluralCategory}`;
+type ArchivedAgentSelectedPluralKey = `selectedCount_${PluralCategory}`;
 type ProjectSuggestionsPluralKey = `addSelected_${PluralCategory}`;
 
 // i18next plural categories differ by locale, so locale catalogs may add the
@@ -4535,8 +4674,14 @@ export type TranslationResources = TranslationResourcesBase & {
     manage: TranslationResourcesBase["workspaceLabels"]["manage"] &
       Partial<Record<LabelDeletePluralKey, string>>;
   };
+  archivedAgents: TranslationResourcesBase["archivedAgents"] &
+    Partial<Record<ArchivedAgentDeletePluralKey, string>> &
+    Partial<Record<ArchivedAgentSelectedPluralKey, string>>;
   archivedWorkspaces: TranslationResourcesBase["archivedWorkspaces"] &
-    Partial<Record<ArchivedWorkspaceDeletePluralKey, string>>;
+    Partial<Record<ArchivedWorkspaceDeletePluralKey, string>> & {
+      deleteErrors: TranslationResourcesBase["archivedWorkspaces"]["deleteErrors"] &
+        Partial<Record<ArchivedWorkspaceDeleteErrorPluralKey, string>>;
+    };
   onboarding: TranslationResourcesBase["onboarding"] & {
     setup: TranslationResourcesBase["onboarding"]["setup"] & {
       steps: TranslationResourcesBase["onboarding"]["setup"]["steps"] & {

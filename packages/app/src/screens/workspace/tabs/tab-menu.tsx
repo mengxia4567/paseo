@@ -20,10 +20,12 @@ import {
 import { useFilePanelOpenWithMenu } from "@/file-panels";
 import type { TabMenuContext } from "@/screens/workspace/tabs/tab-strip";
 import {
-  clampWorkspaceTabLiveWidth,
+  stepWorkspaceTabWidth,
   WORKSPACE_TAB_WIDTH_MANUAL_MAX,
-  workspaceTabWidthAfterResize,
+  workspaceTabManualWidth,
+  workspaceTabWidthMode,
 } from "@/workspace-tabs/tab-widths";
+import { workspaceTabWidthHint, workspaceTabWidthReadout } from "@/workspace-tabs/tab-width-i18n";
 import { FileTabMenu } from "@/screens/workspace/use-file-tab-menu";
 import {
   buildWorkspaceDesktopTabActions,
@@ -43,6 +45,12 @@ import {
 import type { SessionOrganizationController } from "@/workspace-tabs/use-session-organization";
 
 const DROPDOWN_WIDTH = 220;
+const NOOP = () => {};
+
+type PersonalTabMenuEntry = WorkspaceTabMenuEntry & {
+  selected?: boolean;
+  description?: string;
+};
 
 const ThemedX = withUnistyles(X);
 const ThemedCopy = withUnistyles(Copy);
@@ -117,7 +125,7 @@ export function TabMenu({
   );
   const togglePin = useCallback(() => {
     if (!agentId || !organization) return;
-    void organization.save(toggleSessionPin(organization.state, sessionKey(agentId)));
+    void organization.save((current) => toggleSessionPin(current, sessionKey(agentId)));
     dismissHover();
   }, [agentId, dismissHover, organization]);
   const joinGroup = useCallback(() => {
@@ -141,10 +149,64 @@ export function TabMenu({
       onCloseOtherTabs: (tabId) => commands.tabs.closeOthers(tabId, paneId),
       labels,
     });
-    const personal: WorkspaceTabMenuEntry[] = [];
+    const personal: PersonalTabMenuEntry[] = [];
     if (width) {
-      const maxWidth = Math.min(width.naturalFullWidth, WORKSPACE_TAB_WIDTH_MANUAL_MAX);
-      personal.push(
+      const mode = workspaceTabWidthMode(width.preference);
+      const readout = workspaceTabWidthReadout(mode, width.currentWidth, t);
+      const widthHint = workspaceTabWidthHint(mode, t);
+      const maxManualWidth = Math.min(width.naturalFullWidth, WORKSPACE_TAB_WIDTH_MANUAL_MAX);
+      const personalWidth: PersonalTabMenuEntry[] = [
+        {
+          kind: "item",
+          key: "width-readout",
+          label: readout,
+          description: widthHint,
+          disabled: true,
+          testID: `${tab.tabId}-width-readout`,
+          onSelect: NOOP,
+        },
+        {
+          kind: "item",
+          key: "width-auto",
+          label: t("workspace.tabs.menu.widthAuto"),
+          description: t("workspace.tabs.menu.widthAutoHint"),
+          selected: mode === "auto",
+          testID: `${tab.tabId}-width-auto`,
+          onSelect: () => {
+            width.setWidth(null);
+            dismissHover();
+          },
+        },
+        {
+          kind: "item",
+          key: "width-manual",
+          label: t("workspace.tabs.menu.widthManual", { max: WORKSPACE_TAB_WIDTH_MANUAL_MAX }),
+          description: t("workspace.tabs.menu.widthManualHint", {
+            max: WORKSPACE_TAB_WIDTH_MANUAL_MAX,
+          }),
+          selected: mode === "manual",
+          testID: `${tab.tabId}-width-manual`,
+          onSelect: () => {
+            width.setWidth(
+              typeof width.preference === "number"
+                ? width.preference
+                : workspaceTabManualWidth(width.naturalFullWidth, width.minWidth),
+            );
+            dismissHover();
+          },
+        },
+        {
+          kind: "item",
+          key: "width-full",
+          label: t("workspace.tabs.menu.widthFull"),
+          description: t("workspace.tabs.menu.widthFullHint"),
+          selected: mode === "full",
+          testID: `${tab.tabId}-width-full`,
+          onSelect: () => {
+            width.setWidth("full");
+            dismissHover();
+          },
+        },
         {
           kind: "item",
           key: "shorten",
@@ -153,11 +215,13 @@ export function TabMenu({
           disabled: width.currentWidth <= width.minWidth,
           onSelect: () => {
             width.setWidth(
-              clampWorkspaceTabLiveWidth(
-                width.currentWidth - 32,
-                width.minWidth,
-                width.naturalFullWidth,
-              ),
+              stepWorkspaceTabWidth({
+                width: width.currentWidth,
+                delta: -32,
+                minWidth: width.minWidth,
+                naturalFullWidth: width.naturalFullWidth,
+                preference: width.preference,
+              }),
             );
             dismissHover();
           },
@@ -167,40 +231,22 @@ export function TabMenu({
           key: "lengthen",
           label: t("workspace.tabs.menu.lengthen"),
           testID: `${tab.tabId}-lengthen`,
-          disabled: width.preference === "full" || width.currentWidth >= maxWidth,
+          disabled: mode === "full" || width.currentWidth >= maxManualWidth,
           onSelect: () => {
-            const next = clampWorkspaceTabLiveWidth(
-              width.currentWidth + 32,
-              width.minWidth,
-              width.naturalFullWidth,
+            width.setWidth(
+              stepWorkspaceTabWidth({
+                width: width.currentWidth,
+                delta: 32,
+                minWidth: width.minWidth,
+                naturalFullWidth: width.naturalFullWidth,
+                preference: width.preference,
+              }),
             );
-            width.setWidth(workspaceTabWidthAfterResize(next, width.naturalFullWidth));
             dismissHover();
           },
         },
-        {
-          kind: "item",
-          key: "show-full-title",
-          label: t("workspace.tabs.menu.showFullTitle"),
-          testID: `${tab.tabId}-show-full-title`,
-          disabled: width.preference === "full",
-          onSelect: () => {
-            width.setWidth("full");
-            dismissHover();
-          },
-        },
-        {
-          kind: "item",
-          key: "reset-width",
-          label: t("workspace.tabs.menu.resetWidth"),
-          testID: `${tab.tabId}-reset-width`,
-          disabled: width.preference === undefined,
-          onSelect: () => {
-            width.setWidth(null);
-            dismissHover();
-          },
-        },
-      );
+      ];
+      personal.push(...personalWidth);
     }
     if (!canTogglePin && !canJoin && personal.length === 0) return built;
     if (canTogglePin) {
@@ -225,7 +271,10 @@ export function TabMenu({
         onSelect: joinGroup,
       });
     }
-    return { ...built, menuEntries: [...personal, ...built.menuEntries] };
+    return {
+      ...built,
+      menuEntries: [...personal, ...built.menuEntries] as PersonalTabMenuEntry[],
+    };
   }, [
     canJoin,
     canTogglePin,
@@ -256,7 +305,7 @@ interface TabMenuContentProps {
   workspace: WorkspaceRef;
   tab: WorkspaceTabDescriptor;
   testId: string;
-  entries: readonly WorkspaceTabMenuEntry[];
+  entries: readonly PersonalTabMenuEntry[];
 }
 
 function FileTabMenuContent(props: TabMenuContentProps) {
@@ -295,11 +344,7 @@ function renderTabMenuContent({
   );
 }
 
-function TabContextMenuItem({
-  entry,
-}: {
-  entry: Extract<WorkspaceTabMenuEntry, { kind: "item" }>;
-}) {
+function TabContextMenuItem({ entry }: { entry: Extract<PersonalTabMenuEntry, { kind: "item" }> }) {
   const leading = useMemo(() => {
     switch (entry.icon) {
       case "copy":
@@ -335,6 +380,8 @@ function TabContextMenuItem({
       testID={entry.testID}
       disabled={entry.disabled}
       destructive={entry.destructive}
+      selected={entry.selected}
+      description={entry.description}
       onSelect={entry.onSelect}
       tooltip={entry.tooltip}
       leading={leading}

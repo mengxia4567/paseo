@@ -48,6 +48,38 @@ describe("workspace.archive.delete", () => {
     ).toBe(false);
   });
 
+  test("keeps errorCode and activeAgentIds optional for older hosts", () => {
+    const legacy = WorkspaceArchiveDeleteResponseSchema.parse({
+      type: "workspace.archive.delete.response",
+      payload: {
+        requestId: "req-1",
+        workspaceId: "workspace-1",
+        accepted: false,
+        error: "Workspace still has active agents",
+      },
+    });
+    expect(legacy.payload.errorCode).toBeUndefined();
+    expect(legacy.payload.activeAgentIds).toBeUndefined();
+
+    const current = WorkspaceArchiveDeleteResponseSchema.parse({
+      type: "workspace.archive.delete.response",
+      payload: {
+        requestId: "req-1",
+        workspaceId: "workspace-1",
+        accepted: false,
+        error: "Workspace still has active agents",
+        errorCode: "active_agents",
+        activeAgentIds: ["agent-1", "agent-2"],
+      },
+    });
+    expect(current.payload).toMatchObject({
+      accepted: false,
+      error: "Workspace still has active agents",
+      errorCode: "active_agents",
+      activeAgentIds: ["agent-1", "agent-2"],
+    });
+  });
+
   test("keeps server_info.features.archivedWorkspaceDeletion optional for older hosts", () => {
     expect(
       ServerInfoStatusPayloadSchema.parse({

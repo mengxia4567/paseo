@@ -16,6 +16,8 @@ export interface AppUpdateDownloadProgress {
   bytesPerSecond: number;
 }
 
+export type AppUpdateMacStatus = "pending" | "ready" | "failed";
+
 export interface AppUpdateCheckResult {
   hasUpdate: boolean;
   readyToInstall: boolean;
@@ -25,6 +27,8 @@ export interface AppUpdateCheckResult {
   body: string | null;
   date: string | null;
   errorMessage: string | null;
+  /** Personal Mac release build status; absent for official updates. */
+  macStatus?: AppUpdateMacStatus;
 }
 
 export interface AppUpdateInstallResult {

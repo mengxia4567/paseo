@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
@@ -11,12 +11,14 @@ import { RoomAvatar } from "./room-avatar";
 export function RoomList({
   rooms,
   selectedRoomId,
+  draftRoomIds,
   emptyTitle,
   emptyBody,
   onSelect,
 }: {
   rooms: RoomSummary[];
   selectedRoomId: string | null;
+  draftRoomIds?: ReadonlySet<string>;
   emptyTitle: string;
   emptyBody: string;
   onSelect: (roomId: string) => void;
@@ -37,7 +39,10 @@ export function RoomList({
           key={room.id}
           room={room}
           selected={room.id === selectedRoomId}
+          hasDraft={draftRoomIds?.has(room.id) === true}
           pausedLabel={t("rooms.paused")}
+          draftLabel={t("rooms.draft")}
+          unreadLabel={t("rooms.unreadMentions", { count: room.unreadMentionCount })}
           onSelect={onSelect}
         />
       ))}
@@ -48,12 +53,18 @@ export function RoomList({
 function RoomRow({
   room,
   selected,
+  hasDraft,
   pausedLabel,
+  draftLabel,
+  unreadLabel,
   onSelect,
 }: {
   room: RoomSummary;
   selected: boolean;
+  hasDraft: boolean;
   pausedLabel: string;
+  draftLabel: string;
+  unreadLabel: string;
   onSelect: (roomId: string) => void;
 }) {
   const updatedAt = new Date(room.updatedAt);
@@ -62,10 +73,20 @@ function RoomRow({
   const visibleMembers = room.members.slice(0, 4);
   const extra = room.members.length - visibleMembers.length;
   const handlePress = useCallback(() => onSelect(room.id), [onSelect, room.id]);
+  const accessibilityState = useMemo(() => ({ selected }), [selected]);
+  const accessibilityLabel = [
+    room.name,
+    room.paused === "manual" ? pausedLabel : null,
+    room.unreadMentionCount > 0 ? unreadLabel : null,
+    hasDraft ? draftLabel : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
   return (
     <PressHighlight
       accessibilityRole="button"
-      accessibilityLabel={room.name}
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={accessibilityState}
       onPress={handlePress}
       highlightStyle={styles.rowHighlight}
       style={[styles.row, selected ? styles.rowSelected : null]}
@@ -93,8 +114,19 @@ function RoomRow({
           {room.paused === "manual" ? (
             <StatusBadge label={pausedLabel} variant="warning" size="xs" />
           ) : null}
+          {hasDraft ? (
+            <Text style={styles.draft} testID={`room-draft-${room.id}`}>
+              {draftLabel}
+            </Text>
+          ) : null}
           {room.unreadMentionCount > 0 ? (
-            <View style={styles.unread} testID={`room-unread-${room.id}`}>
+            <View
+              style={styles.unread}
+              testID={`room-unread-${room.id}`}
+              accessibilityLabel={unreadLabel}
+              accessibilityRole="text"
+              accessible
+            >
               <Text style={styles.unreadText}>{room.unreadMentionCount}</Text>
             </View>
           ) : null}
@@ -167,10 +199,10 @@ const styles = StyleSheet.create((theme) => ({
     flexWrap: "nowrap",
   },
   avatarOverlap: {
-    marginLeft: -6,
+    marginStart: -6,
   },
   extra: {
-    marginLeft: theme.spacing[1],
+    marginStart: theme.spacing[1],
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
   },
@@ -178,6 +210,11 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[1],
+  },
+  draft: {
+    color: theme.colors.accent,
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.medium,
   },
   unread: {
     minWidth: 20,

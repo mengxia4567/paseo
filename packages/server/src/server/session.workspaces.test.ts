@@ -48,6 +48,7 @@ import type {
 import type { TerminalManager } from "../terminal/terminal-manager.js";
 import { createTerminalManager } from "../terminal/terminal-manager.js";
 import { AgentManager, type AgentManagerEvent, type ManagedAgent } from "./agent/agent-manager.js";
+import { AgentNotFoundError } from "./agent/agent-loading.js";
 import type { ProviderSubagentDescriptor } from "./agent/provider-subagents/store.js";
 import { WorkspaceProvisioningError } from "./session/workspace-provisioning/workspace-provisioning-service.js";
 import { AgentStorage, type StoredAgentRecord } from "./agent/agent-storage.js";
@@ -14173,7 +14174,7 @@ test("workspace.metadata.update.request enforces expected values before applying
   }
 });
 
-test("agent.fork_context.request validates and scopes referenced workspace sessions", async () => {
+test("agent.fork_context.request rejects unavailable sessions with machine-readable codes", async () => {
   const emitted: SessionOutboundMessage[] = [];
   const fetchTimeline = vi.fn(async () => ({
     epoch: "epoch",
@@ -14214,12 +14215,33 @@ test("agent.fork_context.request validates and scopes referenced workspace sessi
   });
 
   try {
-    for (const overrides of [
-      { archivedAt: "2026-03-02T00:00:00.000Z" },
-      { background: true },
-      { internal: true },
-      { workspaceId: "ws-other" },
-    ] satisfies Array<Partial<AgentSnapshotPayload>>) {
+    const rejected = [
+      {
+        overrides: { archivedAt: "2026-03-02T00:00:00.000Z" },
+        errorCode: "archived",
+      },
+      {
+        overrides: { background: true },
+        errorCode: "background",
+      },
+      {
+        overrides: { internal: true },
+        errorCode: "internal",
+      },
+      {
+        overrides: { labels: { "paseo.parent-agent-id": "parent-agent" } },
+        errorCode: "child",
+      },
+      {
+        overrides: { workspaceId: "ws-other" },
+        errorCode: "workspace_mismatch",
+      },
+    ] satisfies Array<{
+      overrides: Partial<AgentSnapshotPayload>;
+      errorCode: string;
+    }>;
+
+    for (const { overrides, errorCode } of rejected) {
       payloadOverrides = overrides;
       emitted.length = 0;
       fetchTimeline.mockClear();
@@ -14234,6 +14256,30 @@ test("agent.fork_context.request validates and scopes referenced workspace sessi
         attachment: null,
         itemCount: 0,
         error: "The referenced session is unavailable in this workspace.",
+        errorCode,
+      });
+      expect(fetchTimeline).not.toHaveBeenCalled();
+    }
+
+    // Omitting referenceWorkspaceId remains compatible for old clients, but never bypasses the
+    // archived/background/internal/child checks.
+    for (const { overrides, errorCode } of rejected.filter(
+      (entry) => entry.errorCode !== "workspace_mismatch",
+    )) {
+      payloadOverrides = overrides;
+      emitted.length = 0;
+      fetchTimeline.mockClear();
+      await session.handleMessage({
+        type: "agent.fork_context.request",
+        agentId: "agent-ref",
+        requestId: `fork-legacy-${errorCode}`,
+      });
+      expect(findByType(emitted, "agent.fork_context.response")?.payload).toMatchObject({
+        requestId: `fork-legacy-${errorCode}`,
+        attachment: null,
+        itemCount: 0,
+        error: "The referenced session is unavailable in this workspace.",
+        errorCode,
       });
       expect(fetchTimeline).not.toHaveBeenCalled();
     }
@@ -14274,6 +14320,44 @@ test("agent.fork_context.request validates and scopes referenced workspace sessi
       `Source directory: ${REPO_CWD}`,
     );
     expect(fetchTimeline).toHaveBeenLastCalledWith("agent-ref", { direction: "tail", limit: 0 });
+
+    const loadAgentHistoryPayload = session.loadAgentHistoryPayload;
+    session.loadAgentHistoryPayload = async () => {
+      throw new AgentNotFoundError("agent-ref");
+    };
+    emitted.length = 0;
+    fetchTimeline.mockClear();
+    await session.handleMessage({
+      type: "agent.fork_context.request",
+      agentId: "agent-ref",
+      requestId: "fork-not-found",
+    });
+    expect(findByType(emitted, "agent.fork_context.response")?.payload).toMatchObject({
+      requestId: "fork-not-found",
+      attachment: null,
+      itemCount: 0,
+      error: "The referenced session was not found.",
+      errorCode: "not_found",
+    });
+    expect(fetchTimeline).not.toHaveBeenCalled();
+
+    session.loadAgentHistoryPayload = async () => {
+      throw new Error("sensitive internal path /tmp/private/repo");
+    };
+    emitted.length = 0;
+    await session.handleMessage({
+      type: "agent.fork_context.request",
+      agentId: "agent-ref",
+      requestId: "fork-unexpected",
+    });
+    const unexpected = findByType(emitted, "agent.fork_context.response")?.payload;
+    expect(unexpected).toMatchObject({
+      requestId: "fork-unexpected",
+      error: "The referenced session is unavailable.",
+      errorCode: "unavailable",
+    });
+    expect(unexpected?.error).not.toContain("/tmp/private");
+    session.loadAgentHistoryPayload = loadAgentHistoryPayload;
   } finally {
     await session.cleanup();
   }

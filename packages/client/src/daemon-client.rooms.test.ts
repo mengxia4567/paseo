@@ -37,7 +37,10 @@ const DETAIL: RoomDetail = {
   hasEarlierMessages: true,
 };
 
-function createFakeTransport(features: Record<string, boolean | undefined>): {
+function createFakeTransport(
+  features: Record<string, boolean | undefined>,
+  options?: { listErrorCode?: string },
+): {
   transport: DaemonTransport;
   sent: unknown[];
   pushSessionMessage: (message: unknown) => void;
@@ -58,6 +61,57 @@ function createFakeTransport(features: Record<string, boolean | undefined>): {
 
   const pushSessionMessage = (message: unknown) => {
     emitMessage(JSON.stringify({ type: "session", message }));
+  };
+  const respondToRoomRequest = (type: string, requestId: string): boolean => {
+    switch (type) {
+      case "room.list.request":
+        pushSessionMessage({
+          type: "room.list.response",
+          payload: {
+            requestId,
+            rooms: [SUMMARY],
+            nextCursor: features.roomsPagination ? "cursor_next" : null,
+            error: options?.listErrorCode ? "Room name already exists" : null,
+            errorCode: options?.listErrorCode ?? null,
+          },
+        });
+        return true;
+      case "room.create.request":
+        pushSessionMessage({
+          type: "room.create.response",
+          payload: { requestId, room: DETAIL, error: null },
+        });
+        return true;
+      case "room.inspect.request":
+        pushSessionMessage({
+          type: "room.inspect.response",
+          payload: { requestId, room: DETAIL, error: null },
+        });
+        return true;
+      case "room.post.request":
+        pushSessionMessage({
+          type: "room.post.response",
+          payload: { requestId, message: MESSAGE, room: SUMMARY, error: null },
+        });
+        return true;
+      case "room.add_member.request":
+      case "room.remove_member.request":
+      case "room.set_paused.request":
+      case "room.mark_seen.request":
+        pushSessionMessage({
+          type: type.replace(/\.request$/, ".response"),
+          payload: { requestId, room: SUMMARY, error: null },
+        });
+        return true;
+      case "room.delete.request":
+        pushSessionMessage({
+          type: "room.delete.response",
+          payload: { requestId, roomId: "room_1", error: null },
+        });
+        return true;
+      default:
+        return false;
+    }
   };
 
   const transport: DaemonTransport = {
@@ -108,7 +162,8 @@ function createFakeTransport(features: Record<string, boolean | undefined>): {
       const requestId = parsed.message.requestId;
       if (typeof requestId !== "string") return;
 
-      switch (parsed.message.type) {
+      const messageType = String(parsed.message.type);
+      switch (messageType) {
         case "session.events.set_subscription.request":
           pushSessionMessage({
             type: "session.events.set_subscription.response",
@@ -124,46 +179,8 @@ function createFakeTransport(features: Record<string, boolean | undefined>): {
             },
           });
           return;
-        case "room.list.request":
-          pushSessionMessage({
-            type: "room.list.response",
-            payload: { requestId, rooms: [SUMMARY], error: null },
-          });
-          return;
-        case "room.create.request":
-          pushSessionMessage({
-            type: "room.create.response",
-            payload: { requestId, room: DETAIL, error: null },
-          });
-          return;
-        case "room.inspect.request":
-          pushSessionMessage({
-            type: "room.inspect.response",
-            payload: { requestId, room: DETAIL, error: null },
-          });
-          return;
-        case "room.post.request":
-          pushSessionMessage({
-            type: "room.post.response",
-            payload: { requestId, message: MESSAGE, room: SUMMARY, error: null },
-          });
-          return;
-        case "room.add_member.request":
-        case "room.remove_member.request":
-        case "room.set_paused.request":
-        case "room.mark_seen.request":
-          pushSessionMessage({
-            type: String(parsed.message.type).replace(/\.request$/, ".response"),
-            payload: { requestId, room: SUMMARY, error: null },
-          });
-          return;
-        case "room.delete.request":
-          pushSessionMessage({
-            type: "room.delete.response",
-            payload: { requestId, roomId: "room_1", error: null },
-          });
-          return;
         default:
+          respondToRoomRequest(messageType, requestId);
           return;
       }
     },
@@ -172,8 +189,11 @@ function createFakeTransport(features: Record<string, boolean | undefined>): {
   return { transport, sent, pushSessionMessage };
 }
 
-function createClient(features: Record<string, boolean | undefined>) {
-  const { transport, sent, pushSessionMessage } = createFakeTransport(features);
+function createClient(
+  features: Record<string, boolean | undefined>,
+  options?: { listErrorCode?: string },
+) {
+  const { transport, sent, pushSessionMessage } = createFakeTransport(features, options);
   const client = new DaemonClient({
     url: "ws://127.0.0.1:6767",
     clientId: "test-rooms-client",
@@ -240,6 +260,56 @@ describe("DaemonClient rooms", () => {
       "room.delete.request",
     ]);
 
+    await client.close();
+  });
+
+  test("uses room list pagination only when the host advertises the capability", async () => {
+    const paginated = createClient({
+      rooms: true,
+      roomsPagination: true,
+      roomsScopedEvents: true,
+    });
+    await paginated.client.connect();
+    expect(paginated.client.supportsRoomsScopedEvents()).toBe(true);
+    expect(await paginated.client.listRoomsPage({ limit: 10, cursor: "cursor_1" })).toEqual({
+      rooms: [SUMMARY],
+      nextCursor: "cursor_next",
+    });
+    expect(
+      (
+        paginated.sent.find(
+          (entry) =>
+            (entry as { message?: { type?: string } }).message?.type === "room.list.request",
+        ) as { message: Record<string, unknown> }
+      ).message,
+    ).toMatchObject({ limit: 10, cursor: "cursor_1" });
+    await paginated.client.close();
+
+    const legacy = createClient({ rooms: true });
+    await legacy.client.connect();
+    expect(await legacy.client.listRoomsPage({ limit: 10, cursor: "cursor_1" })).toEqual({
+      rooms: [SUMMARY],
+      nextCursor: null,
+    });
+    expect(
+      (
+        legacy.sent.find(
+          (entry) =>
+            (entry as { message?: { type?: string } }).message?.type === "room.list.request",
+        ) as { message: Record<string, unknown> }
+      ).message,
+    ).not.toHaveProperty("limit");
+    await legacy.client.close();
+  });
+
+  test("forwards optional room error codes without dropping the legacy error", async () => {
+    const { client } = createClient({ rooms: true }, { listErrorCode: "room_name_conflict" });
+    await client.connect();
+    await expect(client.listRooms()).rejects.toMatchObject({
+      message: "Room name already exists",
+      code: "room_name_conflict",
+      errorCode: "room_name_conflict",
+    });
     await client.close();
   });
 

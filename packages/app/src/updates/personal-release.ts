@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  isNewerPersonalReleaseBuild,
+  parsePersonalReleaseVersion,
+} from "@getpaseo/protocol/personal-release-version";
 
 const repo = "mengxia4567/paseo";
 const updateAssetSchema = z.object({
@@ -27,10 +31,9 @@ export interface AndroidUpdate extends PersonalUpdate {
 }
 
 function readReleaseVersion(version: string): PersonalUpdate {
-  const match = /^\d+\.\d+\.\d+-mx\.([1-9]\d*)$/.exec(version);
-  const build = Number(match?.[1]);
-  if (!Number.isSafeInteger(build)) throw new Error("Invalid personal release version");
-  return { version, build };
+  const parsed = parsePersonalReleaseVersion(version);
+  if (!parsed) throw new Error("Invalid personal release version");
+  return { version: parsed.version, build: parsed.build };
 }
 
 async function readUpdate(url: string, options?: RequestInit): Promise<unknown> {
@@ -47,13 +50,13 @@ async function readUpdate(url: string, options?: RequestInit): Promise<unknown> 
 }
 
 export async function checkAndroidUpdate(installedBuild: number): Promise<AndroidUpdate | null> {
-  const result = await readUpdate(updateManifestUrl);
+  const result = await readUpdate(updateManifestUrl, { cache: "no-store" });
   if (result === null) return null;
   const manifest = updateManifestSchema.parse(result);
   const update = readReleaseVersion(manifest.version);
   if (manifest.build !== update.build)
     throw new Error("Personal update build does not match version");
-  if (update.build <= installedBuild) return null;
+  if (!isNewerPersonalReleaseBuild(update.version, installedBuild)) return null;
   return {
     ...update,
     ...manifest.android,
@@ -68,5 +71,5 @@ export async function checkWebUpdate(installedBuild: number): Promise<PersonalUp
   });
   const { version } = webReleaseSchema.parse(result);
   const update = readReleaseVersion(version);
-  return update.build > installedBuild ? update : null;
+  return isNewerPersonalReleaseBuild(update.version, installedBuild) ? update : null;
 }

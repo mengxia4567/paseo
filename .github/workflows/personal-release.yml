@@ -30,12 +30,59 @@ jobs:
           persist-credentials: false
       - id: version
         run: |
-          version="$(node -p "require('./package.json').version")"
-          echo "version=${version}-mx.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          core_version="$(node -p "require('./package.json').version")"
+          version="$(node scripts/personal-release-version.mjs format "$core_version" "$GITHUB_RUN_NUMBER")"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "build=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
 
+  verify:
+    if: github.repository == 'mengxia4567/paseo'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CI: "1"
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install dependencies
+        run: node scripts/npm-retry.mjs ci
+      - name: Build workspace declarations needed for typecheck
+        run: |
+          npm run build:server
+          npm run build --workspace=@getpaseo/expo-two-way-audio
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Personal update and release tests
+        run: |
+          (cd packages/desktop && npx install-electron && npx vitest run \
+            src/features/personal-mac-install.test.ts \
+            src/features/personal-mac-release.test.ts \
+            src/features/personal-mac-updater.test.ts \
+            src/features/personal-mac-update-receipt.test.ts \
+            src/features/app-update-router.test.ts \
+            src/features/auto-updater.test.ts \
+            src/desktop-startup.test.ts)
+          (cd packages/app && npx vitest run \
+            src/updates/personal-release.test.ts \
+            src/updates/android-install.test.ts \
+            src/desktop/updates/desktop-app-updater.test.ts \
+            src/desktop/updates/desktop-updates.test.ts \
+            src/i18n/resources.test.ts)
+          node --test \
+            scripts/personal-release-version.test.mjs \
+            scripts/personal-workflows.test.mjs \
+            scripts/personal-android-update.test.mjs
+
   android:
-    needs: version
+    needs: [version, verify]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -84,7 +131,8 @@ jobs:
           mkdir release-assets
           cp "$apk" release-assets/Paseo-android-unsigned.apk
           badging="$("$tools/aapt" dump badging "$apk")"
-          grep -F "package: name='sh.paseo' versionCode='$((100000000 + GITHUB_RUN_NUMBER))' versionName='$PERSONAL_VERSION'" <<< "$badging"
+          version_code="$(node scripts/personal-release-version.mjs android-version-code "$GITHUB_RUN_NUMBER")"
+          grep -F "package: name='sh.paseo' versionCode='$version_code' versionName='$PERSONAL_VERSION'" <<< "$badging"
           grep -Ex "native-code: 'arm64-v8a'[[:blank:]]*" <<< "$badging"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -93,7 +141,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
   linux:
-    needs: version
+    needs: [version, verify]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -139,7 +187,7 @@ jobs:
           compression-level: 0
 
   publish:
-    needs: [version, android, linux]
+    needs: [version, verify, android, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -208,6 +256,7 @@ jobs:
                 size: $android_size
               },
               mac: {},
+              macStatus: "pending",
               linuxDaemon: {
                 url: ("https://github.com/mengxia4567/paseo/releases/download/personal-v" + $version + "/Paseo-daemon-linux-x64.tar.gz"),
                 sha256: $linux_sha,

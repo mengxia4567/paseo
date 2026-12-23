@@ -281,6 +281,9 @@ describe("translation resources", () => {
       "sidebar.project.confirmations.runningAgentCount",
       "workspaceLabels.manage.deleteMessage",
       "onboarding.setup.steps.projects.suggestions.addSelected",
+      "archivedAgents.deleteMessage",
+      "archivedWorkspaces.deleteMessage",
+      "archivedWorkspaces.deleteErrors.activeAgents",
     ] as const;
 
     const arabic = i18n.getFixedT("ar");
@@ -292,6 +295,30 @@ describe("translation resources", () => {
         expect(russian(key, { count }), `ru ${key} ${count}`).not.toBe(english(key, { count }));
         expect(russian(key, { count }), `ru ${key} ${count}`).toMatch(/[\u0400-\u04FF]/);
       }
+    }
+  });
+
+  it("localizes archived deletion and personal sign-out copy in every language", () => {
+    for (const resource of [ar, es, fr, ja, ko, ptBR, ru, zhCN]) {
+      expect(resource.archivedAgents.cleanupFailed).not.toBe(en.archivedAgents.cleanupFailed);
+      expect(resource.archivedAgents.deleteMessage_one).not.toBe(
+        en.archivedAgents.deleteMessage_one,
+      );
+      expect(resource.archivedWorkspaces.cleanupFailed).not.toBe(
+        en.archivedWorkspaces.cleanupFailed,
+      );
+      expect(resource.archivedWorkspaces.deleteErrors.activeAgents_one).not.toBe(
+        en.archivedWorkspaces.deleteErrors.activeAgents_one,
+      );
+      expect(resource.archivedWorkspaces.deleteErrors.continueCleanup).not.toBe(
+        en.archivedWorkspaces.deleteErrors.continueCleanup,
+      );
+      expect(resource.settings.general.personalAccess.signOut).not.toBe(
+        en.settings.general.personalAccess.signOut,
+      );
+      expect(resource.settings.general.personalAccess.signOutFailed).not.toBe(
+        en.settings.general.personalAccess.signOutFailed,
+      );
     }
   });
 
@@ -402,9 +429,84 @@ describe("translation resources", () => {
         "settings.voice.providers.openai",
         "sidebar.help.appName",
         "sidebar.help.discord",
+        "workspace.tabs.menu.widthReadout",
         "workspaceSwitcher.hints.cycleKey",
       ].sort(),
     );
+  });
+
+  it("translates session organization and tab width strings in every supported language", () => {
+    const organizationKeys = [
+      "manage",
+      "overviewTitle",
+      "overviewDescription",
+      "newGroup",
+      "editGroup",
+      "groupName",
+      "searchGroup",
+      "openGroup",
+      "pin",
+      "unpin",
+      "moveEarlier",
+      "moveLater",
+      "dissolve",
+      "renameGroup",
+      "joinGroup",
+      "save",
+      "back",
+      "noSessions",
+      "chooseProject",
+      "searchMentionProjects",
+      "searchMentionWorkspaces",
+      "searchMentionSessions",
+      "currentProject",
+      "currentWorkspace",
+      "noProjects",
+      "noWorkspaces",
+      "referenceNotFound",
+      "referenceArchived",
+      "referenceChild",
+      "referenceBackground",
+      "referenceInternal",
+      "referenceWorkspaceMismatch",
+      "referenceUnavailable",
+      "repairTitle",
+      "repairDescription",
+      "noGroupSessions",
+      "noGroupSearchResults",
+      "noOrganizableSessions",
+      "memberCheckbox",
+    ] as const;
+    const tabWidthKeys = [
+      "shorten",
+      "lengthen",
+      "showFullTitle",
+      "resetWidth",
+      "resizeHandle",
+      "dragGroup",
+      "widthTitle",
+      "widthManualHint",
+      "widthFullHint",
+      "widthAutoHint",
+      "widthResizeHint",
+    ] as const;
+    const english = flattenStrings(en);
+    for (const [locale, resource] of Object.entries(locales)) {
+      expect(resource.workspace.sessionOrganization, locale).not.toBe(
+        en.workspace.sessionOrganization,
+      );
+      const strings = flattenStrings(resource);
+      for (const key of organizationKeys) {
+        const path = `workspace.sessionOrganization.${key}`;
+        expect(strings[path], `${locale} ${path}`).toBeTypeOf("string");
+        expect(strings[path], `${locale} ${path}`).not.toBe(english[path]);
+      }
+      for (const key of tabWidthKeys) {
+        const path = `workspace.tabs.menu.${key}`;
+        expect(strings[path], `${locale} ${path}`).toBeTypeOf("string");
+        expect(strings[path], `${locale} ${path}`).not.toBe(english[path]);
+      }
+    }
   });
 
   it("localizes the pull request empty state in every supported language", () => {

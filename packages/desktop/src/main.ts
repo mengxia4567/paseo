@@ -33,6 +33,7 @@ import {
 } from "electron";
 import { registerDaemonManager } from "./daemon/daemon-manager.js";
 import { createDesktopAttachmentManager } from "./features/attachments.js";
+import { writePersonalMacUpdateReceipt } from "./features/personal-mac-update-receipt.js";
 import { parsePassthroughCliArgsFromArgv, runPassthroughCli } from "./daemon/cli/passthrough.js";
 import { closeAllTransportSessions, registerTransportWindow } from "./daemon/local-transport.js";
 import {
@@ -1265,6 +1266,23 @@ async function bootstrap(): Promise<void> {
     pendingProjectPath: pendingOpenProjectPath,
   });
   pendingOpenProjectPath = null;
+
+  // Personal Mac updates launch the new app with a nonce and receipt path.
+  // The helper only deletes the previous bundle after this receipt arrives.
+  void writePersonalMacUpdateReceipt({
+    argv: process.argv,
+    version: app.getVersion(),
+    pid: process.pid,
+  })
+    .then((written) => {
+      if (written) {
+        log.info("[personal-mac-updater] wrote startup receipt");
+      }
+      return written;
+    })
+    .catch((error) => {
+      log.warn("[personal-mac-updater] failed to write startup receipt", error);
+    });
 
   // Protocol + IPC handlers and the first window now exist: release any
   // second-instance launches that arrived during cold start.

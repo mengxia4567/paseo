@@ -1,7 +1,11 @@
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { expect } from "../support/fixtures";
 import { sessionUiTest as test, sessionUiUsesElectron } from "../support/session-ui-runtime";
-import { composerLocator, submitMessageWithButton } from "../support/helpers/composer";
+import {
+  composerLocator,
+  expectComposerText,
+  submitMessageWithButton,
+} from "../support/helpers/composer";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { openAgentRoute } from "../support/helpers/mock-agent";
 import { seedWorkspace } from "../support/helpers/seed-client";
@@ -126,7 +130,11 @@ test("mentions sessions by project and workspace on the current host", async ({
       await search.fill("Local session 9");
       await expect(firstLocalRow).toHaveCount(0);
       await expect(ninthLocalRow).toBeInViewport();
-      await expect(input).toHaveValue("Use this @");
+      await expectComposerText(input, "Use this @");
+      await search.fill(recent.id.slice(0, 8));
+      await expect(recentRow).toBeVisible();
+      await expect(ninthLocalRow).toHaveCount(0);
+      await search.fill("");
       await menu.getByTestId("composer-session-mention-workspace").click();
       await expect(search).toHaveValue("");
       await search.fill("no such workspace");
@@ -143,11 +151,11 @@ test("mentions sessions by project and workspace on the current host", async ({
       await menu.getByText("Other project", { exact: true }).click();
       await expect(search).toHaveValue("");
       await menu.getByText("Other chat", { exact: true }).click();
-      await expect(input).toHaveValue("Use this @");
+      await expectComposerText(input, "Use this @");
       expect(page.url()).toContain(current.workspaceId);
       await menu.getByText("Other session", { exact: true }).click();
       await expect(page.getByTestId("composer-session-reference")).toContainText("@Other session");
-      await expect(input).toHaveValue("Use this ");
+      await expectComposerText(input, "Use this ");
 
       await input.fill("Use this source @");
       await expect(menu.getByTestId("composer-session-mention-project")).toContainText(
@@ -155,7 +163,7 @@ test("mentions sessions by project and workspace on the current host", async ({
       );
       await menu.getByTestId("composer-session-mention-close").click();
       await expect(menu).toBeHidden();
-      await expect(input).toHaveValue("Use this source @");
+      await expectComposerText(input, "Use this source @");
       await submitMessageWithButton(page, "Use this source");
       await expect
         .poll(() =>

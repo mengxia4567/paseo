@@ -1583,6 +1583,31 @@ export class DaemonRpcError extends Error {
   }
 }
 
+/** One delete RPC should settle even when the daemon is stuck behind an older archive/restore. */
+export const ARCHIVED_WORKSPACE_DELETE_TIMEOUT_MS = 30_000;
+
+export class ArchivedWorkspaceDeleteError extends DaemonRpcError {
+  readonly activeAgentIds: readonly string[];
+
+  constructor(params: {
+    requestId: string;
+    error: string;
+    errorCode?: string;
+    activeAgentIds?: readonly string[];
+    serverId?: string;
+  }) {
+    super({
+      requestId: params.requestId,
+      error: params.error,
+      requestType: "workspace.archive.delete.request",
+      code: params.errorCode,
+      serverId: params.serverId,
+    });
+    this.name = "ArchivedWorkspaceDeleteError";
+    this.activeAgentIds = params.activeAgentIds ?? [];
+  }
+}
+
 export interface RemoveProjectOptions {
   force?: boolean;
   requestId?: string;
@@ -3534,6 +3559,14 @@ export class DaemonClientCore {
     return this.getLastServerInfoMessage()?.features?.rooms === true;
   }
 
+  supportsRoomsPagination(): boolean {
+    return this.getLastServerInfoMessage()?.features?.roomsPagination === true;
+  }
+
+  supportsRoomsScopedEvents(): boolean {
+    return this.getLastServerInfoMessage()?.features?.roomsScopedEvents === true;
+  }
+
   private requireRooms(): void {
     if (!this.isConnected) {
       throw this.unavailableError();
@@ -3546,18 +3579,40 @@ export class DaemonClientCore {
     }
   }
 
-  private throwRoomError(error: string | null): void {
-    if (error) throw new Error(error);
+  private throwRoomError(error: string | null, errorCode?: string | null): void {
+    if (!error) return;
+    if (errorCode) {
+      throw Object.assign(new Error(error), {
+        code: errorCode,
+        errorCode,
+      });
+    }
+    throw new Error(error);
   }
 
   async listRooms(): Promise<RoomSummary[]> {
+    return (await this.listRoomsPage()).rooms;
+  }
+
+  async listRoomsPage(input: { limit?: number; cursor?: string } = {}): Promise<{
+    rooms: RoomSummary[];
+    nextCursor: string | null;
+  }> {
     this.requireRooms();
+    const paginated = this.supportsRoomsPagination();
     const payload = await this.sendCorrelatedSessionRequest({
-      message: { type: "room.list.request" },
+      message: {
+        type: "room.list.request",
+        ...(paginated && input.limit !== undefined ? { limit: input.limit } : {}),
+        ...(paginated && input.cursor !== undefined ? { cursor: input.cursor } : {}),
+      },
       responseType: "room.list.response",
     });
-    this.throwRoomError(payload.error);
-    return payload.rooms;
+    this.throwRoomError(payload.error, payload.errorCode);
+    return {
+      rooms: payload.rooms,
+      nextCursor: payload.nextCursor ?? null,
+    };
   }
 
   async createRoom(input: {
@@ -3575,7 +3630,7 @@ export class DaemonClientCore {
       },
       responseType: "room.create.response",
     });
-    this.throwRoomError(payload.error);
+    this.throwRoomError(payload.error, payload.errorCode);
     if (!payload.room) throw new Error("The host did not return the created room");
     return payload.room;
   }
@@ -3595,7 +3650,7 @@ export class DaemonClientCore {
       },
       responseType: "room.inspect.response",
     });
-    this.throwRoomError(payload.error);
+    this.throwRoomError(payload.error, payload.errorCode);
     return payload.room;
   }
 
@@ -3614,7 +3669,7 @@ export class DaemonClientCore {
       },
       responseType: "room.post.response",
     });
-    this.throwRoomError(payload.error);
+    this.throwRoomError(payload.error, payload.errorCode);
     if (!payload.message || !payload.room) {
       throw new Error("The host did not return the posted room message");
     }
@@ -3631,7 +3686,7 @@ export class DaemonClientCore {
       },
       responseType: "room.add_member.response",
     });
-    this.throwRoomError(payload.error);
+    this.throwRoomError(payload.error, payload.errorCode);
     if (!payload.room) throw new Error("The host did not return the updated room");
     return payload.room;
   }
@@ -3646,7 +3701,7 @@ export class DaemonClientCore {
       },
       responseType: "room.remove_member.response",
     });
-    this.throwRoomError(payload.error);
+    this.throwRoomError(payload.error, payload.errorCode);
     if (!payload.room) throw new Error("The host did not return the updated room");
     return payload.room;
   }
@@ -3661,7 +3716,7 @@ export class DaemonClientCore {
       },
       responseType: "room.set_paused.response",
     });
-    this.throwRoomError(payload.error);
+    this.throwRoomError(payload.error, payload.errorCode);
     if (!payload.room) throw new Error("The host did not return the updated room");
     return payload.room;
   }
@@ -3676,7 +3731,7 @@ export class DaemonClientCore {
       },
       responseType: "room.mark_seen.response",
     });
-    this.throwRoomError(payload.error);
+    this.throwRoomError(payload.error, payload.errorCode);
     if (!payload.room) throw new Error("The host did not return the updated room");
     return payload.room;
   }
@@ -3687,7 +3742,7 @@ export class DaemonClientCore {
       message: { type: "room.delete.request", roomId },
       responseType: "room.delete.response",
     });
-    this.throwRoomError(payload.error);
+    this.throwRoomError(payload.error, payload.errorCode);
     return payload.roomId;
   }
 
@@ -4881,6 +4936,7 @@ export class DaemonClientCore {
     workspaceId: string,
     expectedArchivedAt: string,
     requestId?: string,
+    options?: { timeoutMs?: number },
   ): Promise<void> {
     if (this.lastServerInfoMessage?.features?.archivedWorkspaceDeletion !== true) {
       throw new Error("Update the host to delete archived workspaces.");
@@ -4893,12 +4949,18 @@ export class DaemonClientCore {
           workspaceId,
           archivedAt: expectedArchivedAt,
         },
-        // Deleting every agent record can wait behind an in-flight archive/restore; wait for the
-        // terminal response or transport disconnect.
-        timeout: 0,
+        // Bound one attempt so the caller can reconcile the archive list after a timeout instead
+        // of leaving the row hidden behind an indefinite request.
+        timeout: options?.timeoutMs ?? ARCHIVED_WORKSPACE_DELETE_TIMEOUT_MS,
       });
     if (!payload.accepted) {
-      throw new Error(payload.error ?? "The host could not delete the archived workspace");
+      throw new ArchivedWorkspaceDeleteError({
+        requestId: payload.requestId,
+        serverId: this.destinationServerId,
+        error: payload.error ?? "The host could not delete the archived workspace",
+        errorCode: payload.errorCode ?? undefined,
+        activeAgentIds: payload.activeAgentIds,
+      });
     }
   }
 
@@ -5423,7 +5485,9 @@ export class DaemonClientCore {
     });
 
     if (payload.error) {
-      throw new Error(payload.error);
+      throw Object.assign(new Error(payload.error), {
+        errorCode: payload.errorCode ?? undefined,
+      });
     }
 
     return payload;

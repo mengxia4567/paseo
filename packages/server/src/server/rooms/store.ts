@@ -78,6 +78,40 @@ export interface MarkRoomDeliveryFailedInput {
   deliveryId: string;
   error: string;
   updatedAt: string;
+  attempt?: number;
+  nextRetryAt?: string | null;
+}
+
+export interface MarkRoomDeliveryAttemptInput {
+  roomId: string;
+  agentId: string;
+  deliveryId: string;
+  updatedAt: string;
+}
+
+export interface ListRoomsStoreInput {
+  limit?: number;
+  cursor?: string;
+}
+
+export interface RoomListPage {
+  rooms: RoomSummary[];
+  nextCursor: string | null;
+}
+
+export interface RoomMessagesAfter {
+  messages: RoomMessage[];
+  hasMore: boolean;
+}
+
+export interface CleanupRoomMetadataInput {
+  deliveredBefore: string;
+  idempotencyBefore: string;
+}
+
+export interface CleanupRoomMetadataResult {
+  deliveredDeliveries: number;
+  idempotencyRecords: number;
 }
 
 export interface RemoveAgentFromRoomsStoreInput {
@@ -89,10 +123,17 @@ export interface RemoveAgentFromRoomsStoreInput {
 export interface RoomStore {
   createRoom(input: CreateRoomStoreInput): { detail: RoomDetail; message: RoomMessage };
   listRooms(): RoomSummary[];
+  listRoomsPage(input: ListRoomsStoreInput): RoomListPage;
   inspectRoom(input: { roomId: string; beforeSeq?: number; limit?: number }): RoomDetail | null;
+  readMessagesAfter(input: {
+    roomId: string;
+    afterSeq: number;
+    limit?: number;
+  }): RoomMessagesAfter | null;
   getRoom(roomId: string): RoomRecord | null;
   getRoomSummary(roomId: string): RoomSummary | null;
   listMembers(roomId: string): RoomMemberRecord[] | null;
+  listRoomIdsForAgent(agentId: string): string[];
   getMember(roomId: string, agentId: string): RoomMemberRecord | null;
   postRoomMessage(input: PostRoomMessageStoreInput): RoomPostResult | null;
   addMember(input: AddRoomMemberStoreInput): RoomMemberChangeResult | null;
@@ -100,7 +141,7 @@ export interface RoomStore {
   setPaused(input: SetRoomPausedStoreInput): RoomPauseChangeResult | null;
   markSeen(input: { roomId: string; seq?: number }): RoomSummary | null;
   deleteRoom(roomId: string): RoomDeleteResult | null;
-  listUnreadMessages(roomId: string, agentId: string): RoomUnreadBatch | null;
+  listUnreadMessages(roomId: string, agentId: string, limit?: number): RoomUnreadBatch | null;
   markUnreadMembersForWake(roomId: string): string[];
   getWakeMessage(
     roomId: string,
@@ -109,12 +150,18 @@ export interface RoomStore {
     throughSeq: number,
   ): RoomMessage | null;
   getOpenDelivery(roomId: string, agentId: string): RoomDeliveryRecord | null;
+  getDelivery(roomId: string, agentId: string, deliveryId: string): RoomDeliveryRecord | null;
   listPendingDeliveries(roomId: string): Array<{ agentId: string; deliveryId: string }>;
   markPendingDeliveriesPaused(roomId: string, updatedAt: string): void;
   saveDelivery(input: SaveRoomDeliveryInput): RoomDeliveryRecord;
+  markDeliveryAttempted(input: MarkRoomDeliveryAttemptInput): RoomDeliveryRecord | null;
   markDeliveryDelivered(input: MarkRoomDeliveryDeliveredInput): RoomDeliveryCompletion;
   markDeliveryFailed(input: MarkRoomDeliveryFailedInput): void;
   listRetryableDeliveries(): RoomDeliveryRecord[];
+  listDueDeliveries(dueAt: string): RoomDeliveryRecord[];
+  /** Wakes that have no open delivery, e.g. after a crash between message commit and scheduling. */
+  listOrphanWakes(): Array<{ roomId: string; agentId: string }>;
   markMemberRead(input: { roomId: string; agentId: string; seq: number }): RoomMemberRecord | null;
+  cleanupExpiredMetadata(input: CleanupRoomMetadataInput): CleanupRoomMetadataResult;
   removeAgentEverywhere(input: RemoveAgentFromRoomsStoreInput): AgentRoomRemovalResult[];
 }

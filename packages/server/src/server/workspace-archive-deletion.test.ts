@@ -11,6 +11,7 @@ import {
 } from "./workspace-archive-deletion.js";
 import {
   createPersistedWorkspaceRecord,
+  type PersistedWorkspaceDeletionProgress,
   type PersistedWorkspaceRecord,
 } from "./workspace-registry.js";
 
@@ -60,6 +61,11 @@ interface Harness {
   removed: string[];
   notified: string[];
   failDeleteFor?: Set<string>;
+  failRemoveWorkspaceRecord?: boolean;
+  progressWrites: Array<{
+    workspaceId: string;
+    progress: PersistedWorkspaceDeletionProgress | null;
+  }>;
 }
 
 function createHarness(input: {
@@ -71,6 +77,7 @@ function createHarness(input: {
   const removed: string[] = [];
   const notified: string[] = [];
   const failDeleteFor = new Set<string>();
+  const progressWrites: Harness["progressWrites"] = [];
 
   const harness: Harness = {
     workspaces,
@@ -78,6 +85,7 @@ function createHarness(input: {
     removed,
     notified,
     failDeleteFor,
+    progressWrites,
     dependencies: {
       getWorkspace: async (workspaceId) => workspaces.get(workspaceId) ?? null,
       listAgentRecords: async (workspaceId) =>
@@ -101,7 +109,21 @@ function createHarness(input: {
       notifyAgentRemoved: (agent) => {
         notified.push(agent.id);
       },
+      markDeletionProgress: async (workspaceId, progress) => {
+        progressWrites.push({ workspaceId, progress });
+        const current = workspaces.get(workspaceId);
+        if (!current?.archivedAt) return;
+        if (progress) {
+          workspaces.set(workspaceId, { ...current, archivedDeletion: progress });
+          return;
+        }
+        const { archivedDeletion: _removed, ...withoutProgress } = current;
+        workspaces.set(workspaceId, withoutProgress);
+      },
       removeWorkspaceRecord: async (workspaceId) => {
+        if (harness.failRemoveWorkspaceRecord) {
+          throw new Error("workspace registry write failed");
+        }
         if (!workspaces.delete(workspaceId)) return;
         removed.push(workspaceId);
       },
@@ -210,7 +232,10 @@ describe("deleteArchivedWorkspace", () => {
         workspaceId: "ws",
         expectedArchivedAt: ARCHIVED_AT,
       }),
-    ).rejects.toThrow("not archived");
+    ).rejects.toMatchObject({
+      name: "ArchivedWorkspaceDeleteError",
+      code: "not_archived",
+    });
     expect(harness.agents.size).toBe(1);
   });
 
@@ -228,10 +253,15 @@ describe("deleteArchivedWorkspace", () => {
         workspaceId: "ws",
         expectedArchivedAt: ARCHIVED_AT,
       }),
-    ).rejects.toThrow("active agent");
+    ).rejects.toMatchObject({
+      name: "ArchivedWorkspaceDeleteError",
+      code: "active_agents",
+      activeAgentIds: ["agent-restored"],
+    });
     expect(harness.agents.size).toBe(2);
     expect(harness.notified).toEqual([]);
     expect(harness.removed).toEqual([]);
+    expect(harness.progressWrites).toEqual([]);
   });
 
   test("a mid-way failure keeps the workspace archived and never resurrects deleted agents", async () => {
@@ -255,6 +285,10 @@ describe("deleteArchivedWorkspace", () => {
     expect(harness.removed).toEqual([]);
     expect(harness.agents.has("agent-1")).toBe(false);
     expect(harness.agents.has("agent-2")).toBe(true);
+    expect(harness.workspaces.get("ws")?.archivedDeletion).toMatchObject({
+      phase: "deleting_agents",
+      remainingAgentIds: ["agent-2"],
+    });
 
     // Retry finishes the delete and only the remaining agent goes.
     harness.failDeleteFor.clear();
@@ -264,5 +298,118 @@ describe("deleteArchivedWorkspace", () => {
     });
     expect(retry.deletedAgentIds).toEqual(["agent-2"]);
     expect(harness.workspaces.has("ws")).toBe(false);
+  });
+
+  test("keeps a removing-record tombstone when the final record write fails, then retries idempotently", async () => {
+    const harness = createHarness({
+      workspaces: [workspace("ws", { archivedAt: ARCHIVED_AT })],
+      agents: [agentRecord("agent-1", "ws", ARCHIVED_AT)],
+    });
+    harness.failRemoveWorkspaceRecord = true;
+
+    await expect(
+      deleteArchivedWorkspace(harness.dependencies, {
+        workspaceId: "ws",
+        expectedArchivedAt: ARCHIVED_AT,
+      }),
+    ).rejects.toMatchObject({
+      code: "partial_failure",
+      message: "workspace registry write failed",
+    });
+
+    expect(harness.agents.size).toBe(0);
+    expect(harness.removed).toEqual([]);
+    expect(harness.workspaces.get("ws")?.archivedDeletion).toMatchObject({
+      phase: "removing_record",
+      remainingAgentIds: [],
+    });
+
+    harness.failRemoveWorkspaceRecord = false;
+    await expect(
+      deleteArchivedWorkspace(harness.dependencies, {
+        workspaceId: "ws",
+        expectedArchivedAt: ARCHIVED_AT,
+      }),
+    ).resolves.toEqual({ deletedAgentIds: [] });
+    expect(harness.workspaces.has("ws")).toBe(false);
+    expect(harness.removed).toEqual(["ws"]);
+  });
+
+  test("treats an already deleted workspace and agents as a successful no-op", async () => {
+    const harness = createHarness({ workspaces: [], agents: [] });
+
+    await expect(
+      deleteArchivedWorkspace(harness.dependencies, {
+        workspaceId: "ws",
+        expectedArchivedAt: ARCHIVED_AT,
+      }),
+    ).resolves.toEqual({ deletedAgentIds: [] });
+    expect(harness.progressWrites).toEqual([]);
+  });
+
+  test("cleans orphaned archived agents with the confirmed stamp after the record is gone", async () => {
+    const harness = createHarness({
+      workspaces: [],
+      agents: [
+        agentRecord("agent-orphan", "ws", ARCHIVED_AT),
+        agentRecord("agent-other-workspace", "ws-other", ARCHIVED_AT),
+      ],
+    });
+
+    await expect(
+      deleteArchivedWorkspace(harness.dependencies, {
+        workspaceId: "ws",
+        expectedArchivedAt: ARCHIVED_AT,
+      }),
+    ).resolves.toEqual({ deletedAgentIds: ["agent-orphan"] });
+    expect(harness.agents.has("agent-orphan")).toBe(false);
+    expect(harness.agents.has("agent-other-workspace")).toBe(true);
+  });
+
+  test("refuses orphan cleanup when an agent has a different archive stamp", async () => {
+    const harness = createHarness({
+      workspaces: [],
+      agents: [agentRecord("agent-rearchived", "ws", "2026-12-10T08:00:00.000Z")],
+    });
+
+    await expect(
+      deleteArchivedWorkspace(harness.dependencies, {
+        workspaceId: "ws",
+        expectedArchivedAt: ARCHIVED_AT,
+      }),
+    ).rejects.toBeInstanceOf(ArchivedWorkspaceDeleteConflictError);
+    expect(harness.agents.size).toBe(1);
+  });
+
+  test("keeps the record recoverable if a new archived agent appears after the first pass", async () => {
+    const harness = createHarness({
+      workspaces: [workspace("ws", { archivedAt: ARCHIVED_AT })],
+      agents: [agentRecord("agent-1", "ws", ARCHIVED_AT)],
+    });
+    const listAgentRecords = harness.dependencies.listAgentRecords;
+    let listCalls = 0;
+    harness.dependencies.listAgentRecords = async (workspaceId) => {
+      listCalls += 1;
+      const records = await listAgentRecords(workspaceId);
+      if (listCalls === 2) {
+        return [...records, agentRecord("agent-late", "ws", ARCHIVED_AT)];
+      }
+      return records;
+    };
+
+    await expect(
+      deleteArchivedWorkspace(harness.dependencies, {
+        workspaceId: "ws",
+        expectedArchivedAt: ARCHIVED_AT,
+      }),
+    ).rejects.toMatchObject({
+      code: "partial_failure",
+    });
+    expect(harness.workspaces.has("ws")).toBe(true);
+    expect(harness.workspaces.get("ws")?.archivedDeletion).toMatchObject({
+      phase: "deleting_agents",
+      remainingAgentIds: ["agent-late"],
+    });
+    expect(harness.removed).toEqual([]);
   });
 });
