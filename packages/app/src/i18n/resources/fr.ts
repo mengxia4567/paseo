@@ -1988,6 +1988,14 @@ export const fr: TranslationResources = {
         installed: "Mise à jour de l’application installée. Redémarrage requis.",
         failed: "Échec de la mise à jour de l’application.",
         idle: "Les mises à jour n’ont pas encore été vérifiées.",
+        macPending:
+          "La mise à jour Mac est encore en cours de préparation. Cette vérification sera relancée automatiquement.",
+        macPendingWithVersion:
+          "La mise à jour Mac {{version}} est encore en cours de préparation. Cette vérification sera relancée automatiquement.",
+        macFailed:
+          "Impossible de préparer la mise à jour Mac. Réessayez pour relancer la vérification.",
+        macFailedWithVersion:
+          "Impossible de préparer la mise à jour Mac {{version}}. Réessayez pour relancer la vérification.",
       },
       installError: "Impossible d’installer la mise à jour de l’application de bureau.",
       callout: {
@@ -3638,6 +3646,7 @@ export const fr: TranslationResources = {
         installError: "Impossible d’ouvrir l’installeur. Téléchargez de nouveau la mise à jour.",
         permission:
           "Autorisez les installations depuis Paseo dans les paramètres Android, puis revenez pour installer.",
+        installerOpened: "L’installateur système est ouvert. Confirmez l’installation.",
       },
     },
     appearance: {

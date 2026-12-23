@@ -17,10 +17,9 @@ type UpdateState =
   | { status: "idle" | "checking" | "current" | "checkError" }
   | { status: "available"; update: Update }
   | { status: "downloading"; percent: number; update: AndroidUpdate }
-  | {
-      status: "downloadError" | "ready" | "permission" | "installing" | "installError";
-      update: AndroidUpdate;
-    };
+  | { status: "downloadError" | "installError"; update: AndroidUpdate }
+  | { status: "ready" | "permission" | "installing"; update: AndroidUpdate; apkUri: string }
+  | { status: "opened"; update: AndroidUpdate };
 
 export function PersonalUpdateRow({
   platform,
@@ -52,12 +51,12 @@ export function PersonalUpdateRow({
     setState({ status: "downloading", percent: 0, update });
     try {
       const { downloadAndroidUpdate } = await import("./android-install");
-      await downloadAndroidUpdate(update, (percent) => {
+      const apkUri = await downloadAndroidUpdate(update, (percent) => {
         if (downloadGeneration.current !== generation) return;
         setState({ status: "downloading", percent, update });
       });
       if (downloadGeneration.current !== generation) return;
-      setState({ status: "ready", update });
+      setState({ status: "ready", update, apkUri });
     } catch (error) {
       if (downloadGeneration.current !== generation) return;
       if (error instanceof Error && error.name === "AndroidUpdateCancelledError") {
@@ -79,12 +78,14 @@ export function PersonalUpdateRow({
     );
   }, []);
 
-  const install = useCallback(async (update: AndroidUpdate) => {
-    setState({ status: "installing", update });
+  const install = useCallback(async (update: AndroidUpdate, apkUri: string) => {
+    setState({ status: "installing", update, apkUri });
     try {
       const { installAndroidUpdate } = await import("./android-install");
-      const openedInstaller = await installAndroidUpdate(update);
-      setState({ status: openedInstaller ? "ready" : "permission", update });
+      const openedInstaller = await installAndroidUpdate(update, apkUri);
+      setState(
+        openedInstaller ? { status: "opened", update } : { status: "permission", update, apkUri },
+      );
     } catch {
       setState({ status: "installError", update });
     }
@@ -112,7 +113,10 @@ export function PersonalUpdateRow({
           break;
         case "ready":
         case "permission":
-          await install(state.update);
+          await install(state.update, state.apkUri);
+          break;
+        case "opened":
+          await check();
           break;
         default:
           await check();
@@ -159,6 +163,10 @@ export function PersonalUpdateRow({
     case "permission":
       hint = t("settings.about.personalUpdates.permission");
       label = t("settings.about.updates.installConfirm");
+      break;
+    case "opened":
+      hint = t("settings.about.personalUpdates.installerOpened");
+      label = t("settings.about.personalUpdates.check");
       break;
     case "ready":
       hint = t("settings.about.updates.readyToInstall", { version: state.update.version });

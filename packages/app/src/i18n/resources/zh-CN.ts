@@ -1966,6 +1966,10 @@ export const zhCN: TranslationResources = {
         installed: "应用更新已安装。需要重启。",
         failed: "应用更新失败。",
         idle: "尚未检查更新状态。",
+        macPending: "Mac 更新包仍在准备中，此检查会自动重试。",
+        macPendingWithVersion: "Mac 更新包 {{version}} 仍在准备中，此检查会自动重试。",
+        macFailed: "Mac 更新包未能准备好，请重试检查。",
+        macFailedWithVersion: "Mac 更新包 {{version}} 未能准备好，请重试检查。",
       },
       installError: "无法安装桌面应用更新。",
       callout: {
@@ -3540,6 +3544,7 @@ export const zhCN: TranslationResources = {
         downloadError: "下载或校验更新失败，请重新下载。",
         installError: "无法打开安装器，请重新下载更新。",
         permission: "请在 Android 设置中允许 Paseo 安装应用，然后返回安装。",
+        installerOpened: "系统安装器已打开，请在系统提示中确认安装。",
       },
     },
     appearance: {

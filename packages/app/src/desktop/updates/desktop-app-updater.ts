@@ -140,6 +140,13 @@ function formatPendingStatusText(input: {
 }): string {
   const { availableUpdate, downloadProgress, lastCheckedAt, formatVersion, formatLastCheckedAt } =
     input;
+  if (availableUpdate?.macStatus === "pending") {
+    return availableUpdate.latestVersion
+      ? i18n.t("desktop.updates.status.macPendingWithVersion", {
+          version: formatVersion(availableUpdate.latestVersion),
+        })
+      : i18n.t("desktop.updates.status.macPending");
+  }
   const time = lastCheckedAt != null ? formatLastCheckedAt(lastCheckedAt) : undefined;
   if (availableUpdate?.latestVersion) {
     const version = formatVersion(availableUpdate.latestVersion);
@@ -205,6 +212,12 @@ function resolveCheckOutcome(result: DesktopAppUpdateCheckResult): {
   status: DesktopAppUpdateStatus;
   availableUpdate: DesktopAppUpdateCheckResult | null;
 } {
+  if (result.macStatus === "failed") {
+    return { status: "error", availableUpdate: result };
+  }
+  if (result.macStatus === "pending") {
+    return { status: "pending", availableUpdate: result };
+  }
   if (result.readyToInstall || (result.hasUpdate && !result.downloading)) {
     return { status: "available", availableUpdate: result };
   }
@@ -264,7 +277,16 @@ export function formatStatusText(input: {
   if (status === "installed") {
     return installMessage ?? i18n.t("desktop.updates.status.installed");
   }
-  if (status === "error") return i18n.t("desktop.updates.status.failed");
+  if (status === "error") {
+    if (availableUpdate?.macStatus === "failed") {
+      return availableUpdate.latestVersion
+        ? i18n.t("desktop.updates.status.macFailedWithVersion", {
+            version: formatVersion(availableUpdate.latestVersion),
+          })
+        : i18n.t("desktop.updates.status.macFailed");
+    }
+    return i18n.t("desktop.updates.status.failed");
+  }
   return i18n.t("desktop.updates.status.idle");
 }
 

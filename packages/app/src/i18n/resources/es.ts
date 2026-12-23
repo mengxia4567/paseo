@@ -1975,6 +1975,14 @@ export const es: TranslationResources = {
         installed: "Actualización de la aplicación instalada. Se requiere reinicio.",
         failed: "No se pudo actualizar la aplicación.",
         idle: "El estado de la actualización aún no se ha comprobado.",
+        macPending:
+          "La actualización de Mac aún se está preparando. Esta comprobación se reintentará automáticamente.",
+        macPendingWithVersion:
+          "La actualización de Mac {{version}} aún se está preparando. Esta comprobación se reintentará automáticamente.",
+        macFailed:
+          "No se pudo preparar la actualización de Mac. Reintenta para comprobar de nuevo.",
+        macFailedWithVersion:
+          "No se pudo preparar la actualización de Mac {{version}}. Reintenta para comprobar de nuevo.",
       },
       installError: "No se puede instalar la actualización de la aplicación de escritorio.",
       callout: {
@@ -3569,6 +3577,7 @@ export const es: TranslationResources = {
         installError: "No se pudo abrir el instalador. Descarga la actualización de nuevo.",
         permission:
           "Permite las instalaciones desde Paseo en los ajustes de Android y vuelve para instalar.",
+        installerOpened: "El instalador del sistema está abierto. Confirma la instalación allí.",
       },
     },
     appearance: {

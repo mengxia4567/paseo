@@ -1954,6 +1954,12 @@ export const ko: TranslationResources = {
         installed: "앱 업데이트가 설치되었습니다. 재시작이 필요합니다.",
         failed: "앱을 업데이트하지 못했습니다.",
         idle: "업데이트 상태를 아직 확인하지 않았습니다.",
+        macPending: "Mac 업데이트를 아직 준비 중입니다. 이 확인은 자동으로 다시 시도됩니다.",
+        macPendingWithVersion:
+          "Mac 업데이트 {{version}}을(를) 아직 준비 중입니다. 이 확인은 자동으로 다시 시도됩니다.",
+        macFailed: "Mac 업데이트를 준비할 수 없습니다. 다시 시도하여 확인하세요.",
+        macFailedWithVersion:
+          "Mac 업데이트 {{version}}을(를) 준비할 수 없습니다. 다시 시도하여 확인하세요.",
       },
       installError: "데스크톱 앱 업데이트를 설치할 수 없습니다.",
       callout: {
@@ -3574,6 +3580,7 @@ export const ko: TranslationResources = {
         downloadError: "업데이트를 다운로드하거나 확인할 수 없습니다. 다시 다운로드하세요.",
         installError: "설치 프로그램을 열 수 없습니다. 업데이트를 다시 다운로드하세요.",
         permission: "Android 설정에서 Paseo의 앱 설치를 허용한 후 돌아와 설치하세요.",
+        installerOpened: "시스템 설치 프로그램이 열려 있습니다. 거기에서 설치를 확인하세요.",
       },
     },
     appearance: {

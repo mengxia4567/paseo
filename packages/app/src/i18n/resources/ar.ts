@@ -1965,6 +1965,11 @@ export const ar: TranslationResources = {
         installed: "تم تثبيت تحديث التطبيق. إعادة التشغيل مطلوبة.",
         failed: "فشل في تحديث التطبيق.",
         idle: "لم يتم التحقق من حالة التحديث بعد.",
+        macPending: "لا يزال تحديث Mac قيد الإعداد. ستُعاد هذه المحاولة تلقائيًا.",
+        macPendingWithVersion:
+          "لا يزال تحديث Mac ‏{{version}} قيد الإعداد. ستُعاد هذه المحاولة تلقائيًا.",
+        macFailed: "تعذر إعداد تحديث Mac. أعد المحاولة للتحقق مرة أخرى.",
+        macFailedWithVersion: "تعذر إعداد تحديث Mac ‏{{version}}. أعد المحاولة للتحقق مرة أخرى.",
       },
       installError: "غير قادر على تثبيت تحديث تطبيق سطح المكتب.",
       callout: {
@@ -3570,6 +3575,7 @@ export const ar: TranslationResources = {
         downloadError: "تعذر تنزيل التحديث أو التحقق منه. أعد التنزيل.",
         installError: "تعذر فتح المثبّت. أعد تنزيل التحديث.",
         permission: "اسمح بالتثبيت من Paseo في إعدادات Android، ثم عُد للتثبيت.",
+        installerOpened: "المثبّت النظامي مفتوح. أكّد التثبيت هناك.",
       },
     },
     appearance: {

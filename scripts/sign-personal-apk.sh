@@ -7,6 +7,15 @@ set -euo pipefail
 : "${PERSONAL_VERSION:?Missing PERSONAL_VERSION}"
 : "${BUILD_NUMBER:?Missing BUILD_NUMBER}"
 
+repo_root="$(cd "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+node "$repo_root/scripts/personal-release-version.mjs" validate-build \
+  "$PERSONAL_VERSION" "$BUILD_NUMBER" >/dev/null || {
+  printf 'Invalid personal version or build number: %s (build %s)\n' \
+    "$PERSONAL_VERSION" "$BUILD_NUMBER" >&2
+  exit 1
+}
+version_code="$(node "$repo_root/scripts/personal-release-version.mjs" android-version-code "$BUILD_NUMBER")"
+
 key="$PASEO_SIGNING_DIR/android-key.pem"
 cert="$PASEO_SIGNING_DIR/android-cert.pem"
 passphrase="$PASEO_SIGNING_DIR/android-passphrase"
@@ -19,14 +28,6 @@ for file in "$key" "$cert" "$passphrase" "$UNSIGNED_APK"; do
 done
 [[ ! -e "$SIGNED_APK" ]] || {
   printf 'Refusing to overwrite signed APK: %s\n' "$SIGNED_APK" >&2
-  exit 1
-}
-[[ "$PERSONAL_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-mx\."$BUILD_NUMBER"$ ]] || {
-  printf 'Invalid personal version: %s\n' "$PERSONAL_VERSION" >&2
-  exit 1
-}
-[[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] || {
-  printf 'Invalid build number: %s\n' "$BUILD_NUMBER" >&2
   exit 1
 }
 
@@ -52,7 +53,7 @@ apksigner sign --key "$scratch/android.pk8" --cert "$cert" \
 apksigner verify --verbose --print-certs "$scratch/signed.apk"
 
 badging="$(aapt dump badging "$scratch/signed.apk")"
-if ! grep -Fq "package: name='sh.paseo' versionCode='$((100000000 + BUILD_NUMBER))' versionName='$PERSONAL_VERSION'" \
+if ! grep -Fq "package: name='sh.paseo' versionCode='$version_code' versionName='$PERSONAL_VERSION'" \
   <<< "$badging"; then
   printf 'Signed APK package metadata does not match %s\n' "$PERSONAL_VERSION" >&2
   head -1 <<< "$badging" >&2

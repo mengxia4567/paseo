@@ -1949,6 +1949,12 @@ export const ja: TranslationResources = {
         installed: "アプリの更新がインストールされました。再起動が必要です。",
         failed: "アプリの更新に失敗しました。",
         idle: "更新ステータスはまだ確認されていません。",
+        macPending: "Mac アップデートはまだ準備中です。この確認は自動的に再試行されます。",
+        macPendingWithVersion:
+          "Mac アップデート {{version}} はまだ準備中です。この確認は自動的に再試行されます。",
+        macFailed: "Mac アップデートを準備できませんでした。再試行してもう一度確認してください。",
+        macFailedWithVersion:
+          "Mac アップデート {{version}} を準備できませんでした。再試行してもう一度確認してください。",
       },
       installError: "デスクトップアプリの更新をインストールできません。",
       callout: {
@@ -3531,6 +3537,8 @@ export const ja: TranslationResources = {
           "インストーラーを開けませんでした。アップデートを再度ダウンロードしてください。",
         permission:
           "Android の設定で Paseo からのインストールを許可し、戻ってインストールしてください。",
+        installerOpened:
+          "システムのインストーラーが開いています。そちらでインストールを確認してください。",
       },
     },
     appearance: {

@@ -11,10 +11,16 @@
   "files": [
     "dist",
     "!dist/**/*.map",
+    "personal-release-version.js",
+    "personal-release-version.d.ts",
     "README.md"
   ],
   "type": "module",
   "exports": {
+    "./personal-release-version": {
+      "types": "./personal-release-version.d.ts",
+      "default": "./personal-release-version.js"
+    },
     "./*": {
       "types": "./dist/*.d.ts",
       "default": "./dist/*.js"
