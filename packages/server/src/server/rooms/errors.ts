@@ -4,6 +4,8 @@ export type RoomErrorCode =
   | "agent_not_found"
   | "agent_archived"
   | "agent_internal"
+  | "agent_background"
+  | "agent_delegated"
   | "member_not_found"
   | "not_member"
   | "invalid_input";
@@ -16,4 +18,8 @@ export class RoomError extends Error {
     super(message);
     this.name = "RoomError";
   }
+}
+
+export function isRoomAgentRemovalError(error: unknown): error is RoomError {
+  return error instanceof RoomError && error.code === "agent_not_found";
 }

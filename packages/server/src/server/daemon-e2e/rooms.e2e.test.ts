@@ -287,6 +287,8 @@ describe("native rooms daemon e2e", () => {
 
       peer = await RoomPeer.connect(ctx.daemon.port, "rooms-e2e-human");
       expect(peer.serverInfo?.features?.rooms).toBe(true);
+      expect(peer.serverInfo?.features?.roomsPagination).toBe(true);
+      expect(peer.serverInfo?.features?.roomsScopedEvents).toBe(true);
       await peer.subscribeRoomEvents();
 
       const created = roomFrom(
@@ -301,6 +303,20 @@ describe("native rooms daemon e2e", () => {
         ),
       );
       expect(created.members.map((member) => member.handle)).toEqual(["alpha", "beta"]);
+      const missingMember = await peer.request(
+        {
+          type: "room.add_member.request",
+          requestId: "missing-member",
+          roomId: created.id,
+          agentId: "missing-agent-id",
+        },
+        "room.add_member.response",
+      );
+      expect(missingMember.payload).toMatchObject({
+        room: null,
+        error: "Agent not found: missing-agent-id",
+        errorCode: "agent_not_found",
+      });
 
       const humanPost = await peer.request(
         {
@@ -716,6 +732,14 @@ describe("native rooms daemon e2e", () => {
           "@human persisted mention",
         ]),
       );
+      expect(
+        inspected.messages.find(
+          (message) => message.text === "Room created with @restart-alpha, @restart-beta.",
+        ),
+      ).toMatchObject({ systemEvent: { code: "room_created" } });
+      expect(inspected.messages.find((message) => message.text === "Room paused.")).toMatchObject({
+        systemEvent: { code: "room_paused" },
+      });
       const seen = summaryFrom(
         await peer.request(
           {

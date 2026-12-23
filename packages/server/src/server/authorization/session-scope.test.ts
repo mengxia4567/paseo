@@ -6,6 +6,7 @@ import { createTestLogger } from "../../test-utils/test-logger.js";
 import { intersectSessionScopes, normalizeScopePath, SessionAuthorization } from "./index.js";
 import { AgentStorage } from "../agent/agent-storage.js";
 import { runAccessAdmission } from "../plugins/access-policy.js";
+import type { RoomMessage, RoomSummary } from "@getpaseo/protocol/rooms/types";
 import {
   checkInboundScope,
   createSessionScopeResolver,
@@ -423,5 +424,244 @@ describe("filterOutboundScope worktree lists", () => {
       type: "terminal_stream_exit",
       payload: { terminalId: "gone-after-exit" },
     });
+  });
+});
+
+describe("room session scope", () => {
+  const now = "2026-12-22T08:00:00.000Z";
+  const locations = {
+    a: { workspaceId: "ws-in", cwd: "/repo/in/a" },
+    b: { workspaceId: "ws-in", cwd: "/repo/in/b" },
+    c: { workspaceId: "ws-out", cwd: "/repo/out/c" },
+  } as const;
+  const roomMembers = new Map<string, readonly string[]>([
+    ["in", ["a", "b"]],
+    ["mixed", ["a", "c"]],
+    ["outside", ["c"]],
+    ["empty", []],
+  ]);
+
+  const scopedResolver = () =>
+    makeTestResolver(
+      new SessionAuthorization(["workspace.read", "workspace.write", "workspace.manage"], {
+        workspaceIds: ["ws-in"],
+      }),
+      {
+        getRoomMemberIds: (roomId) => roomMembers.get(roomId) ?? null,
+        getAgent: async (agentId) => locations[agentId as keyof typeof locations],
+        getAgentSync: (agentId) => locations[agentId as keyof typeof locations],
+      },
+    );
+
+  const summary = (id: string, members: readonly string[]): RoomSummary => ({
+    id,
+    name: id,
+    purpose: null,
+    paused: "none",
+    members: members.map((agentId) => ({
+      agentId,
+      handle: agentId,
+      title: agentId,
+      joinedAt: now,
+    })),
+    unreadMentionCount: 0,
+    lastMessage: null,
+    createdAt: now,
+    updatedAt: now,
+    revision: 1,
+  });
+  const message: RoomMessage = {
+    id: "msg-1",
+    roomId: "in",
+    seq: 1,
+    author: { kind: "human" },
+    text: "hello",
+    createdAt: now,
+  };
+
+  test("requires at least one member and every member location inside the scope", async () => {
+    const resolver = scopedResolver();
+    await expect(resolver.allowsRoomId("in")).resolves.toBe(true);
+    await expect(resolver.allowsRoomId("mixed")).resolves.toBe(false);
+    await expect(resolver.allowsRoomId("outside")).resolves.toBe(false);
+    await expect(resolver.allowsRoomId("empty")).resolves.toBe(false);
+    await expect(resolver.allowsRoomId("missing")).resolves.toBe(false);
+
+    const inspectIn = await checkInboundScope(
+      { type: "room.inspect.request", requestId: "r-in", roomId: "in" },
+      resolver,
+    );
+    expect(inspectIn.allowed).toBe(true);
+    for (const roomId of ["mixed", "outside", "empty", "missing"]) {
+      await expect(
+        checkInboundScope(
+          { type: "room.inspect.request", requestId: `r-${roomId}`, roomId },
+          resolver,
+        ),
+      ).resolves.toEqual({ allowed: false, reason: `Room not found: ${roomId}` });
+    }
+    await expect(
+      checkInboundScope(
+        {
+          type: "room.create.request",
+          requestId: "create-ok",
+          name: "Scoped",
+          memberAgentIds: ["a", "b"],
+        },
+        resolver,
+      ),
+    ).resolves.toEqual({ allowed: true });
+    await expect(
+      checkInboundScope(
+        {
+          type: "room.create.request",
+          requestId: "create-bad",
+          name: "Scoped",
+          memberAgentIds: ["a", "c"],
+        },
+        resolver,
+      ),
+    ).resolves.toEqual({ allowed: false, reason: "Agent not found: c" });
+    await expect(
+      checkInboundScope(
+        {
+          type: "room.add_member.request",
+          requestId: "add-bad",
+          roomId: "in",
+          agentId: "c",
+        },
+        resolver,
+      ),
+    ).resolves.toEqual({ allowed: false, reason: "Agent not found: c" });
+    await expect(
+      checkInboundScope(
+        {
+          type: "room.add_member.request",
+          requestId: "add-mixed",
+          roomId: "mixed",
+          agentId: "a",
+        },
+        resolver,
+      ),
+    ).resolves.toEqual({ allowed: false, reason: "Room not found: mixed" });
+
+    for (const msg of [
+      { type: "room.post.request" as const, requestId: "post", roomId: "mixed", text: "x" },
+      {
+        type: "room.remove_member.request" as const,
+        requestId: "remove",
+        roomId: "mixed",
+        agentId: "a",
+      },
+      {
+        type: "room.set_paused.request" as const,
+        requestId: "pause",
+        roomId: "mixed",
+        paused: true,
+      },
+      { type: "room.mark_seen.request" as const, requestId: "seen", roomId: "mixed" },
+      { type: "room.delete.request" as const, requestId: "delete", roomId: "mixed" },
+    ]) {
+      await expect(checkInboundScope(msg, resolver)).resolves.toEqual({
+        allowed: false,
+        reason: "Room not found: mixed",
+      });
+    }
+
+    const owner = makeTestResolver(
+      new SessionAuthorization(["workspace.read", "workspace.write", "workspace.manage"]),
+      { getRoomMemberIds: (roomId) => roomMembers.get(roomId) ?? null },
+    );
+    await expect(owner.allowsRoomId("mixed")).resolves.toBe(true);
+    await expect(owner.allowsRoomId("empty")).resolves.toBe(true);
+    await expect(owner.allowsRoomId("missing")).resolves.toBe(true);
+  });
+
+  test("filters room response collections and events before session subscription distribution", () => {
+    const resolver = scopedResolver();
+    const inRoom = summary("in", ["a", "b"]);
+    const mixedRoom = summary("mixed", ["a", "c"]);
+    const emptyRoom = summary("empty", []);
+
+    const list = filterOutboundScope(
+      {
+        type: "room.list.response",
+        payload: {
+          requestId: "list",
+          rooms: [inRoom, mixedRoom, emptyRoom],
+          nextCursor: null,
+          error: null,
+        },
+      },
+      resolver,
+    );
+    expect(
+      list?.type === "room.list.response" && list.payload.rooms.map((room) => room.id),
+    ).toEqual(["in"]);
+
+    const inspect = filterOutboundScope(
+      {
+        type: "room.inspect.response",
+        payload: {
+          requestId: "inspect",
+          room: {
+            ...mixedRoom,
+            messages: [],
+            hasEarlierMessages: false,
+          },
+          error: null,
+        },
+      },
+      resolver,
+    );
+    expect(inspect).toMatchObject({
+      type: "room.inspect.response",
+      payload: {
+        room: null,
+        error: "Room not found: mixed",
+        errorCode: "room_not_found",
+      },
+    });
+
+    for (const event of [
+      { type: "room.updated" as const, payload: { room: mixedRoom } },
+      {
+        type: "room.message" as const,
+        payload: { roomId: "mixed", message: { ...message, roomId: "mixed" }, room: mixedRoom },
+      },
+      {
+        type: "room.members_updated" as const,
+        payload: {
+          roomId: "mixed",
+          members: mixedRoom.members,
+          room: mixedRoom,
+        },
+      },
+      {
+        type: "room.mention" as const,
+        payload: { roomId: "mixed", room: mixedRoom, message: { ...message, roomId: "mixed" } },
+      },
+      {
+        type: "room.deleted" as const,
+        payload: { roomId: "mixed", memberAgentIds: ["a", "c"] },
+      },
+      { type: "room.deleted" as const, payload: { roomId: "mixed" } },
+    ]) {
+      expect(filterOutboundScope(event, resolver)).toBeNull();
+    }
+    expect(
+      filterOutboundScope({ type: "room.updated", payload: { room: inRoom } }, resolver),
+    ).not.toBeNull();
+    expect(
+      filterOutboundScope(
+        { type: "room.deleted", payload: { roomId: "in", memberAgentIds: ["a", "b"] } },
+        resolver,
+      ),
+    ).not.toBeNull();
+
+    const owner = makeTestResolver(new SessionAuthorization(["workspace.read"]));
+    expect(
+      filterOutboundScope({ type: "room.updated", payload: { room: mixedRoom } }, owner),
+    ).toEqual({ type: "room.updated", payload: { room: mixedRoom } });
   });
 });

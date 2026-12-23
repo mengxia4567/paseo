@@ -82,7 +82,33 @@ CREATE TABLE room_deliveries (
 CREATE INDEX idx_room_deliveries_status ON room_deliveries (status);
 `;
 
+const SCHEMA_V2 = `
+ALTER TABLE rooms ADD COLUMN revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1);
+ALTER TABLE room_messages ADD COLUMN system_event_json TEXT;
+ALTER TABLE room_post_idempotency ADD COLUMN created_at TEXT;
+ALTER TABLE room_deliveries ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0);
+ALTER TABLE room_deliveries ADD COLUMN next_retry_at TEXT;
+
+UPDATE room_post_idempotency
+SET created_at = (
+  SELECT created_at FROM room_messages WHERE id = room_post_idempotency.message_id
+)
+WHERE created_at IS NULL;
+
+CREATE INDEX idx_rooms_list ON rooms (updated_at DESC, created_at DESC, id ASC);
+CREATE INDEX idx_room_messages_room_non_system_seq
+  ON room_messages (room_id, seq DESC)
+  WHERE author_kind IN ('human', 'agent');
+CREATE INDEX idx_room_messages_room_system_seq
+  ON room_messages (room_id, seq DESC)
+  WHERE author_kind = 'system';
+CREATE INDEX idx_room_post_idempotency_created_at
+  ON room_post_idempotency (created_at);
+CREATE INDEX idx_room_deliveries_retry
+  ON room_deliveries (status, next_retry_at, room_id, agent_id);
+`;
+
 export const roomsSchema: SchemaModule = {
   name: "rooms",
-  migrations: [{ up: (sql) => sql.exec(SCHEMA_V1) }],
+  migrations: [{ up: (sql) => sql.exec(SCHEMA_V1) }, { up: (sql) => sql.exec(SCHEMA_V2) }],
 };

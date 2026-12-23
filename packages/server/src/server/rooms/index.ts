@@ -6,6 +6,7 @@ export {
   type RoomServiceOptions,
 } from "./service.js";
 export { createSqliteRoomStore } from "./internal/sqlite-store.js";
+export { evaluateRoomAgentEligibility, type RoomAgentEligibility } from "./eligibility.js";
 export { generateRoomHandle, roomHandleBase, normalizeRoomHandleKey } from "./handles.js";
 export { parseRoomMentions, type ParsedRoomMentions } from "./mentions.js";
 export { roomsSchema } from "./schema.js";

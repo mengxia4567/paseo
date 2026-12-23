@@ -69,5 +69,9 @@ export const RoomDetailSchema = RoomSummarySchema.extend({
   hasEarlierMessages: z.boolean(),
   // COMPAT(roomsPagination): number of messages before this page, derived from earliest seq.
   earlierCount: z.number().int().nonnegative().optional(),
+  // COMPAT(roomsAgentRead): these fields are present only on agent room_read responses.
+  readMode: z.enum(["unread", "history"]).optional(),
+  hasMoreUnread: z.boolean().optional(),
+  readCursor: z.number().int().nonnegative().optional(),
 });
 export type RoomDetail = z.infer<typeof RoomDetailSchema>;
