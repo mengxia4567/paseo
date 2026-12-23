@@ -57,4 +57,31 @@ describe("workspace tab width store", () => {
       }),
     ).toEqual({ widthsByWorkspace: {} });
   });
+
+  it("prunes disappeared tab keys without touching tabs that remain in any pane", () => {
+    const store = useWorkspaceTabWidthStore.getState();
+    store.setWidth("workspace", "tab:open", 220);
+    store.setWidth("workspace", "tab:closed", 180);
+    store.setWidth("workspace", "group:kept", "full");
+    store.setWidth("workspace", "group:gone", 300);
+    store.setWidth("other", "tab:other", 200);
+
+    useWorkspaceTabWidthStore
+      .getState()
+      .pruneWorkspace("workspace", ["tab:open", "group:kept", "tab:pending"]);
+
+    expect(useWorkspaceTabWidthStore.getState().widthsByWorkspace).toEqual({
+      workspace: { "tab:open": 220, "group:kept": "full" },
+      other: { "tab:other": 200 },
+    });
+
+    const before = useWorkspaceTabWidthStore.getState().widthsByWorkspace;
+    store.pruneWorkspace("workspace", ["tab:open", "group:kept"]);
+    expect(useWorkspaceTabWidthStore.getState().widthsByWorkspace).toBe(before);
+
+    store.pruneWorkspace("workspace", []);
+    expect(useWorkspaceTabWidthStore.getState().widthsByWorkspace).toEqual({
+      other: { "tab:other": 200 },
+    });
+  });
 });

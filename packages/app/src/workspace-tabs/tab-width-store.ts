@@ -20,6 +20,7 @@ interface WorkspaceTabWidthStoreState {
     tabKey: string,
     preference: WorkspaceTabWidthPreference | null,
   ): void;
+  pruneWorkspace(workspaceKey: string, tabKeys: Iterable<string>): void;
   resetWorkspace(workspaceKey: string): void;
   resetAll(): void;
 }
@@ -68,6 +69,31 @@ export const useWorkspaceTabWidthStore = create<WorkspaceTabWidthStoreState>()(
           };
         });
       },
+      pruneWorkspace: (workspaceKey, tabKeys) => {
+        if (!workspaceKey) return;
+        const keep = tabKeys instanceof Set ? tabKeys : new Set(tabKeys);
+        set((state) => {
+          const current = state.widthsByWorkspace[workspaceKey];
+          if (!current) return state;
+          let removed = false;
+          const remaining: WorkspaceTabWidths = {};
+          for (const [key, preference] of Object.entries(current)) {
+            if (keep.has(key)) remaining[key] = preference;
+            else removed = true;
+          }
+          if (!removed) return state;
+          if (Object.keys(remaining).length === 0) {
+            const { [workspaceKey]: _empty, ...widthsByWorkspace } = state.widthsByWorkspace;
+            return { widthsByWorkspace };
+          }
+          return {
+            widthsByWorkspace: {
+              ...state.widthsByWorkspace,
+              [workspaceKey]: remaining,
+            },
+          };
+        });
+      },
       resetWorkspace: (workspaceKey) => {
         if (!workspaceKey) return;
         set((state) => {
@@ -94,6 +120,7 @@ export const useWorkspaceTabWidthStore = create<WorkspaceTabWidthStoreState>()(
 export interface WorkspaceTabWidthController {
   readonly widths: Readonly<WorkspaceTabWidths>;
   setWidth(tabKey: string, preference: WorkspaceTabWidthPreference | null): void;
+  prune(tabKeys: Iterable<string>): void;
   resetAll(): void;
 }
 
@@ -114,9 +141,19 @@ export function useWorkspaceTabWidthController(
     },
     [normalizedWorkspaceKey],
   );
+  const prune = useCallback(
+    (tabKeys: Iterable<string>) => {
+      if (!normalizedWorkspaceKey) return;
+      useWorkspaceTabWidthStore.getState().pruneWorkspace(normalizedWorkspaceKey, tabKeys);
+    },
+    [normalizedWorkspaceKey],
+  );
   const resetAll = useCallback(() => {
     if (!normalizedWorkspaceKey) return;
     useWorkspaceTabWidthStore.getState().resetWorkspace(normalizedWorkspaceKey);
   }, [normalizedWorkspaceKey]);
-  return useMemo(() => ({ widths, setWidth, resetAll }), [resetAll, setWidth, widths]);
+  return useMemo(
+    () => ({ widths, setWidth, prune, resetAll }),
+    [prune, resetAll, setWidth, widths],
+  );
 }

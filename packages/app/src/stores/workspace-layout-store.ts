@@ -6,6 +6,8 @@ import type { z } from "zod";
 import { WorkspaceLayoutPersistedStateSchema } from "./workspace-layout-storage";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { WorkspaceTab, WorkspaceTabTarget } from "@/workspace-tabs/model";
+import { resetWorkspaceSessionOrganizationQueue } from "@/workspace-tabs/session-organization-queue-registry";
+import { useWorkspaceTabWidthStore } from "@/workspace-tabs/tab-width-store";
 import {
   allocateWorkspaceTabId,
   createWorkspaceTabInstanceId,
@@ -2565,6 +2567,8 @@ export function createWorkspaceLayoutStore(
               sidePaneIdByWorkspace,
             };
           });
+          useWorkspaceTabWidthStore.getState().resetWorkspace(normalizedWorkspaceKey);
+          resetWorkspaceSessionOrganizationQueue(normalizedWorkspaceKey);
         },
       }),
       {

@@ -19,10 +19,15 @@ import { isWeb } from "@/constants/platform";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import {
   clampWorkspaceTabLiveWidth,
+  stepWorkspaceTabWidth,
   WORKSPACE_TAB_WIDTH_MANUAL_MAX,
+  workspaceTabManualWidth,
   workspaceTabWidthAfterResize,
+  workspaceTabWidthMode,
+  type WorkspaceTabWidthMode,
   type WorkspaceTabWidthPreference,
 } from "@/workspace-tabs/tab-widths";
+import { workspaceTabWidthHint, workspaceTabWidthReadout } from "@/workspace-tabs/tab-width-i18n";
 import type { WorkspaceTabWidthController } from "@/workspace-tabs/tab-width-store";
 import ArrowDown from "lucide-react-native/icons/arrow-down";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
@@ -37,11 +42,13 @@ import { AppearanceText as Text } from "@/appearance/text";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { AdaptiveRenameModal } from "@/components/rename-modal";
 import { Button } from "@/components/ui/button";
+import { CheckboxRow } from "@/components/ui/checkbox";
 import { Combobox, ComboboxItem, type ComboboxOption } from "@/components/ui/combobox";
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuLabel,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { FormTextInput } from "@/components/ui/form-field";
@@ -53,6 +60,7 @@ import { getStatusBucketLabel } from "@/hooks/sidebar-status-view-model";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 import {
   groupKey,
+  matchesSessionGroupQuery,
   moveSessionItem,
   sessionKey,
   toggleSessionPin,
@@ -105,10 +113,8 @@ export function TabWidthResizeGrip({
     [maxWidth, minWidth, width],
   );
   const clampLive = useCallback(
-    (candidate: number) => {
-      if (preference === "full" && candidate >= naturalFullWidth) return naturalFullWidth;
-      return clampWorkspaceTabLiveWidth(candidate, minWidth, naturalFullWidth);
-    },
+    (candidate: number) =>
+      clampWorkspaceTabLiveWidth(candidate, minWidth, naturalFullWidth, preference),
     [minWidth, naturalFullWidth, preference],
   );
 
@@ -120,10 +126,10 @@ export function TabWidthResizeGrip({
       setResizing(false);
       onLiveWidth(null);
       if (commit && current.moved) {
-        onCommit(workspaceTabWidthAfterResize(latestWidth.current, naturalFullWidth));
+        onCommit(workspaceTabWidthAfterResize(latestWidth.current, naturalFullWidth, minWidth));
       }
     },
-    [naturalFullWidth, onCommit, onLiveWidth],
+    [minWidth, naturalFullWidth, onCommit, onLiveWidth],
   );
 
   useEffect(() => {
@@ -191,8 +197,15 @@ export function TabWidthResizeGrip({
       const step = event.shiftKey ? TAB_WIDTH_KEYBOARD_STEP_LARGE : TAB_WIDTH_KEYBOARD_STEP;
       const delta = event.key === "ArrowRight" ? step : -step;
       if (preference === "full" && delta > 0) return;
-      const next = clampWorkspaceTabLiveWidth(width + delta, minWidth, naturalFullWidth);
-      onCommit(workspaceTabWidthAfterResize(next, naturalFullWidth));
+      onCommit(
+        stepWorkspaceTabWidth({
+          width,
+          delta,
+          minWidth,
+          naturalFullWidth,
+          preference,
+        }),
+      );
     }
     function handleFocus() {
       setHovered(true);
@@ -220,6 +233,9 @@ export function TabWidthResizeGrip({
       testID={testID}
       accessibilityRole="adjustable"
       accessibilityLabel={label}
+      accessibilityHint={t("workspace.tabs.menu.widthResizeHint", {
+        max: WORKSPACE_TAB_WIDTH_MANUAL_MAX,
+      })}
       accessibilityValue={accessibilityValue}
       tabIndex={0}
       onPointerDown={handlePointerDown}
@@ -463,10 +479,11 @@ function useSessionGroupWidthActions(input: {
   const resolvedMinWidth = minWidth ?? 66;
   const resolvedNaturalFullWidth = naturalFullWidth ?? width ?? resolvedMinWidth;
   const resolvedWidth = width ?? resolvedNaturalFullWidth;
+  const mode = workspaceTabWidthMode(preference);
   const canShorten = Boolean(widthController) && resolvedWidth > resolvedMinWidth;
   const canLengthen =
     Boolean(widthController) &&
-    preference !== "full" &&
+    mode !== "full" &&
     resolvedWidth < Math.min(resolvedNaturalFullWidth, WORKSPACE_TAB_WIDTH_MANUAL_MAX);
   const setGroupWidth = useCallback(
     (next: WorkspaceTabWidthPreference | null) => {
@@ -474,25 +491,43 @@ function useSessionGroupWidthActions(input: {
     },
     [widthController, widthKey],
   );
-  const shortenGroup = useCallback(() => {
-    if (!widthController) return;
-    setGroupWidth(
-      clampWorkspaceTabLiveWidth(resolvedWidth - 32, resolvedMinWidth, resolvedNaturalFullWidth),
-    );
-  }, [resolvedMinWidth, resolvedNaturalFullWidth, resolvedWidth, setGroupWidth, widthController]);
-  const lengthenGroup = useCallback(() => {
-    if (!widthController) return;
-    const next = clampWorkspaceTabLiveWidth(
-      resolvedWidth + 32,
+  const stepGroupWidth = useCallback(
+    (delta: number) => {
+      if (!widthController) return;
+      setGroupWidth(
+        stepWorkspaceTabWidth({
+          width: resolvedWidth,
+          delta,
+          minWidth: resolvedMinWidth,
+          naturalFullWidth: resolvedNaturalFullWidth,
+          preference,
+        }),
+      );
+    },
+    [
+      preference,
       resolvedMinWidth,
       resolvedNaturalFullWidth,
+      resolvedWidth,
+      setGroupWidth,
+      widthController,
+    ],
+  );
+  const shortenGroup = useCallback(() => stepGroupWidth(-32), [stepGroupWidth]);
+  const lengthenGroup = useCallback(() => stepGroupWidth(32), [stepGroupWidth]);
+  const selectManualGroupWidth = useCallback(() => {
+    if (!widthController) return;
+    setGroupWidth(
+      typeof preference === "number"
+        ? preference
+        : workspaceTabManualWidth(resolvedNaturalFullWidth, resolvedMinWidth),
     );
-    setGroupWidth(workspaceTabWidthAfterResize(next, resolvedNaturalFullWidth));
-  }, [resolvedMinWidth, resolvedNaturalFullWidth, resolvedWidth, setGroupWidth, widthController]);
+  }, [preference, resolvedMinWidth, resolvedNaturalFullWidth, setGroupWidth, widthController]);
   const showFullGroup = useCallback(() => setGroupWidth("full"), [setGroupWidth]);
   const resetGroupWidth = useCallback(() => setGroupWidth(null), [setGroupWidth]);
   return {
     preference,
+    mode,
     resolvedMinWidth,
     resolvedNaturalFullWidth,
     resolvedWidth,
@@ -500,6 +535,7 @@ function useSessionGroupWidthActions(input: {
     canLengthen,
     shortenGroup,
     lengthenGroup,
+    selectManualGroupWidth,
     showFullGroup,
     resetGroupWidth,
     commitGroupWidth: setGroupWidth,
@@ -508,7 +544,9 @@ function useSessionGroupWidthActions(input: {
 
 function SessionGroupMenuItems({
   groupName,
-  preference,
+  mode,
+  widthReadout,
+  widthHint,
   canShorten,
   canLengthen,
   showWidthActions,
@@ -520,11 +558,14 @@ function SessionGroupMenuItems({
   canMoveLater,
   onShorten,
   onLengthen,
+  onSelectManual,
   onShowFull,
   onResetWidth,
 }: {
   groupName: string;
-  preference: WorkspaceTabWidthPreference | undefined;
+  mode: WorkspaceTabWidthMode;
+  widthReadout: string;
+  widthHint: string;
   canShorten: boolean;
   canLengthen: boolean;
   showWidthActions: boolean;
@@ -536,6 +577,7 @@ function SessionGroupMenuItems({
   canMoveLater?: boolean;
   onShorten: () => void;
   onLengthen: () => void;
+  onSelectManual: () => void;
   onShowFull: () => void;
   onResetWidth: () => void;
 }) {
@@ -560,17 +602,22 @@ function SessionGroupMenuItems({
       ) : null}
       {showWidthActions ? (
         <>
+          <ContextMenuLabel>{widthReadout}</ContextMenuLabel>
+          <ContextMenuLabel>{widthHint}</ContextMenuLabel>
+          <ContextMenuItem selected={mode === "auto"} onSelect={onResetWidth}>
+            {t("workspace.tabs.menu.widthAuto")}
+          </ContextMenuItem>
+          <ContextMenuItem selected={mode === "manual"} onSelect={onSelectManual}>
+            {t("workspace.tabs.menu.widthManual", { max: WORKSPACE_TAB_WIDTH_MANUAL_MAX })}
+          </ContextMenuItem>
+          <ContextMenuItem selected={mode === "full"} onSelect={onShowFull}>
+            {t("workspace.tabs.menu.widthFull")}
+          </ContextMenuItem>
           <ContextMenuItem disabled={!canShorten} onSelect={onShorten}>
             {t("workspace.tabs.menu.shorten")}
           </ContextMenuItem>
           <ContextMenuItem disabled={!canLengthen} onSelect={onLengthen}>
             {t("workspace.tabs.menu.lengthen")}
-          </ContextMenuItem>
-          <ContextMenuItem disabled={preference === "full"} onSelect={onShowFull}>
-            {t("workspace.tabs.menu.showFullTitle")}
-          </ContextMenuItem>
-          <ContextMenuItem disabled={preference === undefined} onSelect={onResetWidth}>
-            {t("workspace.tabs.menu.resetWidth")}
           </ContextMenuItem>
         </>
       ) : null}
@@ -770,6 +817,7 @@ export function SessionGroupChip({
   );
   const {
     preference,
+    mode,
     resolvedMinWidth,
     resolvedNaturalFullWidth,
     resolvedWidth,
@@ -777,6 +825,7 @@ export function SessionGroupChip({
     canLengthen,
     shortenGroup,
     lengthenGroup,
+    selectManualGroupWidth,
     showFullGroup,
     resetGroupWidth,
     commitGroupWidth,
@@ -787,6 +836,8 @@ export function SessionGroupChip({
     naturalFullWidth,
     widthController,
   });
+  const widthReadout = workspaceTabWidthReadout(mode, resolvedWidth, t);
+  const widthHint = workspaceTabWidthHint(mode, t);
   const showResizeGrip =
     isWeb && finePointer && Boolean(widthController && onLiveWidth && width && !expandedWidth);
   return (
@@ -818,7 +869,9 @@ export function SessionGroupChip({
         </ContextMenuTrigger>
         <SessionGroupMenuItems
           groupName={group.name}
-          preference={preference}
+          mode={mode}
+          widthReadout={widthReadout}
+          widthHint={widthHint}
           canShorten={canShorten}
           canLengthen={canLengthen}
           showWidthActions={Boolean(widthController)}
@@ -830,6 +883,7 @@ export function SessionGroupChip({
           canMoveLater={canMoveLater}
           onShorten={shortenGroup}
           onLengthen={lengthenGroup}
+          onSelectManual={selectManualGroupWidth}
           onShowFull={showFullGroup}
           onResetWidth={resetGroupWidth}
         />
@@ -882,12 +936,23 @@ export function SessionGroupChip({
 
 type ManagePage = { kind: "overview" } | { kind: "group"; id?: string };
 
+export interface ActiveTabWidthControl {
+  name: string;
+  width: number;
+  minWidth: number;
+  naturalFullWidth: number;
+  preference: WorkspaceTabWidthPreference | undefined;
+  setWidth: (preference: WorkspaceTabWidthPreference | null) => void;
+}
+
 export function SessionOrganizationButton({
   controller,
   onResetTabWidths,
+  activeTabWidth,
 }: {
   controller: SessionOrganizationController;
   onResetTabWidths?: () => void;
+  activeTabWidth?: ActiveTabWidthControl;
 }) {
   const { t } = useTranslation();
   const label = t("workspace.sessionOrganization.manage");
@@ -924,6 +989,7 @@ export function SessionOrganizationButton({
             controller={controller}
             edit={editGroup}
             onResetTabWidths={onResetTabWidths}
+            activeTabWidth={activeTabWidth}
           />
         ) : null}
         {page?.kind === "group" ? (
@@ -943,13 +1009,15 @@ function SessionOrganizationOverview({
   controller,
   edit,
   onResetTabWidths,
+  activeTabWidth,
 }: {
   controller: SessionOrganizationController;
   edit: (id?: string) => void;
   onResetTabWidths?: () => void;
+  activeTabWidth?: ActiveTabWidthControl;
 }) {
   const { t } = useTranslation();
-  const { state, agents } = controller;
+  const { state, agents, repairRequired } = controller;
   const grouped = new Set(state.groups.flatMap(({ members }) => members));
   const items = [
     ...state.groups.map((group) => ({
@@ -969,13 +1037,37 @@ function SessionOrganizationOverview({
   const createGroup = useCallback(() => edit(), [edit]);
   return (
     <View style={styles.body}>
-      <Button variant="secondary" size="sm" leftIcon={Layers} onPress={createGroup}>
+      <Text style={styles.sectionTitle}>{t("workspace.sessionOrganization.overviewTitle")}</Text>
+      <Text style={styles.hint}>{t("workspace.sessionOrganization.overviewDescription")}</Text>
+      {repairRequired ? (
+        <View
+          style={styles.repairNotice}
+          accessibilityRole="alert"
+          testID="session-organization-repair-notice"
+        >
+          <Text style={styles.repairTitle}>{t("workspace.sessionOrganization.repairTitle")}</Text>
+          <Text style={styles.repairDescription}>
+            {t("workspace.sessionOrganization.repairDescription")}
+          </Text>
+        </View>
+      ) : null}
+      {activeTabWidth ? <ActiveTabWidthPanel control={activeTabWidth} /> : null}
+      <Button
+        variant="secondary"
+        size="sm"
+        leftIcon={Layers}
+        disabled={repairRequired}
+        onPress={createGroup}
+      >
         {t("workspace.sessionOrganization.newGroup")}
       </Button>
       {onResetTabWidths ? (
         <Button variant="ghost" size="sm" onPress={onResetTabWidths}>
           {t("workspace.sessionOrganization.resetTabWidths")}
         </Button>
+      ) : null}
+      {items.length === 0 && !repairRequired ? (
+        <Text style={styles.hint}>{t("workspace.sessionOrganization.noOrganizableSessions")}</Text>
       ) : null}
       {items.map(({ key, name, groupId }) => (
         <OrganizationRow
@@ -987,6 +1079,123 @@ function SessionOrganizationOverview({
           edit={edit}
         />
       ))}
+    </View>
+  );
+}
+
+function WidthModeButton({
+  selected,
+  label,
+  testID,
+  onPress,
+}: {
+  selected: boolean;
+  label: string;
+  testID: string;
+  onPress: () => void;
+}) {
+  const accessibilityState = useMemo(() => ({ selected }), [selected]);
+  return (
+    <Button
+      size="sm"
+      variant={selected ? "secondary" : "ghost"}
+      accessibilityState={accessibilityState}
+      aria-pressed={selected}
+      onPress={onPress}
+      testID={testID}
+    >
+      {label}
+    </Button>
+  );
+}
+
+function ActiveTabWidthPanel({ control }: { control: ActiveTabWidthControl }) {
+  const { t } = useTranslation();
+  const mode = workspaceTabWidthMode(control.preference);
+  const readout = workspaceTabWidthReadout(mode, control.width, t);
+  const hint = workspaceTabWidthHint(mode, t);
+  const canShorten = control.width > control.minWidth;
+  const canLengthen =
+    mode !== "full" &&
+    control.width < Math.min(control.naturalFullWidth, WORKSPACE_TAB_WIDTH_MANUAL_MAX);
+  const step = useCallback(
+    (delta: number) => {
+      control.setWidth(
+        stepWorkspaceTabWidth({
+          width: control.width,
+          delta,
+          minWidth: control.minWidth,
+          naturalFullWidth: control.naturalFullWidth,
+          preference: control.preference,
+        }),
+      );
+    },
+    [control],
+  );
+  const selectAuto = useCallback(() => control.setWidth(null), [control]);
+  const selectFull = useCallback(() => control.setWidth("full"), [control]);
+  const selectManual = useCallback(() => {
+    control.setWidth(
+      typeof control.preference === "number"
+        ? control.preference
+        : workspaceTabManualWidth(control.naturalFullWidth, control.minWidth),
+    );
+  }, [control]);
+  const shorten = useCallback(() => step(-32), [step]);
+  const lengthen = useCallback(() => step(32), [step]);
+  return (
+    <View style={styles.widthPanel} testID="session-organization-width-panel">
+      <Text style={styles.sectionTitle}>{t("workspace.tabs.menu.widthTitle")}</Text>
+      <Text style={styles.widthReadout} testID="session-organization-width-readout">
+        {readout}
+      </Text>
+      <View style={styles.widthModeRow} accessibilityRole="radiogroup">
+        <WidthModeButton
+          selected={mode === "auto"}
+          label={t("workspace.tabs.menu.widthAuto")}
+          onPress={selectAuto}
+          testID="session-organization-width-auto"
+        />
+        <WidthModeButton
+          selected={mode === "manual"}
+          label={t("workspace.tabs.menu.widthManualShort", {
+            max: WORKSPACE_TAB_WIDTH_MANUAL_MAX,
+          })}
+          onPress={selectManual}
+          testID="session-organization-width-manual"
+        />
+        <WidthModeButton
+          selected={mode === "full"}
+          label={t("workspace.tabs.menu.widthFull")}
+          onPress={selectFull}
+          testID="session-organization-width-full"
+        />
+      </View>
+      <Text style={styles.hint} testID="session-organization-width-hint">
+        {hint}
+      </Text>
+      {mode === "manual" ? (
+        <View style={styles.widthStepRow}>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!canShorten}
+            onPress={shorten}
+            testID="session-organization-width-shorten"
+          >
+            {t("workspace.tabs.menu.shorten")}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!canLengthen}
+            onPress={lengthen}
+            testID="session-organization-width-lengthen"
+          >
+            {t("workspace.tabs.menu.lengthen")}
+          </Button>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -1005,24 +1214,36 @@ function OrganizationRow({
   edit: (id?: string) => void;
 }) {
   const { t } = useTranslation();
-  const { state, pending, save } = controller;
+  const { state, pending, repairRequired, save } = controller;
   const index = state.pinned.indexOf(itemKey);
   const editSelected = useCallback(() => edit(groupId), [edit, groupId]);
   const moveEarlier = useCallback(
-    () => void save({ ...state, pinned: moveSessionItem(state.pinned, itemKey, -1) }),
-    [itemKey, save, state],
+    () =>
+      void save((current) => ({
+        ...current,
+        pinned: moveSessionItem(current.pinned, itemKey, -1),
+      })),
+    [itemKey, save],
   );
   const moveLater = useCallback(
-    () => void save({ ...state, pinned: moveSessionItem(state.pinned, itemKey, 1) }),
-    [itemKey, save, state],
+    () =>
+      void save((current) => ({
+        ...current,
+        pinned: moveSessionItem(current.pinned, itemKey, 1),
+      })),
+    [itemKey, save],
   );
   const togglePin = useCallback(
-    () => void save(toggleSessionPin(state, itemKey)),
-    [itemKey, state, save],
+    () => void save((current) => toggleSessionPin(current, itemKey)),
+    [itemKey, save],
   );
   return (
     <View style={styles.row}>
-      <Pressable disabled={!groupId || pending} onPress={editSelected} style={styles.rowName}>
+      <Pressable
+        disabled={!groupId || pending || repairRequired}
+        onPress={editSelected}
+        style={styles.rowName}
+      >
         <Text style={styles.label} numberOfLines={1}>
           {name}
         </Text>
@@ -1034,7 +1255,7 @@ function OrganizationRow({
             variant="ghost"
             leftIcon={ArrowUp}
             accessibilityLabel={t("workspace.sessionOrganization.moveEarlier", { name })}
-            disabled={pending || index === 0}
+            disabled={repairRequired || index === 0}
             onPress={moveEarlier}
           />
           <Button
@@ -1042,7 +1263,7 @@ function OrganizationRow({
             variant="ghost"
             leftIcon={ArrowDown}
             accessibilityLabel={t("workspace.sessionOrganization.moveLater", { name })}
-            disabled={pending || index === state.pinned.length - 1}
+            disabled={repairRequired || index === state.pinned.length - 1}
             onPress={moveLater}
           />
         </>
@@ -1055,7 +1276,7 @@ function OrganizationRow({
           index >= 0 ? "workspace.sessionOrganization.unpin" : "workspace.sessionOrganization.pin",
           { name },
         )}
-        disabled={pending}
+        disabled={repairRequired}
         onPress={togglePin}
       />
     </View>
@@ -1084,40 +1305,63 @@ function SessionGroupEditor({
 }) {
   const { t } = useTranslation();
   const [name, setName] = useState(group?.name ?? "");
-  const { agents, agentsById, pending, state, save } = controller;
+  const { agents, agentsById, pending, repairRequired, save } = controller;
   const hiddenMembers = (group?.members ?? []).filter((id) => !agentsById.has(id));
   const [members, setMembers] = useState(() => {
     const visible = (initialMembers ?? group?.members ?? []).filter((id) => agentsById.has(id));
     return [...new Set([...visible, ...lockedIds])];
   });
   const [query, setQuery] = useState("");
-  const [base] = useState(() => ({ raw: controller.raw, state }));
   const sessionIds = agents.map(({ id }) => id);
   const persist = useCallback(
     async (ids: string[], keepHidden: boolean) => {
       const nextMembers = keepHidden ? [...new Set([...ids, ...hiddenMembers])] : ids;
       if (
-        await save(
-          writeSessionGroup(base.state, {
+        await save((current) =>
+          writeSessionGroup(current, {
             id: group?.id ?? `s-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
             name: name.trim(),
             members: nextMembers,
           }),
-          base.raw,
         )
       )
         (onSaved ?? back)();
     },
-    [back, base, group?.id, hiddenMembers, name, onSaved, save],
+    [back, group?.id, hiddenMembers, name, onSaved, save],
   );
   const dissolve = useCallback(() => void persist([], false), [persist]);
   const saveGroup = useCallback(
     () => void persist([...new Set([...lockedIds, ...members])], true),
     [lockedIds, members, persist],
   );
+  const visibleSessionIds = useMemo(
+    () =>
+      sessionIds.filter((id) =>
+        matchesSessionGroupQuery({
+          id,
+          title: agentsById.get(id)?.title ?? id.slice(0, 8),
+          query,
+        }),
+      ),
+    [agentsById, query, sessionIds],
+  );
   const requiredMembers = group ? 1 : minMembers;
   return (
     <View style={styles.body}>
+      <Text style={styles.sectionTitle}>
+        {group
+          ? t("workspace.sessionOrganization.editGroup")
+          : t("workspace.sessionOrganization.newGroup")}
+      </Text>
+      <Text style={styles.hint}>{t("workspace.sessionOrganization.groupEditorDescription")}</Text>
+      {repairRequired ? (
+        <View style={styles.repairNotice} accessibilityRole="alert">
+          <Text style={styles.repairTitle}>{t("workspace.sessionOrganization.repairTitle")}</Text>
+          <Text style={styles.repairDescription}>
+            {t("workspace.sessionOrganization.repairDescription")}
+          </Text>
+        </View>
+      ) : null}
       <FormTextInput
         initialValue={name}
         onChangeText={setName}
@@ -1131,13 +1375,18 @@ function SessionGroupEditor({
         placeholder={t("workspace.sessionOrganization.searchGroup")}
         accessibilityLabel={t("workspace.sessionOrganization.searchGroup")}
       />
-      {sessionIds
-        .filter((id) =>
-          `${agentsById.get(id)?.title ?? ""} ${id}`
-            .toLowerCase()
-            .includes(query.trim().toLowerCase()),
-        )
-        .map((id) => (
+      {visibleSessionIds.length === 0 ? (
+        <Text
+          style={styles.hint}
+          accessibilityLiveRegion="polite"
+          testID="session-group-editor-empty"
+        >
+          {sessionIds.length === 0
+            ? t("workspace.sessionOrganization.noGroupSessions")
+            : t("workspace.sessionOrganization.noGroupSearchResults")}
+        </Text>
+      ) : (
+        visibleSessionIds.map((id) => (
           <SessionMemberRow
             key={id}
             id={id}
@@ -1147,19 +1396,20 @@ function SessionGroupEditor({
             locked={lockedIds.includes(id)}
             setMembers={setMembers}
           />
-        ))}
+        ))
+      )}
       <View style={styles.actions}>
         <Button size="sm" variant="ghost" onPress={back}>
           {t("workspace.sessionOrganization.back")}
         </Button>
         {group ? (
-          <Button size="sm" variant="ghost" disabled={pending} onPress={dissolve}>
+          <Button size="sm" variant="ghost" disabled={pending || repairRequired} onPress={dissolve}>
             {t("workspace.sessionOrganization.dissolve")}
           </Button>
         ) : null}
         <Button
           size="sm"
-          disabled={pending || !name.trim() || members.length < requiredMembers}
+          disabled={pending || repairRequired || !name.trim() || members.length < requiredMembers}
           onPress={saveGroup}
         >
           {t("workspace.sessionOrganization.save")}
@@ -1185,7 +1435,6 @@ function SessionMemberRow({
   setMembers: Dispatch<SetStateAction<string[]>>;
 }) {
   const { t } = useTranslation();
-  const checked = useMemo(() => ({ checked: index >= 0 }), [index]);
   const toggle = useCallback(() => {
     if (locked) return;
     setMembers((current) =>
@@ -1202,18 +1451,24 @@ function SessionMemberRow({
   );
   return (
     <View style={styles.row}>
-      <Pressable
-        accessibilityRole="checkbox"
-        accessibilityState={checked}
-        style={styles.rowName}
-        onPress={toggle}
+      <CheckboxRow
+        checked={index >= 0}
+        onToggle={toggle}
+        disabled={locked}
+        accessibilityLabel={t("workspace.sessionOrganization.memberCheckbox", {
+          name: title,
+          id: id.slice(0, 8),
+        })}
+        style={styles.memberRow}
+        testID={`session-group-member-toggle-${id}`}
       >
-        <Text style={styles.label} numberOfLines={1}>
-          {index >= 0 ? "\u2611 " : "\u2610 "}
-          {title}
-        </Text>
-        <Text style={styles.muted}>{id.slice(0, 8)}</Text>
-      </Pressable>
+        <View style={styles.memberText}>
+          <Text style={styles.label} numberOfLines={1}>
+            {title}
+          </Text>
+          <Text style={styles.muted}>{id.slice(0, 8)}</Text>
+        </View>
+      </CheckboxRow>
       {index >= 0 ? (
         <>
           <Button
@@ -1413,8 +1668,67 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: 8,
     paddingBottom: 6,
   },
+  sectionTitle: {
+    fontSize: 13,
+    fontWeight: theme.fontWeight.semibold,
+    color: theme.colors.foreground,
+    paddingHorizontal: 8,
+    paddingTop: 4,
+  },
+  repairNotice: {
+    padding: 8,
+    gap: 3,
+    borderRadius: theme.borderRadius.sm,
+    borderWidth: 1,
+    borderColor: theme.colors.borderAccent,
+    backgroundColor: theme.colors.surface2,
+  },
+  repairTitle: {
+    fontSize: 12,
+    fontWeight: theme.fontWeight.semibold,
+    color: theme.colors.foreground,
+  },
+  repairDescription: {
+    fontSize: 11,
+    color: theme.colors.foregroundMuted,
+  },
+  widthPanel: {
+    padding: 8,
+    gap: 6,
+    borderRadius: theme.borderRadius.sm,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface1,
+  },
+  widthReadout: {
+    fontSize: 11,
+    fontWeight: theme.fontWeight.semibold,
+    color: theme.colors.foreground,
+    paddingHorizontal: 8,
+  },
+  widthModeRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 4,
+    paddingHorizontal: 2,
+  },
+  widthStepRow: {
+    flexDirection: "row",
+    gap: 4,
+    paddingHorizontal: 2,
+  },
   body: { padding: 8, gap: 5 },
   row: { flexDirection: "row", alignItems: "center", minHeight: 36, gap: 4 },
   rowName: { flex: 1, minWidth: 0, paddingVertical: 6, paddingHorizontal: 7 },
+  memberRow: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 7,
+  },
+  memberText: { flex: 1, minWidth: 0 },
   actions: { flexDirection: "row", justifyContent: "flex-end", flexWrap: "wrap", gap: 6 },
 }));

@@ -6,8 +6,11 @@ import {
   dissolveSessionGroup,
   groupKey,
   isFixedSession,
+  matchesSessionGroupQuery,
   missingOrganizedTabs,
   moveSessionItem,
+  organizedAgentIds,
+  parseSessionOrganization,
   readSessionOrganization,
   reorderPinnedKeys,
   reorderSessionTabBlock,
@@ -155,5 +158,61 @@ describe("workspace session organization", () => {
     expect(
       reorderPinnedKeys(["agent:a", "group:g", "agent:b"], "group:g", "agent:b", true),
     ).toEqual(["agent:a", "agent:b", "group:g"]);
+  });
+
+  it("round-trips unknown metadata fields through reads and group edits", () => {
+    const stored = {
+      groups: [{ id: "g1", name: "Builds", members: ["a"], color: "amber", nested: { order: 2 } }],
+      pinned: [groupKey("g1")],
+      layoutVersion: 3,
+      owner: { deviceId: "dev-1" },
+    };
+    const parsed = parseSessionOrganization(stored);
+    expect(parsed.status).toBe("ok");
+    expect(parsed.state).toEqual(stored);
+
+    const renamed = renameSessionGroup(parsed.state, "g1", "Reviews");
+    expect(renamed.groups[0]).toEqual({
+      id: "g1",
+      name: "Reviews",
+      members: ["a"],
+      color: "amber",
+      nested: { order: 2 },
+    });
+    expect(renamed).toMatchObject({ layoutVersion: 3, owner: { deviceId: "dev-1" } });
+
+    const pruned = removeOrganizedAgents(renamed, ["a"]);
+    expect(pruned.groups).toEqual([]);
+    expect(pruned).toMatchObject({ layoutVersion: 3, owner: { deviceId: "dev-1" } });
+  });
+
+  it("enters repair state instead of returning an overwritable empty value for corrupt metadata", () => {
+    const parsed = parseSessionOrganization({ groups: {}, pinned: [] });
+    expect(parsed.status).toBe("repair");
+    expect(parsed.state).toEqual({ groups: [], pinned: [] });
+    expect(parseSessionOrganization(null).status).toBe("ok");
+    expect(parseSessionOrganization(undefined).status).toBe("ok");
+    expect(parseSessionOrganization("not-an-object").status).toBe("repair");
+  });
+
+  it("collects organized agent ids and matches title, full id, or short id", () => {
+    expect(
+      organizedAgentIds({
+        groups: [{ id: "g", name: "G", members: ["a", "b"] }],
+        pinned: [sessionKey("c"), groupKey("g"), "unknown:value"],
+      }),
+    ).toEqual(["a", "b", "c"]);
+    expect(
+      matchesSessionGroupQuery({ id: "12345678-abcdef", title: "Server B", query: "server" }),
+    ).toBe(true);
+    expect(
+      matchesSessionGroupQuery({ id: "12345678-abcdef", title: "Server B", query: "cdef" }),
+    ).toBe(true);
+    expect(
+      matchesSessionGroupQuery({ id: "12345678-abcdef", title: "Server B", query: "2345" }),
+    ).toBe(true);
+    expect(
+      matchesSessionGroupQuery({ id: "12345678-abcdef", title: "Server B", query: "missing" }),
+    ).toBe(false);
   });
 });

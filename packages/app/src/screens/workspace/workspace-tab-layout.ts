@@ -29,6 +29,8 @@ export interface WorkspaceTabLayoutInput {
   tabMinWidths?: number[];
   /** Device-local per-tab width choices. Missing entries keep the automatic width. */
   tabWidthPreferences?: readonly (WorkspaceTabWidthPreference | undefined)[];
+  /** Transient drag previews. A full-title tab may preview above the 420px manual cap. */
+  tabWidthPreviews?: readonly (number | undefined)[];
   metrics: WorkspaceTabLayoutMetrics;
   /**
    * Compact layouts are touch-first. Tabs keep their natural width and the row scrolls as soon as
@@ -130,6 +132,7 @@ export function computeWorkspaceTabLayout(
     computeWorkspaceTabFullWidth(labelWidth, minimumWidths[index]!, tabChromeWidth),
   );
   const resolvedMaxWidths = input.tabLabelWidths.map((_, index) => {
+    if (typeof input.tabWidthPreviews?.[index] === "number") return fullWidths[index]!;
     const preference = input.tabWidthPreferences?.[index];
     if (preference === "full") return fullWidths[index]!;
     if (typeof preference === "number") {
@@ -141,6 +144,10 @@ export function computeWorkspaceTabLayout(
     return input.metrics.maxTabWidth;
   });
   const fixedWidths = input.tabLabelWidths.map((_, index) => {
+    const preview = input.tabWidthPreviews?.[index];
+    if (typeof preview === "number") {
+      return clamp(preview, minimumWidths[index]!, fullWidths[index]!);
+    }
     const preference = input.tabWidthPreferences?.[index];
     if (preference === "full") return fullWidths[index]!;
     if (typeof preference === "number") {
