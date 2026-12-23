@@ -4776,6 +4776,10 @@ export const ServerInfoStatusPayloadSchema = z
         internalWorkspaces: z.boolean().optional(),
         // COMPAT(rooms): added in v0.23.0, keep optional while older daemons remain supported.
         rooms: z.boolean().optional(),
+        // COMPAT(roomsPagination): optional list pagination and earlierCount.
+        roomsPagination: z.boolean().optional(),
+        // COMPAT(roomsScopedEvents): scoped sessions filter room RPCs and outbound events.
+        roomsScopedEvents: z.boolean().optional(),
         backgroundWorkspaces: z.boolean().optional(),
         // COMPAT(backgroundAgents): added in v0.15.0; remove gate after 2027-05-03.
         backgroundAgents: z.boolean().optional(),
@@ -6398,6 +6402,8 @@ export const AgentForkContextResponseMessageSchema = z.object({
     boundaryMessageId: z.string().nullable(),
     boundaryCursor: AgentTimelineCursorSchema.nullable().optional(),
     error: z.string().nullable(),
+    // COMPAT(referenceErrorCodes): optional machine-readable failure reason.
+    errorCode: z.string().nullable().optional(),
   }),
 });
 

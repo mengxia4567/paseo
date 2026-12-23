@@ -23,6 +23,20 @@ export const RoomMessageAuthorSchema = z.discriminatedUnion("kind", [
 ]);
 export type RoomMessageAuthor = z.infer<typeof RoomMessageAuthorSchema>;
 
+export const ROOM_SYSTEM_EVENT_CODES = [
+  "room_created",
+  "member_joined",
+  "member_left",
+  "room_paused",
+  "room_resumed",
+] as const;
+
+export const RoomSystemEventSchema = z.object({
+  code: z.enum(ROOM_SYSTEM_EVENT_CODES),
+  params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+});
+export type RoomSystemEvent = z.infer<typeof RoomSystemEventSchema>;
+
 export const RoomMessageSchema = z.object({
   id: z.string().min(1),
   roomId: z.string().min(1),
@@ -30,6 +44,8 @@ export const RoomMessageSchema = z.object({
   author: RoomMessageAuthorSchema,
   text: z.string(),
   createdAt: z.string(),
+  // COMPAT(roomsSystemEvents): older clients render the legacy English text.
+  systemEvent: RoomSystemEventSchema.optional(),
 });
 export type RoomMessage = z.infer<typeof RoomMessageSchema>;
 
@@ -43,11 +59,15 @@ export const RoomSummarySchema = z.object({
   lastMessage: RoomMessageSchema.nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  // COMPAT(roomsRevision): monotonic version for rejecting stale summaries.
+  revision: z.number().int().nonnegative().optional(),
 });
 export type RoomSummary = z.infer<typeof RoomSummarySchema>;
 
 export const RoomDetailSchema = RoomSummarySchema.extend({
   messages: z.array(RoomMessageSchema),
   hasEarlierMessages: z.boolean(),
+  // COMPAT(roomsPagination): number of messages before this page, derived from earliest seq.
+  earlierCount: z.number().int().nonnegative().optional(),
 });
 export type RoomDetail = z.infer<typeof RoomDetailSchema>;
