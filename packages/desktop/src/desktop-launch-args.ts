@@ -1,3 +1,8 @@
+import {
+  PERSONAL_MAC_UPDATE_NONCE_FLAG,
+  PERSONAL_MAC_UPDATE_RECEIPT_FLAG,
+} from "./features/personal-mac-update-receipt.js";
+
 const ELECTRON_ARG_PREFIXES = [
   "-psn_",
   "--class=",
@@ -13,6 +18,17 @@ function isElectronSwitch(arg: string): boolean {
   return ELECTRON_ARGS.has(arg) || ELECTRON_ARG_PREFIXES.some((prefix) => arg.startsWith(prefix));
 }
 
+function isPersonalMacUpdateHandoffArg(arg: string): boolean {
+  return (
+    arg.startsWith(PERSONAL_MAC_UPDATE_NONCE_FLAG) ||
+    arg.startsWith(PERSONAL_MAC_UPDATE_RECEIPT_FLAG)
+  );
+}
+
+function isGuiOnlyLaunchArg(arg: string): boolean {
+  return isElectronSwitch(arg) || isPersonalMacUpdateHandoffArg(arg);
+}
+
 // Everything after the executable (and, for the development app, its entrypoint).
 export function getRawLaunchArgs(input: { argv: string[]; isDefaultApp: boolean }): string[] {
   if (!input.isDefaultApp) {
@@ -26,11 +42,11 @@ export function getRawLaunchArgs(input: { argv: string[]; isDefaultApp: boolean 
   return entrypoint === -1 ? [] : input.argv.slice(entrypoint + 1);
 }
 
-// Launch arguments with the switches Electron or its wrappers add removed. Wrappers can place them
-// anywhere, so everything after `--` is kept as the CLI's own operands.
+// Launch arguments with Electron switches and personal Mac update handshake flags removed.
+// Wrappers can place switches anywhere, so everything after `--` is kept as the CLI's own operands.
 export function getDesktopLaunchArgs(input: { argv: string[]; isDefaultApp: boolean }): string[] {
   const args = getRawLaunchArgs(input);
   const terminator = args.indexOf("--");
   const end = terminator === -1 ? args.length : terminator;
-  return [...args.slice(0, end).filter((arg) => !isElectronSwitch(arg)), ...args.slice(end)];
+  return [...args.slice(0, end).filter((arg) => !isGuiOnlyLaunchArg(arg)), ...args.slice(end)];
 }

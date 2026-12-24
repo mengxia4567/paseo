@@ -8,6 +8,19 @@ describe("getDesktopLaunchArgs", () => {
     ).toEqual(["daemon", "status"]);
   });
 
+  it("strips personal Mac update handshake flags from GUI launches", () => {
+    expect(
+      getDesktopLaunchArgs({
+        argv: [
+          "/Applications/Paseo.app/Contents/MacOS/Paseo",
+          "--paseo-update-nonce=0123456789abcdef0123456789abcdef",
+          "--paseo-update-receipt=/Applications/.paseo-update-stage-38-0123456789abcdef0123456789abcdef/receipt-0123456789abcdef0123456789abcdef.json",
+        ],
+        isDefaultApp: false,
+      }),
+    ).toEqual([]);
+  });
+
   it("strips Electron switches before, between and after CLI arguments", () => {
     expect(
       getDesktopLaunchArgs({

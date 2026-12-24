@@ -45,6 +45,20 @@ describe("passthrough CLI", () => {
     ).toBeNull();
   });
 
+  it("opens the GUI when the Mac updater launches with handshake flags", () => {
+    expect(
+      parsePassthroughCliArgs({
+        argv: [
+          "/Applications/Paseo.app/Contents/MacOS/Paseo",
+          "--paseo-update-nonce=0123456789abcdef0123456789abcdef",
+          "--paseo-update-receipt=/Applications/.paseo-update-stage-38-0123456789abcdef0123456789abcdef/receipt-0123456789abcdef0123456789abcdef.json",
+        ],
+        isDefaultApp: false,
+        forceCli: false,
+      }),
+    ).toBeNull();
+  });
+
   it("ignores --no-sandbox injected by Linux wrapper", () => {
     expect(
       parsePassthroughCliArgs({
