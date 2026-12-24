@@ -133,6 +133,14 @@ const CASES = [
     web: path.join(APP_DIR, "src/components/markdown/fence/mermaid/host.web.tsx"),
   },
   {
+    label: "html fence host",
+    origin: path.join(APP_DIR, "src/components/markdown/fence/html/index.tsx"),
+    specifier: "./host",
+    gpui: path.join(APP_DIR, "src/components/markdown/fence/html/host.gpui.tsx"),
+    native: path.join(APP_DIR, "src/components/markdown/fence/html/host.tsx"),
+    web: path.join(APP_DIR, "src/components/markdown/fence/html/host.web.tsx"),
+  },
+  {
     label: "html preview",
     origin: path.join(APP_DIR, "src/file-panels/builtin.tsx"),
     specifier: "./html-preview",

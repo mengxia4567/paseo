@@ -560,6 +560,36 @@ export const ptBR: TranslationResources = {
       question: "Como você quer prosseguir?",
       proposedPlan: "Plano proposto",
     },
+    workflow: {
+      rail: "Etapas de desenvolvimento",
+      pinnedPlan: "Plano fixado",
+      needsYou: "Esta etapa precisa da sua confirmação.",
+      deployHint:
+        "A verificação de implantação é só um lembrete. Nada é enviado, compilado ou reiniciado aqui.",
+      htmlTooLarge: "Esta prévia HTML é grande demais para ser exibida.",
+      skipped: "Ignorado",
+      skippedMockup: "Esta mudança não altera a interface, então o protótipo foi ignorado.",
+      inspectEmpty: "Ainda não há notas desta etapa.",
+      closeInspect: "Fechar",
+      stages: {
+        requirements: "Requisitos",
+        plan: "Plano",
+        mockup: "Protótipo",
+        dispatch: "Distribuir",
+        review: "Revisão",
+        accept: "Aceite",
+        deploy: "Verificar implantação",
+      },
+      stagesShort: {
+        requirements: "Req",
+        plan: "Plano",
+        mockup: "Proto",
+        dispatch: "Tarefa",
+        review: "Rev",
+        accept: "Aceite",
+        deploy: "Verif",
+      },
+    },
   },
   agentPanel: {
     states: {

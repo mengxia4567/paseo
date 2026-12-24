@@ -564,6 +564,36 @@ export const fr: TranslationResources = {
       question: "Comment souhaitez-vous procéder ?",
       proposedPlan: "Plan proposé",
     },
+    workflow: {
+      rail: "Étapes de développement",
+      pinnedPlan: "Plan épinglé",
+      needsYou: "Cette étape nécessite votre confirmation.",
+      deployHint:
+        "La vérification de déploiement n'est qu'un rappel. Rien n'est poussé, compilé ou redémarré ici.",
+      htmlTooLarge: "Cet aperçu HTML est trop volumineux pour être affiché.",
+      skipped: "Ignoré",
+      skippedMockup: "Ce changement ne touche pas l'interface, la maquette a été ignorée.",
+      inspectEmpty: "Pas encore de note pour cette étape.",
+      closeInspect: "Fermer",
+      stages: {
+        requirements: "Besoins",
+        plan: "Plan",
+        mockup: "Maquette",
+        dispatch: "Répartition",
+        review: "Revue",
+        accept: "Recette",
+        deploy: "Vérif. déploiement",
+      },
+      stagesShort: {
+        requirements: "Besoins",
+        plan: "Plan",
+        mockup: "Maq.",
+        dispatch: "Tâches",
+        review: "Revue",
+        accept: "Recette",
+        deploy: "Vérif.",
+      },
+    },
   },
   agentPanel: {
     states: {

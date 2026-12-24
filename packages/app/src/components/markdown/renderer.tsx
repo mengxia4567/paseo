@@ -42,7 +42,9 @@ import {
 } from "./images";
 import { useMarkdownOccurrenceContext } from "./occurrence-context";
 
-import { MermaidFence, splitMermaidFences } from "./fence/mermaid";
+import { HtmlFence } from "./fence/html";
+import { MermaidFence } from "./fence/mermaid";
+import { splitPreviewFences, type PreviewSegment } from "./fence/preview-segments";
 
 export type { MarkdownDestinations };
 export type MarkdownSoftBreaks = "break" | "join";
@@ -211,6 +213,49 @@ function MarkdownText(props: ComponentProps<typeof ThemedMarkdown> & { markdown:
   return <ThemedMarkdown {...props} {...linkMenuGestures} />;
 }
 
+function PreviewSegmentView({
+  segment,
+  compact,
+  muted,
+  isCompactLayout,
+  selectable,
+  softBreaks,
+  linkRecognition,
+  onLinkPress,
+  onImagePress,
+}: {
+  segment: PreviewSegment;
+  compact: boolean;
+  muted: boolean;
+  isCompactLayout: boolean;
+  selectable: boolean;
+  softBreaks: MarkdownSoftBreaks;
+  linkRecognition: ComponentProps<typeof ThemedMarkdown>["linkRecognition"];
+  onLinkPress: (event: LinkPressEvent) => void;
+  onImagePress: ({ url }: { url: string }) => void;
+}) {
+  if (segment.kind === "mermaid") return <MermaidFence code={segment.source} />;
+  if (segment.kind === "html") return <HtmlFence html={segment.source} />;
+  return (
+    <MarkdownText
+      markdown={segment.source}
+      uniProps={pickMarkdownStyle({ compact, muted, isCompactLayout })}
+      flavor="github"
+      selectable={selectable}
+      md4cFlags={softBreaks === "join" ? JOINED_SOFT_BREAKS_MD4C_FLAGS : MD4C_FLAGS}
+      linkRecognition={linkRecognition}
+      enableTaskListItemToggle={false}
+      enableLinkPreview={false}
+      enableBlockContextMenu={false}
+      // JS reveal owns pacing; native fade animation is a separate experiment.
+      streamingAnimation={false}
+      onLinkPress={onLinkPress}
+      onImagePress={onImagePress}
+      renderers={isWeb ? WEB_RENDERERS : undefined}
+    />
+  );
+}
+
 function resolveHostImageContext(
   destinations: MarkdownDestinations,
   imageContext: MarkdownImageContext,
@@ -343,38 +388,28 @@ const MarkdownPart = memo(function MarkdownPart({
   });
   const closeImage = useStableEvent(() => setImage(null));
   const isCompactLayout = useIsCompactFormFactor();
-  const segments = useMemo(
-    () =>
-      isWeb ? [{ kind: "markdown", id: "0", source: markdown }] : splitMermaidFences(markdown),
-    [markdown],
-  );
+  const segments = useMemo((): PreviewSegment[] => {
+    if (isWeb) return [{ kind: "markdown", id: "0", source: markdown }];
+    return splitPreviewFences(markdown);
+  }, [markdown]);
   return (
     <MarkdownStreamingContext.Provider value={streaming}>
       <LinkMenu describeLink={describeLink}>
         <MarkdownBlockStack imageSources={imageSources}>
-          {segments.map((segment) =>
-            segment.kind === "mermaid" ? (
-              <MermaidFence key={`${segment.kind}:${segment.id}`} code={segment.source} />
-            ) : (
-              <MarkdownText
-                key={`${segment.kind}:${segment.id}`}
-                markdown={segment.source}
-                uniProps={pickMarkdownStyle({ compact, muted, isCompactLayout })}
-                flavor="github"
-                selectable={selectable}
-                md4cFlags={softBreaks === "join" ? JOINED_SOFT_BREAKS_MD4C_FLAGS : MD4C_FLAGS}
-                linkRecognition={linkRecognition}
-                enableTaskListItemToggle={false}
-                enableLinkPreview={false}
-                enableBlockContextMenu={false}
-                // JS reveal owns pacing; native fade animation is a separate experiment.
-                streamingAnimation={false}
-                onLinkPress={pressLink}
-                onImagePress={pressImage}
-                renderers={isWeb ? WEB_RENDERERS : undefined}
-              />
-            ),
-          )}
+          {segments.map((segment) => (
+            <PreviewSegmentView
+              key={`${segment.kind}:${segment.id}`}
+              segment={segment}
+              compact={compact}
+              muted={muted}
+              isCompactLayout={isCompactLayout}
+              selectable={selectable}
+              softBreaks={softBreaks}
+              linkRecognition={linkRecognition}
+              onLinkPress={pressLink}
+              onImagePress={pressImage}
+            />
+          ))}
         </MarkdownBlockStack>
       </LinkMenu>
       {image ? <AttachmentLightbox source={image} onClose={closeImage} /> : null}

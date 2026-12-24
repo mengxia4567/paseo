@@ -568,6 +568,36 @@ export const ru: TranslationResources = {
       question: "Как бы вы хотели продолжить?",
       proposedPlan: "Предлагаемый план",
     },
+    workflow: {
+      rail: "Этапы разработки",
+      pinnedPlan: "Закреплённый план",
+      needsYou: "Этот шаг требует вашего подтверждения.",
+      deployHint:
+        "Проверка развёртывания только напоминает. Здесь ничего не публикуется, не собирается и не перезапускается.",
+      htmlTooLarge: "Этот HTML-просмотр слишком большой для отображения.",
+      skipped: "Пропуск",
+      skippedMockup: "В этом изменении нет интерфейса, шаг макета пропущен.",
+      inspectEmpty: "Для этого шага пока нет записей.",
+      closeInspect: "Закрыть",
+      stages: {
+        requirements: "Требования",
+        plan: "План",
+        mockup: "Макет",
+        dispatch: "Поручения",
+        review: "Проверка",
+        accept: "Приёмка",
+        deploy: "Проверка развёртывания",
+      },
+      stagesShort: {
+        requirements: "Треб",
+        plan: "План",
+        mockup: "Макет",
+        dispatch: "Дела",
+        review: "Пров",
+        accept: "Приём",
+        deploy: "Пров.",
+      },
+    },
   },
   agentPanel: {
     states: {
