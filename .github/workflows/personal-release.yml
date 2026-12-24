@@ -69,7 +69,9 @@ jobs:
             src/features/personal-mac-update-receipt.test.ts \
             src/features/app-update-router.test.ts \
             src/features/auto-updater.test.ts \
-            src/desktop-startup.test.ts)
+            src/desktop-startup.test.ts \
+            src/desktop-launch-args.test.ts \
+            src/daemon/cli/passthrough.test.ts)
           (cd packages/app && npx vitest run \
             src/updates/personal-release.test.ts \
             src/updates/android-install.test.ts \
