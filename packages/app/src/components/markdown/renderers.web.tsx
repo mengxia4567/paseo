@@ -30,6 +30,8 @@ import { HighlightedCodeBlock } from "@/components/highlighted-code-block";
 import type { Theme } from "@/styles/theme";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useOpenLinkMenu } from "./link-menu";
+import { HtmlFence } from "./fence/html";
+import { isHtmlPreviewLanguage } from "./fence/preview-segments";
 import { MermaidFence } from "./fence/mermaid";
 import { isRecognizedLink, markdownLinkSource } from "./source";
 import { PENDING_MARKDOWN_LINK } from "./streaming";
@@ -47,6 +49,7 @@ const codeStyle = (theme: Theme) => ({
 });
 function WebCodeBlock({ code, language }: CodeBlockRendererProps) {
   if (language?.toLowerCase() === "mermaid") return <MermaidFence code={code} />;
+  if (isHtmlPreviewLanguage(language)) return <HtmlFence html={code} />;
   return <ThemedCodeBlock code={code} language={language} uniProps={codeStyle} />;
 }
 

@@ -29,6 +29,7 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import invariant from "tiny-invariant";
 import { shallow, useShallow } from "zustand/shallow";
 import { useStoreWithEqualityFn } from "zustand/traditional";
+import { DevWorkflowRail } from "@/agent-stream/dev-workflow-rail";
 import { useAgentStreamTail } from "@/agent-stream/use-agent-stream-tail";
 import {
   AgentStreamView,
@@ -2113,6 +2114,7 @@ function AgentComposer({
   );
   return (
     <View style={animatedStaticStyles.inputAreaWrapper} onLayout={onInputAreaLayout}>
+      <DevWorkflowRail serverId={serverId} agentId={agentId} />
       <Composer
         agentId={agentId}
         serverId={serverId}

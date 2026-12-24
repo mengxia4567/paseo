@@ -555,6 +555,36 @@ export const en = {
       question: "How would you like to proceed?",
       proposedPlan: "Proposed plan",
     },
+    workflow: {
+      rail: "Development stages",
+      pinnedPlan: "Pinned plan",
+      needsYou: "This step needs your confirmation.",
+      deployHint:
+        "Deployment verification is a reminder only. Nothing is pushed, built, or restarted.",
+      htmlTooLarge: "This HTML preview is too large to display.",
+      skipped: "Skipped",
+      skippedMockup: "This change has no interface work, so the mockup step was skipped.",
+      inspectEmpty: "No notes for this step yet.",
+      closeInspect: "Close",
+      stages: {
+        requirements: "Requirements",
+        plan: "Plan",
+        mockup: "Mockup",
+        dispatch: "Dispatch",
+        review: "Review",
+        accept: "Accept",
+        deploy: "Deploy check",
+      },
+      stagesShort: {
+        requirements: "Req",
+        plan: "Plan",
+        mockup: "Mock",
+        dispatch: "Work",
+        review: "Review",
+        accept: "Accept",
+        deploy: "Verify",
+      },
+    },
   },
   agentPanel: {
     states: {

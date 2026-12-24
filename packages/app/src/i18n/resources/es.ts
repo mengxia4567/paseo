@@ -563,6 +563,36 @@ export const es: TranslationResources = {
       question: "¿Cómo le gustaría proceder?",
       proposedPlan: "Plan propuesto",
     },
+    workflow: {
+      rail: "Etapas de desarrollo",
+      pinnedPlan: "Plan fijado",
+      needsYou: "Este paso necesita tu confirmación.",
+      deployHint:
+        "La verificación de despliegue solo es un aviso. Aquí no se publica, compila ni reinicia nada.",
+      htmlTooLarge: "Esta vista previa HTML es demasiado grande para mostrarla.",
+      skipped: "Omitido",
+      skippedMockup: "Este cambio no toca la interfaz, así que se omitió la maqueta.",
+      inspectEmpty: "Todavía no hay notas de este paso.",
+      closeInspect: "Cerrar",
+      stages: {
+        requirements: "Requisitos",
+        plan: "Plan",
+        mockup: "Maqueta",
+        dispatch: "Asignar",
+        review: "Revisión",
+        accept: "Aceptar",
+        deploy: "Verificar despliegue",
+      },
+      stagesShort: {
+        requirements: "Req",
+        plan: "Plan",
+        mockup: "Maq",
+        dispatch: "Trabajo",
+        review: "Rev",
+        accept: "Aceptar",
+        deploy: "Verif",
+      },
+    },
   },
   agentPanel: {
     states: {
