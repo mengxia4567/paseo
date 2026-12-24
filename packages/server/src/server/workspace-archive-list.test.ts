@@ -57,7 +57,9 @@ describe("listArchivedWorkspaces archivedAgentCount", () => {
 
     const result = await listArchivedWorkspaces({
       dependencies: {
-        listWorkspaces: async () => [workspace],
+        workspaceRegistry: {
+          listArchived: async () => [{ ...workspace, archivedAt: ARCHIVED_AT }],
+        },
         listProjects: async () => [project],
         agentStorage: {
           listByWorkspaces: async () => records,

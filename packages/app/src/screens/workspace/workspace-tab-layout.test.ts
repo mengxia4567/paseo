@@ -25,7 +25,76 @@ const metrics = {
   closeButtonWidth: 0,
 };
 
+const officialMetrics = {
+  rowHorizontalInset: 0,
+  actionsReservedWidth: 120,
+  rowPaddingHorizontal: 8,
+  tabGap: 4,
+  minTabWidth: 64,
+};
+
 describe("computeWorkspaceTabLayout", () => {
+  it("fits pointer tabs without horizontal scrolling when space is available", () => {
+    const result = computeWorkspaceTabLayout({
+      viewportWidth: 1200,
+      tabCount: 3,
+      metrics: officialMetrics,
+      compact: false,
+    });
+
+    expect(result.closeButtonPolicy).toBe("all");
+    expect(result.requiresHorizontalScrollFallback).toBe(false);
+  });
+
+  it("fits tabs at the exact clickable minimum boundary", () => {
+    // 120 (actions) + 16 (row padding) + 4*4 (tab gaps) + 4*64 (min widths) = 408
+    const result = computeWorkspaceTabLayout({
+      viewportWidth: 408,
+      tabCount: 4,
+      metrics: officialMetrics,
+      compact: false,
+    });
+
+    expect(result.closeButtonPolicy).toBe("all");
+    expect(result.requiresHorizontalScrollFallback).toBe(false);
+  });
+
+  it("switches to horizontal scrolling once minimums no longer fit", () => {
+    const result = computeWorkspaceTabLayout({
+      viewportWidth: 407,
+      tabCount: 4,
+      metrics: officialMetrics,
+      compact: false,
+    });
+
+    expect(result.closeButtonPolicy).toBe("all");
+    expect(result.requiresHorizontalScrollFallback).toBe(true);
+  });
+
+  it("uses horizontal scrolling and no inline close on compact layouts", () => {
+    const result = computeWorkspaceTabLayout({
+      viewportWidth: 600,
+      tabCount: 3,
+      metrics: officialMetrics,
+      compact: true,
+    });
+
+    expect(result.closeButtonPolicy).toBe("none");
+    expect(result.requiresHorizontalScrollFallback).toBe(true);
+  });
+
+  it("does not scroll when there are no tabs", () => {
+    const result = computeWorkspaceTabLayout({
+      viewportWidth: 1200,
+      tabCount: 0,
+      metrics: officialMetrics,
+      compact: false,
+    });
+
+    expect(result.closeButtonPolicy).toBe("all");
+    expect(result.requiresHorizontalScrollFallback).toBe(false);
+  });
+
   it("keeps each tab at its natural content width when space is available", () => {
     const result = computeWorkspaceTabLayout({
       viewportWidth: 1200,

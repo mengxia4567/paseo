@@ -27,7 +27,11 @@ export type WorkspaceTabDragItemData = WorkspaceTabDragData | WorkspaceTabGroupD
 
 export function isWorkspaceTabDragData(value: unknown): value is WorkspaceTabDragData {
   return (
-    typeof value === "object" && value !== null && Reflect.get(value, "kind") === "workspace-tab"
+    typeof value === "object" &&
+    value !== null &&
+    Reflect.get(value, "kind") === "workspace-tab" &&
+    typeof Reflect.get(value, "paneId") === "string" &&
+    typeof Reflect.get(value, "tabId") === "string"
   );
 }
 
@@ -35,7 +39,9 @@ export function isWorkspaceTabGroupDragData(value: unknown): value is WorkspaceT
   return (
     typeof value === "object" &&
     value !== null &&
-    Reflect.get(value, "kind") === "workspace-tab-group"
+    Reflect.get(value, "kind") === "workspace-tab-group" &&
+    typeof Reflect.get(value, "paneId") === "string" &&
+    typeof Reflect.get(value, "groupId") === "string"
   );
 }
 

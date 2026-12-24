@@ -8,7 +8,8 @@ import {
 import type { WorkspaceTabWidthPreference } from "@/workspace-tabs/tab-widths";
 
 interface UseWorkspaceTabLayoutInput {
-  tabLabelWidths: number[];
+  tabCount?: number;
+  tabLabelWidths?: number[];
   tabMinWidths?: number[];
   tabWidthPreferences?: readonly (WorkspaceTabWidthPreference | undefined)[];
   tabWidthPreviews?: readonly (number | undefined)[];
@@ -34,6 +35,7 @@ export function useWorkspaceTabLayout(
     () =>
       computeWorkspaceTabLayout({
         viewportWidth: resolvedViewportWidth,
+        tabCount: input.tabCount,
         tabLabelWidths: input.tabLabelWidths,
         tabMinWidths: input.tabMinWidths,
         tabWidthPreferences: input.tabWidthPreferences,
@@ -44,6 +46,7 @@ export function useWorkspaceTabLayout(
     [
       input.compact,
       input.metrics,
+      input.tabCount,
       input.tabLabelWidths,
       input.tabMinWidths,
       input.tabWidthPreferences,

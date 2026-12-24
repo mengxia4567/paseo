@@ -16,16 +16,18 @@ export interface WorkspaceTabLayoutMetrics {
   rowPaddingHorizontal: number;
   tabGap: number;
   minTabWidth: number;
-  maxTabWidth: number;
-  tabIconWidth: number;
-  tabContentGap: number;
-  tabHorizontalPadding: number;
-  closeButtonWidth: number;
+  maxTabWidth?: number;
+  tabIconWidth?: number;
+  tabContentGap?: number;
+  tabHorizontalPadding?: number;
+  closeButtonWidth?: number;
 }
 
 export interface WorkspaceTabLayoutInput {
   viewportWidth: number;
-  tabLabelWidths: number[];
+  /** Official Flexbox path uses the tab count. Personal measured widths take precedence when set. */
+  tabCount?: number;
+  tabLabelWidths?: number[];
   tabMinWidths?: number[];
   /** Device-local per-tab width choices. Missing entries keep the automatic width. */
   tabWidthPreferences?: readonly (WorkspaceTabWidthPreference | undefined)[];
@@ -78,10 +80,10 @@ export function computeWorkspaceTabChromeWidth(
   >,
 ): number {
   return (
-    metrics.tabIconWidth +
-    metrics.tabContentGap +
-    metrics.tabHorizontalPadding * 2 +
-    metrics.closeButtonWidth
+    (metrics.tabIconWidth ?? 0) +
+    (metrics.tabContentGap ?? 0) +
+    (metrics.tabHorizontalPadding ?? 0) * 2 +
+    (metrics.closeButtonWidth ?? 0)
   );
 }
 
@@ -89,7 +91,11 @@ export function computeWorkspaceTabMinimumWidth(
   tabMinWidth: number | undefined,
   metrics: Pick<WorkspaceTabLayoutMetrics, "minTabWidth" | "maxTabWidth">,
 ): number {
-  return clamp(tabMinWidth ?? metrics.minTabWidth, metrics.minTabWidth, metrics.maxTabWidth);
+  return clamp(
+    tabMinWidth ?? metrics.minTabWidth,
+    metrics.minTabWidth,
+    metrics.maxTabWidth ?? metrics.minTabWidth,
+  );
 }
 
 /** Unclamped title width: `max(minimumWidth, tabChromeWidth + tabLabelWidth)`. */
@@ -101,10 +107,56 @@ export function computeWorkspaceTabFullWidth(
   return Math.max(minimumWidth, tabChromeWidth + tabLabelWidth);
 }
 
+function computeOfficialWorkspaceTabLayout(
+  input: WorkspaceTabLayoutInput,
+  tabCount: number,
+): WorkspaceTabLayoutResult {
+  const closeButtonPolicy: WorkspaceTabCloseButtonPolicy = input.compact ? "none" : "all";
+  if (tabCount === 0) {
+    return {
+      items: [],
+      closeButtonPolicy,
+      requiresHorizontalScrollFallback: false,
+    };
+  }
+
+  // Compact layouts keep tabs at their natural width inside the horizontal scroll view so touch
+  // labels are never squeezed.
+  if (input.compact) {
+    return {
+      items: [],
+      closeButtonPolicy,
+      requiresHorizontalScrollFallback: true,
+    };
+  }
+
+  const availableWidth = Math.max(
+    0,
+    input.viewportWidth - input.metrics.rowHorizontalInset * 2 - input.metrics.actionsReservedWidth,
+  );
+  // Every tab slot carries tabGap/2 horizontal margin on each side.
+  const rowOverhead = input.metrics.rowPaddingHorizontal * 2 + tabCount * input.metrics.tabGap;
+  const availableTabsWidth = Math.max(0, availableWidth - rowOverhead);
+  const minimumTotalWidth = input.metrics.minTabWidth * tabCount;
+
+  // Pointer layouts let Flexbox/Yoga shrink chips down to the clickable minimum and switch to
+  // horizontal scrolling once even the minimums do not fit.
+  return {
+    items: [],
+    closeButtonPolicy,
+    requiresHorizontalScrollFallback: availableTabsWidth < minimumTotalWidth,
+  };
+}
+
 export function computeWorkspaceTabLayout(
   input: WorkspaceTabLayoutInput,
 ): WorkspaceTabLayoutResult {
-  const tabCount = input.tabLabelWidths.length;
+  if (!input.tabLabelWidths) {
+    return computeOfficialWorkspaceTabLayout(input, input.tabCount ?? 0);
+  }
+
+  const tabLabelWidths = input.tabLabelWidths;
+  const tabCount = tabLabelWidths.length;
   const closeButtonPolicy: WorkspaceTabCloseButtonPolicy = input.compact ? "none" : "all";
   if (tabCount === 0) {
     return {
@@ -122,16 +174,17 @@ export function computeWorkspaceTabLayout(
     input.metrics.rowPaddingHorizontal * 2 + Math.max(tabCount - 1, 0) * input.metrics.tabGap;
   const availableTabsWidth = Math.max(0, availableWidth - rowOverhead);
   const tabChromeWidth = computeWorkspaceTabChromeWidth(input.metrics);
-  const minimumWidths = input.tabLabelWidths.map((_, index) =>
+  const maxTabWidth = input.metrics.maxTabWidth ?? Number.POSITIVE_INFINITY;
+  const minimumWidths = tabLabelWidths.map((_, index) =>
     computeWorkspaceTabMinimumWidth(input.tabMinWidths?.[index], input.metrics),
   );
-  const naturalWidths = input.tabLabelWidths.map((labelWidth, index) =>
-    clamp(tabChromeWidth + labelWidth, minimumWidths[index]!, input.metrics.maxTabWidth),
+  const naturalWidths = tabLabelWidths.map((labelWidth, index) =>
+    clamp(tabChromeWidth + labelWidth, minimumWidths[index]!, maxTabWidth),
   );
-  const fullWidths = input.tabLabelWidths.map((labelWidth, index) =>
+  const fullWidths = tabLabelWidths.map((labelWidth, index) =>
     computeWorkspaceTabFullWidth(labelWidth, minimumWidths[index]!, tabChromeWidth),
   );
-  const resolvedMaxWidths = input.tabLabelWidths.map((_, index) => {
+  const resolvedMaxWidths = tabLabelWidths.map((_, index) => {
     if (typeof input.tabWidthPreviews?.[index] === "number") return fullWidths[index]!;
     const preference = input.tabWidthPreferences?.[index];
     if (preference === "full") return fullWidths[index]!;
@@ -141,9 +194,9 @@ export function computeWorkspaceTabLayout(
         Math.min(fullWidths[index]!, WORKSPACE_TAB_WIDTH_MANUAL_MAX),
       );
     }
-    return input.metrics.maxTabWidth;
+    return maxTabWidth;
   });
-  const fixedWidths = input.tabLabelWidths.map((_, index) => {
+  const fixedWidths = tabLabelWidths.map((_, index) => {
     const preview = input.tabWidthPreviews?.[index];
     if (typeof preview === "number") {
       return clamp(preview, minimumWidths[index]!, fullWidths[index]!);

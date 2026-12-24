@@ -10,8 +10,12 @@ import {
   personalBuiltinPlugins,
   resolveBuiltinPluginsRoot,
 } from "../packages/server/dist/server/server/plugins/builtin/index.js";
-import { compilePlugin } from "../packages/server/dist/server/server/plugins/compiler.js";
+import {
+  compileDirectoryPlugin,
+  compilePlugin,
+} from "../packages/server/dist/server/server/plugins/compiler.js";
 import { readPluginManifest } from "../packages/server/dist/server/server/plugins/manifest.js";
+import { readPluginProviderIcon } from "../packages/server/dist/server/server/plugins/provider-icon.js";
 import { PluginRuntime } from "../packages/server/dist/server/server/plugins/runtime.js";
 import { stageBuiltinPlugins } from "../packages/server/scripts/copy-builtin-plugins.mjs";
 
@@ -26,14 +30,20 @@ async function findEntry(directory, names) {
   return null;
 }
 
-test("built output compiles and starts every listed built-in", async () => {
+test("built output starts every listed built-in from its prebuilt bundles", async () => {
   assert.equal(resolveBuiltinPluginsRoot(), packagedRoot);
   const { version } = JSON.parse(
     await readFile(path.join(repoRoot, "packages/server/package.json"), "utf8"),
   );
   const settingsDirectory = await mkdtemp(path.join(os.tmpdir(), "builtin-dist-settings-"));
-  const runtime = new PluginRuntime(pino({ level: "silent" }), version, { settingsDirectory });
+  const dataDirectory = await mkdtemp(path.join(os.tmpdir(), "builtin-dist-data-"));
+  const runtime = new PluginRuntime(pino({ level: "silent" }), version, {
+    settingsDirectory,
+    dataDirectory,
+    compileBuiltinSource: (directory) => assert.fail(`${directory} was compiled at startup`),
+  });
   runtime.bindPaseoSessionHost({
+    describeHost: () => ({ id: "builtin-dist-test", label: "builtin-dist-test" }),
     async attachPluginSocket(_pluginId, socket) {
       const closed = new Promise((resolve) => socket.once("close", resolve));
       socket.on("message", (data) => {
@@ -62,13 +72,15 @@ test("built output compiles and starts every listed built-in", async () => {
   try {
     for (const id of builtinPlugins) {
       const directory = path.join(packagedRoot, id);
-      assert.equal((await readPluginManifest(directory)).id, id);
-      const bundles = await compilePlugin({
-        server: await findEntry(directory, ["index.server.ts", "index.server.tsx"]),
-        client: await findEntry(directory, ["index.client.ts", "index.client.tsx"]),
-      });
-      assert.ok(bundles.serverBundle, `${id} must compile a server bundle`);
+      const prebuilt = JSON.parse(
+        await readFile(path.join(directory, "paseo-plugin.bundles.json"), "utf8"),
+      );
+      const { serverBundle, clientBundle } = await compileDirectoryPlugin(directory, version, id);
+      assert.deepEqual(prebuilt, { serverBundle, clientBundle }, `${id} prebuilt bundles differ`);
       await runtime.startBuiltinPlugin({ id, directory });
+      for (const { iconPath } of runtime.getProviderRegistrations(id)) {
+        if (iconPath) await readPluginProviderIcon(directory, iconPath);
+      }
       assert.ok(runtime.catalog().some((plugin) => plugin.id === id));
       if (id.endsWith("-usage-source")) {
         const sourceId = id.slice(0, -"-usage-source".length);
@@ -81,6 +93,7 @@ test("built output compiles and starts every listed built-in", async () => {
   } finally {
     await runtime.stopAll();
     await rm(settingsDirectory, { recursive: true, force: true });
+    await rm(dataDirectory, { recursive: true, force: true });
   }
 });
 
