@@ -29,7 +29,7 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import invariant from "tiny-invariant";
 import { shallow, useShallow } from "zustand/shallow";
 import { useStoreWithEqualityFn } from "zustand/traditional";
-import { DevWorkflowRail } from "@/agent-stream/dev-workflow-rail";
+import { DevWorkflowRail, useDevWorkflow } from "@/agent-stream/dev-workflow-rail";
 import { useAgentStreamTail } from "@/agent-stream/use-agent-stream-tail";
 import {
   AgentStreamView,
@@ -2106,15 +2106,27 @@ function AgentComposer({
   inputMode,
   placeholder,
 }: AgentComposerProps & AgentComposerSurfaceProps) {
+  const { t } = useTranslation();
+  const workflow = useDevWorkflow(serverId, agentId);
   const isRewinding = useIsRewinding(serverId, agentId);
   const isCompactFormFactor = useIsCompactFormFactor();
   const { onLayout: onInputAreaLayout, isBelow: isCompactComposerLayout } = useContainerWidthBelow(
     COMPACT_CONTENT_WIDTH,
     { initialIsBelow: isCompactFormFactor },
   );
+  let workflowPlaceholder = placeholder;
+  if (placeholder === undefined && workflow) {
+    if (workflow.stage === "deploy") {
+      workflowPlaceholder = t("agentStream.workflow.deployPlaceholder");
+    } else if (workflow.pendingPlan) {
+      workflowPlaceholder = t("agentStream.workflow.planApprovalPlaceholder");
+    } else if (workflow.needsYou) {
+      workflowPlaceholder = t("agentStream.workflow.confirmPlaceholder");
+    }
+  }
   return (
     <View style={animatedStaticStyles.inputAreaWrapper} onLayout={onInputAreaLayout}>
-      <DevWorkflowRail serverId={serverId} agentId={agentId} />
+      <DevWorkflowRail serverId={serverId} agentId={agentId} workflow={workflow} />
       <Composer
         agentId={agentId}
         serverId={serverId}
@@ -2142,7 +2154,7 @@ function AgentComposer({
         onMessageSent={onMessageSent}
         onClientSlashCommand={onClientSlashCommand}
         inputMode={inputMode}
-        placeholder={placeholder}
+        placeholder={workflowPlaceholder}
         isCompactLayout={isCompactComposerLayout}
       />
     </View>

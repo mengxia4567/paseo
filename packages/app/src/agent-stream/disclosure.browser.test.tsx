@@ -142,6 +142,22 @@ describe("timeline disclosures hold their row", () => {
     act(() => header().click());
     expect(isExpanded()).toBe(true);
   });
+
+  it("starts a pinned plan collapsed when requested", () => {
+    act(() =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <PlanCard title="Plan" text="Step one" defaultExpanded={false} />
+        </QueryClientProvider>,
+      ),
+    );
+    const header = () => view().getByRole("button", { name: "Plan" });
+    const isExpanded = () => header().getAttribute("aria-expanded") === "true";
+
+    expect(isExpanded()).toBe(false);
+    act(() => header().click());
+    expect(isExpanded()).toBe(true);
+  });
 });
 
 function ignoreToggle() {}
