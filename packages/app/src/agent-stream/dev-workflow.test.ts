@@ -7,6 +7,7 @@ import {
   mergePartialWorkflow,
   parseDevWorkflowStage,
   readDevWorkflow,
+  withLivePlanApproval,
   workflowNeedsYou,
 } from "./dev-workflow";
 
@@ -111,6 +112,8 @@ describe("dev workflow markers", () => {
         plan: "## 计划\n先改配置，再补预览。\n\n## 验收\n网页和手机。",
       },
       cursor: null,
+      taskStartCursor: null,
+      taskStartId: "a1",
     });
   });
 
@@ -168,6 +171,47 @@ describe("dev workflow markers", () => {
       proposalPlan: null,
       pendingPlan: false,
       needsYou: false,
+    });
+  });
+
+  it("does not show a prior approval or a normal running plan tool as pending", () => {
+    const newTask = readDevWorkflow([
+      assistant("阶段：方案规划\n\n## 计划\n旧正式计划。"),
+      planToolCall("旧审批提案", { status: "running" }),
+      assistant("阶段：整理需求\n新任务。"),
+    ]);
+    expect(newTask).toMatchObject({
+      stage: "requirements",
+      plan: null,
+      proposalPlan: null,
+      pendingPlan: false,
+      needsYou: true,
+    });
+
+    const normalRunningPlan = readDevWorkflow([
+      assistant("阶段：方案规划\n\n## 计划\n正式计划。"),
+      planToolCall("普通计划工具执行中", { name: "plan", status: "running" }),
+    ]);
+    expect(normalRunningPlan).toMatchObject({
+      plan: "正式计划。",
+      proposalPlan: null,
+      pendingPlan: false,
+      needsYou: true,
+    });
+  });
+
+  it("refreshes only the transient approval hint from current inputs", () => {
+    const base = readDevWorkflow([assistant("阶段：方案规划\n\n## 计划\n正式计划。")])!;
+    expect(withLivePlanApproval(base, [], [pendingPlan("新审批提案")])).toMatchObject({
+      plan: "正式计划。",
+      proposalPlan: "新审批提案",
+      pendingPlan: true,
+      needsYou: true,
+    });
+    expect(withLivePlanApproval(base, [], [])).toMatchObject({
+      plan: "正式计划。",
+      proposalPlan: null,
+      pendingPlan: false,
     });
   });
 
@@ -264,12 +308,19 @@ describe("dev workflow markers", () => {
 
   it("discards the previous task when a partial tail contains the new requirements marker", () => {
     const remembered = readDevWorkflow([
-      assistant("阶段：方案规划\n\n## 计划\n旧计划。", "a1"),
-      assistant("阶段：评审\n旧评审。", "a2"),
+      assistant("阶段：整理需求\n旧范围。", { id: "old-req", cursor: { seq: 1 } }),
+      assistant("阶段：方案规划\n\n## 计划\n旧计划。", {
+        id: "old-plan",
+        cursor: { seq: 2 },
+      }),
+      assistant("阶段：评审\n旧评审。", { id: "old-review", cursor: { seq: 3 } }),
     ])!;
     const live = readDevWorkflow([
-      assistant("阶段：整理需求\n新范围。", "a3"),
-      assistant("阶段：方案规划\n\n## 计划\n新计划。", "a4"),
+      assistant("阶段：整理需求\n新范围。", { id: "new-req", cursor: { seq: 10 } }),
+      assistant("阶段：方案规划\n\n## 计划\n新计划。", {
+        id: "new-plan",
+        cursor: { seq: 11 },
+      }),
     ])!;
     expect(mergePartialWorkflow(remembered, live)).toEqual(live);
     expect(mergePartialWorkflow(remembered, live)).toMatchObject({
@@ -279,6 +330,30 @@ describe("dev workflow markers", () => {
       notes: {
         requirements: "新范围。",
         plan: "## 计划\n新计划。",
+      },
+    });
+  });
+
+  it("keeps the remembered formal plan when a partial tail repeats the same task start", () => {
+    const remembered = readDevWorkflow([
+      assistant("阶段：整理需求\n先写范围。", { id: "req", cursor: { seq: 1 } }),
+      assistant("阶段：方案规划\n\n## 计划\n正式计划。", {
+        id: "plan",
+        cursor: { seq: 2 },
+      }),
+      assistant("阶段：评审\n请确认。", { id: "review", cursor: { seq: 3 } }),
+    ])!;
+    const live = readDevWorkflow([
+      assistant("阶段：整理需求\n先写范围。", { id: "req", cursor: { seq: 1 } }),
+      assistant("阶段：评审\n请确认。", { id: "review", cursor: { seq: 3 } }),
+    ])!;
+    expect(mergePartialWorkflow(remembered, live)).toMatchObject({
+      stage: "review",
+      plan: "正式计划。",
+      taskStartId: "req",
+      notes: {
+        plan: "## 计划\n正式计划。",
+        review: "请确认。",
       },
     });
   });

@@ -37,6 +37,8 @@ const reviewWorkflow: DevWorkflowState = {
   seen: ["requirements", "plan", "dispatch", "review"],
   notes: { review: "看清单。" },
   cursor: { epoch: "epoch-1", seq: 12 },
+  taskStartCursor: { epoch: "epoch-1", seq: 2 },
+  taskStartId: "req-1",
 };
 
 describe("workflow memory", () => {
@@ -109,6 +111,8 @@ describe("workflow memory", () => {
       seen: ["requirements", "plan"],
       notes: reviewWorkflow.notes,
       cursor: { epoch: "epoch-1", seq: 20 },
+      taskStartCursor: reviewWorkflow.taskStartCursor,
+      taskStartId: reviewWorkflow.taskStartId,
     });
   });
 
@@ -135,6 +139,8 @@ describe("workflow memory", () => {
       seen: ["plan"],
       notes: { plan: "有效记录" },
       cursor: null,
+      taskStartCursor: null,
+      taskStartId: null,
     });
     await forgetWorkflow("server", "agent");
     await expect(readRememberedWorkflow("server", "agent")).resolves.toBeNull();

@@ -24,6 +24,7 @@ const runtime = vi.hoisted(() => ({
   },
   epoch: "epoch-1" as string | null,
   rewind: undefined as { epoch: string; seq: number } | undefined,
+  pendingPlan: null as string | null,
 }));
 
 vi.mock("@react-native-async-storage/async-storage", () => ({
@@ -49,7 +50,24 @@ vi.mock("@/stores/session-store", async (importOriginal) => {
       server: {
         agentStreamTail: new Map([["agent", runtime.tail ?? []]]),
         agentStreamHead: new Map([["agent", runtime.head ?? []]]),
-        pendingPermissions: new Map(),
+        pendingPermissions: runtime.pendingPlan
+          ? new Map([
+              [
+                "p1",
+                {
+                  key: "p1",
+                  agentId: "agent",
+                  request: {
+                    id: "p1",
+                    provider: "codex",
+                    name: "plan",
+                    kind: "plan",
+                    metadata: { planText: runtime.pendingPlan },
+                  },
+                },
+              ],
+            ])
+          : new Map(),
         agentTimelineLatestRewind: runtime.rewind
           ? new Map([["agent", runtime.rewind]])
           : new Map(),
@@ -140,6 +158,8 @@ const reviewBase: DevWorkflowState = {
   seen: ["requirements", "plan", "dispatch", "review"],
   notes: { review: "看清单。" },
   cursor: { epoch: "epoch-1", seq: 10 },
+  taskStartCursor: { epoch: "epoch-1", seq: 1 },
+  taskStartId: "req",
 };
 
 const deployWorkflow: DevWorkflowState = {
@@ -152,6 +172,8 @@ const deployWorkflow: DevWorkflowState = {
   seen: ["requirements", "plan", "mockup", "dispatch", "review", "accept", "deploy"],
   notes: {},
   cursor: { epoch: "epoch-1", seq: 20 },
+  taskStartCursor: { epoch: "epoch-1", seq: 1 },
+  taskStartId: "req",
 };
 
 const pendingPlanWorkflow: DevWorkflowState = {
@@ -164,6 +186,8 @@ const pendingPlanWorkflow: DevWorkflowState = {
   seen: ["requirements", "plan"],
   notes: {},
   cursor: { epoch: "epoch-1", seq: 20 },
+  taskStartCursor: { epoch: "epoch-1", seq: 1 },
+  taskStartId: "req",
 };
 
 let root: Root;
@@ -179,6 +203,7 @@ function resetRuntime() {
   runtime.timeline = { status: "synced", older: "none", newer: "none" };
   runtime.epoch = "epoch-1";
   runtime.rewind = undefined;
+  runtime.pendingPlan = null;
   storage.clear();
   localStorage.clear();
   latest = null;
@@ -326,6 +351,43 @@ describe("development workflow rail", () => {
     renderHookProbe();
     await waitFor(50);
     expect(latest).toBeNull();
+  });
+
+  it("refreshes approval hints while an old history page is displayed", async () => {
+    runtime.tail = [
+      assistant("阶段：方案规划\n\n## 计划\n正式计划。", 10),
+      planToolCall("待审批提案", { status: "running", seq: 11 }),
+    ];
+    renderHookProbe();
+    await waitFor(40);
+    expect(latest).toMatchObject({
+      pendingPlan: true,
+      proposalPlan: "待审批提案",
+      needsYou: true,
+    });
+    await waitFor(320);
+
+    runtime.timeline = { status: "synced", older: "available", newer: "available" };
+    runtime.tail = [];
+    runtime.head = undefined;
+    runtime.pendingPlan = null;
+    renderHookProbe();
+    await waitFor(40);
+    expect(latest).toMatchObject({
+      plan: "正式计划。",
+      pendingPlan: false,
+      proposalPlan: null,
+      needsYou: true,
+    });
+
+    runtime.pendingPlan = "远端待审批提案";
+    renderHookProbe();
+    await waitFor(40);
+    expect(latest).toMatchObject({
+      pendingPlan: true,
+      proposalPlan: "远端待审批提案",
+      needsYou: true,
+    });
   });
 
   it("shows the pending-plan cue instead of chat confirmation when both apply", async () => {

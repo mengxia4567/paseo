@@ -23,6 +23,8 @@ interface StoredWorkflow {
   seen?: DevWorkflowStage[];
   notes: Partial<Record<DevWorkflowStage, string>>;
   cursor?: DevWorkflowCursor | null;
+  taskStartCursor?: DevWorkflowCursor | null;
+  taskStartId?: string | null;
   epoch?: string | null;
   rewindKey?: string | null;
 }
@@ -116,6 +118,8 @@ export async function readRememberedWorkflow(
     seen: readSeen(stored, notes),
     notes,
     cursor: readCursor(stored.cursor),
+    taskStartCursor: readCursor(stored.taskStartCursor),
+    taskStartId: typeof stored.taskStartId === "string" ? stored.taskStartId : null,
   };
 }
 
@@ -133,6 +137,8 @@ export async function rememberWorkflow(
     seen: [...workflow.seen],
     notes: workflow.notes,
     cursor: workflow.cursor,
+    taskStartCursor: workflow.taskStartCursor,
+    taskStartId: workflow.taskStartId,
     epoch: history.epoch ?? null,
     rewindKey: history.rewindKey ?? null,
   };

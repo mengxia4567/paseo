@@ -32,6 +32,9 @@ export interface DevWorkflowState {
   notes: Partial<Record<DevWorkflowStage, string>>;
   /** Latest relevant timeline event folded into this state. */
   cursor: DevWorkflowCursor | null;
+  /** Source position of the requirements marker that opened the current task. */
+  taskStartCursor: DevWorkflowCursor | null;
+  taskStartId: string | null;
 }
 
 const STAGE_ALIASES: Record<string, DevWorkflowStage> = {
@@ -93,6 +96,7 @@ interface PlanToolCallInfo {
 }
 
 interface ParsedWorkflowItem {
+  id: string | null;
   cursor: DevWorkflowCursor | null;
   user: boolean;
   stage: DevWorkflowStage | null;
@@ -110,6 +114,8 @@ interface WorkflowAccumulator {
   seen: Set<DevWorkflowStage>;
   notes: Partial<Record<DevWorkflowStage, string>>;
   cursor: DevWorkflowCursor | null;
+  taskStartCursor: DevWorkflowCursor | null;
+  taskStartId: string | null;
 }
 
 export function workflowNeedsYou(stage: DevWorkflowStage, pendingPlan = false): boolean {
@@ -302,6 +308,7 @@ function parseWorkflowItem(item: StreamItem): ParsedWorkflowItem | null {
   const cursor = cursorOf(item);
   if (item.kind === "user_message") {
     return {
+      id: null,
       cursor,
       user: true,
       stage: null,
@@ -315,6 +322,7 @@ function parseWorkflowItem(item: StreamItem): ParsedWorkflowItem | null {
     const planHeading = extractPinnedPlan(item.text);
     if (!marker && !planHeading) return null;
     return {
+      id: item.id,
       cursor,
       user: false,
       stage: marker?.stage ?? null,
@@ -326,6 +334,7 @@ function parseWorkflowItem(item: StreamItem): ParsedWorkflowItem | null {
   const planTool = readPlanToolCall(item);
   if (!planTool) return null;
   return {
+    id: null,
     cursor,
     user: false,
     stage: null,
@@ -346,6 +355,8 @@ function createAccumulator(base?: DevWorkflowState | null): WorkflowAccumulator 
       seen: new Set(),
       notes: {},
       cursor: null,
+      taskStartCursor: null,
+      taskStartId: null,
     };
   }
   return {
@@ -357,6 +368,8 @@ function createAccumulator(base?: DevWorkflowState | null): WorkflowAccumulator 
     seen: new Set(base.seen),
     notes: { ...base.notes },
     cursor: base.cursor,
+    taskStartCursor: base.taskStartCursor,
+    taskStartId: base.taskStartId,
   };
 }
 
@@ -411,7 +424,13 @@ function applyParsedItem(acc: WorkflowAccumulator, item: ParsedWorkflowItem): vo
   if (item.user) {
     acc.awaitingReply = false;
   }
-  if (item.stage) applyStageMarker(acc, item.stage, item.note);
+  if (item.stage) {
+    applyStageMarker(acc, item.stage, item.note);
+    if (item.stage === "requirements") {
+      acc.taskStartCursor = item.cursor;
+      acc.taskStartId = item.id;
+    }
+  }
   if (item.planHeading) applyPlanHeading(acc, item.planHeading);
   if (item.planTool) applyPlanToolCall(acc, item.planTool);
   advanceCursor(acc, item.cursor);
@@ -421,14 +440,20 @@ function visiblePendingPlan(items: readonly StreamItem[]): string | null {
   const byCallId = new Map<string, { order: number; pending: boolean; text: string }>();
   let nextOrder = 0;
   for (const item of items) {
+    if (item.kind === "assistant_message") {
+      const marker = findStageMarker(item.text);
+      if (marker && marker.stage !== "plan") {
+        byCallId.clear();
+        nextOrder = 0;
+        continue;
+      }
+    }
     const tool = readPlanToolCall(item);
-    if (!tool) continue;
-    if (tool.name !== "plan_approval" && tool.status !== "running") continue;
+    if (!tool || tool.name !== "plan_approval") continue;
     const existing = byCallId.get(tool.callId);
     const order = existing?.order ?? nextOrder++;
     const pending =
-      tool.status === "running" ||
-      (tool.name === "plan_approval" && tool.status === "completed" && tool.approved === null);
+      tool.status === "running" || (tool.status === "completed" && tool.approved === null);
     byCallId.set(tool.callId, { order, pending, text: tool.text });
   }
   let newest: { order: number; pending: boolean; text: string } | null = null;
@@ -448,6 +473,21 @@ function applyCurrentApprovalState(
   acc.pendingPlan = pendingText !== null;
 }
 
+/** Refresh only the transient approval hint while preserving the formal workflow state. */
+export function withLivePlanApproval(
+  workflow: DevWorkflowState | null,
+  items: readonly StreamItem[],
+  permissions: readonly PendingPermission[] = [],
+): DevWorkflowState | null {
+  if (!workflow) return null;
+  const pendingText = readPendingPlan(permissions) ?? visiblePendingPlan(items);
+  return {
+    ...workflow,
+    proposalPlan: pendingText,
+    pendingPlan: pendingText !== null,
+  };
+}
+
 function finalizeAccumulator(acc: WorkflowAccumulator): DevWorkflowState | null {
   if (!acc.stage) return null;
   return {
@@ -460,6 +500,8 @@ function finalizeAccumulator(acc: WorkflowAccumulator): DevWorkflowState | null 
     seen: seenList(acc.seen),
     notes: { ...acc.notes },
     cursor: acc.cursor,
+    taskStartCursor: acc.taskStartCursor,
+    taskStartId: acc.taskStartId,
   };
 }
 
@@ -505,7 +547,8 @@ export function mergePartialWorkflow(
   remembered: DevWorkflowState | null,
   live: DevWorkflowState,
 ): DevWorkflowState {
-  if (!remembered || live.seen.includes("requirements")) return live;
+  if (!remembered) return live;
+  if (isNewTask(live, remembered)) return live;
   const seen = new Set<DevWorkflowStage>([...remembered.seen, ...live.seen]);
   let skipped = skippedStages(seen);
   if (skipped.length === 0 && !seen.has("mockup") && remembered.skipped.includes("mockup")) {
@@ -521,5 +564,21 @@ export function mergePartialWorkflow(
     seen: seenList(seen),
     notes: { ...remembered.notes, ...live.notes },
     cursor: laterCursor(live.cursor, remembered.cursor),
+    taskStartCursor: live.taskStartCursor ?? remembered.taskStartCursor,
+    taskStartId: live.taskStartId ?? remembered.taskStartId,
   };
+}
+
+function isNewTask(live: DevWorkflowState, remembered: DevWorkflowState): boolean {
+  if (!live.seen.includes("requirements") && !live.taskStartCursor && !live.taskStartId) {
+    return false;
+  }
+  if (live.taskStartCursor && remembered.cursor) {
+    if (live.taskStartCursor.epoch !== remembered.cursor.epoch) return true;
+    return live.taskStartCursor.seq > remembered.cursor.seq;
+  }
+  if (live.taskStartId && remembered.taskStartId) {
+    return live.taskStartId !== remembered.taskStartId;
+  }
+  return live.stage === "requirements" && remembered.stage !== "requirements";
 }

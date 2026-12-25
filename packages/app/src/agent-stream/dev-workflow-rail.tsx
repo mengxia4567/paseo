@@ -25,6 +25,7 @@ import {
   applyDevWorkflowUpdates,
   mergePartialWorkflow,
   readDevWorkflow,
+  withLivePlanApproval,
   type DevWorkflowStage,
   type DevWorkflowState,
 } from "./dev-workflow";
@@ -142,6 +143,11 @@ function persistedSignature(
   ])}`;
 }
 
+function formalWorkflow(workflow: DevWorkflowState): DevWorkflowState {
+  if (!workflow.pendingPlan && workflow.proposalPlan === null) return workflow;
+  return { ...workflow, proposalPlan: null, pendingPlan: false };
+}
+
 function focusControl(node: View | null): void {
   if (!node) return;
   if (isWeb) {
@@ -249,7 +255,10 @@ export function useDevWorkflow(serverId: string, agentId: string): DevWorkflowSt
 
   const effective = useMemo(() => {
     if (!combinedItems) return restored ? remembered : null;
-    if (timeline.detached) return restored ? remembered : null;
+    if (timeline.detached) {
+      if (!restored || !remembered) return null;
+      return withLivePlanApproval(remembered, streamHead ?? [], permissions);
+    }
     if (liveSnapshot) {
       if (timeline.complete) return liveSnapshot;
       return restored ? mergePartialWorkflow(remembered, liveSnapshot) : liveSnapshot;
@@ -263,6 +272,7 @@ export function useDevWorkflow(serverId: string, agentId: string): DevWorkflowSt
     permissions,
     remembered,
     restored,
+    streamHead,
     timeline.complete,
     timeline.detached,
   ]);
@@ -308,7 +318,7 @@ export function useDevWorkflow(serverId: string, agentId: string): DevWorkflowSt
       if (persistTimerRef.current === timer) persistTimerRef.current = null;
       if (savedRef.current === signature) return;
       savedRef.current = signature;
-      setRememberedState({ key, workflow: effective });
+      setRememberedState({ key, workflow: formalWorkflow(effective) });
       void rememberWorkflow(serverId, agentId, effective, {
         epoch: timeline.epoch,
         rewindKey: timeline.rewindKey,
