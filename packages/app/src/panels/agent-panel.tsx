@@ -2116,9 +2116,7 @@ function AgentComposer({
   );
   let workflowPlaceholder = placeholder;
   if (placeholder === undefined && workflow) {
-    if (workflow.stage === "deploy") {
-      workflowPlaceholder = t("agentStream.workflow.deployPlaceholder");
-    } else if (workflow.pendingPlan) {
+    if (workflow.pendingPlan) {
       workflowPlaceholder = t("agentStream.workflow.planApprovalPlaceholder");
     } else if (workflow.needsYou) {
       workflowPlaceholder = t("agentStream.workflow.confirmPlaceholder");

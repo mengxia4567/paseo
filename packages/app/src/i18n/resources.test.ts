@@ -387,6 +387,7 @@ describe("translation resources", () => {
 
     expect(matchingKeys).toEqual(
       [
+        "agentStream.workflow.progress",
         "desktop.daemon.status.pid",
         "devices.auth.hub",
         "devices.kind.hub",

@@ -91,23 +91,19 @@ function workflowRailCopy(
   let badge = "";
   if (workflow.pendingPlan) {
     badge = t("agentStream.workflow.planApprovalShort");
-  } else if (workflow.stage === "deploy") {
-    badge = t("agentStream.workflow.deployShort");
   } else if (workflow.needsYou) {
     badge = t("agentStream.workflow.waiting");
   }
   let detailHint: string | null = null;
   if (workflow.pendingPlan) {
     detailHint = t("agentStream.workflow.planApprovalHint");
-  } else if (workflow.stage === "deploy") {
-    detailHint = t("agentStream.workflow.deployHint");
   } else if (workflow.needsYou) {
     detailHint = t("agentStream.workflow.needsYou");
   }
   return {
     badge,
     detailHint,
-    accented: workflow.pendingPlan || workflow.needsYou || workflow.stage === "deploy",
+    accented: workflow.pendingPlan || workflow.needsYou,
     expandLabel: [progress, currentLabel, badge, t("agentStream.workflow.expand")]
       .filter(Boolean)
       .join(" · "),
