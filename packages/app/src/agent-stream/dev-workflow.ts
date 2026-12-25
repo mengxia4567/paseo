@@ -475,6 +475,26 @@ function isOlderApprovalCopy(
   return candidate.seq < current.seq;
 }
 
+type ApprovalBoundary = { epoch: string; anchorSeq: number } | "unknown";
+
+function blockedByApprovalBoundary(
+  existing: ApprovalRecord | undefined,
+  cursor: DevWorkflowCursor | null,
+  boundary: ApprovalBoundary | undefined,
+): boolean {
+  if (!existing || existing.active || boundary === undefined) return false;
+  if (boundary === "unknown" || !cursor || cursor.epoch !== boundary.epoch) return true;
+  return cursor.anchorSeq <= boundary.anchorSeq;
+}
+
+function isSettledSameApproval(
+  existing: ApprovalRecord | undefined,
+  cursor: DevWorkflowCursor | null,
+): boolean {
+  if (!existing || existing.pending || !existing.cursor || !cursor) return false;
+  return existing.cursor.epoch === cursor.epoch && existing.cursor.anchorSeq === cursor.anchorSeq;
+}
+
 interface ApprovalRecord {
   order: number;
   pending: boolean;
@@ -516,12 +536,18 @@ function updateApprovalRecord(
 
 function scanPlanApprovals(items: readonly StreamItem[]): PlanApprovalScan {
   const records = new Map<string, ApprovalRecord>();
+  const boundaries = new Map<string, ApprovalBoundary>();
   const blocked = new Set<string>();
   let nextOrder = 0;
   for (const item of items) {
     if (item.kind === "assistant_message") {
       const marker = findStageMarker(item.text);
       if (marker && marker.stage !== "plan") {
+        const boundary = cursorOf(item);
+        const barrier: ApprovalBoundary = boundary
+          ? { epoch: boundary.epoch, anchorSeq: boundary.anchorSeq }
+          : "unknown";
+        for (const callId of records.keys()) boundaries.set(callId, barrier);
         blockActiveApprovals(records, blocked);
         nextOrder = 0;
         continue;
@@ -529,7 +555,11 @@ function scanPlanApprovals(items: readonly StreamItem[]): PlanApprovalScan {
     }
     const tool = readPlanToolCall(item);
     if (!tool || tool.name !== "plan_approval") continue;
-    nextOrder = updateApprovalRecord(records, blocked, tool, cursorOf(item), nextOrder);
+    const cursor = cursorOf(item);
+    const existing = records.get(tool.callId);
+    if (blockedByApprovalBoundary(existing, cursor, boundaries.get(tool.callId))) continue;
+    if (isSettledSameApproval(existing, cursor)) continue;
+    nextOrder = updateApprovalRecord(records, blocked, tool, cursor, nextOrder);
   }
   let newest: { order: number; pending: boolean; text: string } | null = null;
   for (const state of records.values()) {

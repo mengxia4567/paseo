@@ -246,6 +246,52 @@ describe("dev workflow markers", () => {
     });
   });
 
+  it("does not reactivate an old approval replayed after a new task boundary", () => {
+    const prefix = [
+      assistant("阶段：方案规划\n\n## 计划\n旧计划。", {
+        id: "plan",
+        cursor: { seq: 1, anchorSeq: 1 },
+      }),
+      planToolCall("旧审批", { id: "p1", status: "running", cursor: { seq: 2, anchorSeq: 2 } }),
+      assistant("阶段：整理需求\n新任务。", { id: "req", cursor: { seq: 4, anchorSeq: 4 } }),
+    ];
+    const replay = readDevWorkflow(
+      [
+        ...prefix,
+        planToolCall("旧审批", { id: "p1", status: "running", cursor: { seq: 2, anchorSeq: 2 } }),
+      ],
+      [pendingPlan("旧审批")],
+    );
+    expect(replay).toMatchObject({
+      stage: "requirements",
+      plan: null,
+      proposalPlan: null,
+      pendingPlan: false,
+    });
+
+    const lateRevision = readDevWorkflow(
+      [
+        ...prefix,
+        planToolCall("旧审批", { id: "p1", status: "running", cursor: { seq: 5, anchorSeq: 2 } }),
+      ],
+      [pendingPlan("旧审批")],
+    );
+    expect(lateRevision).toMatchObject({
+      stage: "requirements",
+      proposalPlan: null,
+      pendingPlan: false,
+    });
+
+    const freshApproval = readDevWorkflow([
+      ...prefix,
+      planToolCall("新审批", { id: "p2", status: "running", cursor: { seq: 6, anchorSeq: 6 } }),
+    ]);
+    expect(freshApproval).toMatchObject({
+      proposalPlan: "新审批",
+      pendingPlan: true,
+    });
+  });
+
   it("parses English aliases, markdown wrappers, and inline punctuation", () => {
     expect(parseDevWorkflowStage("Stage: mockup\nSee the page.")).toBe("mockup");
     expect(parseDevWorkflowStage("Stage: Plan\nWait.")).toBe("plan");
