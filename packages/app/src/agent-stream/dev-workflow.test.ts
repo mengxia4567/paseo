@@ -59,16 +59,17 @@ function planToolCall(
   } = {},
 ): StreamItem {
   const cursor = timelineCursor(options.cursor);
+  const callId = options.id ?? "plan-call";
   return {
     kind: "tool_call",
-    id: options.id ?? "plan-tool",
+    id: callId,
     timestamp: new Date("2026-12-24T00:00:02Z"),
     ...(cursor ? { timelineCursor: cursor } : {}),
     payload: {
       source: "agent",
       data: {
         provider: "codex",
-        callId: "plan-call",
+        callId,
         name: options.name ?? "plan_approval",
         status: options.status ?? "completed",
         error: null,
@@ -175,11 +176,14 @@ describe("dev workflow markers", () => {
   });
 
   it("does not show a prior approval or a normal running plan tool as pending", () => {
-    const newTask = readDevWorkflow([
-      assistant("阶段：方案规划\n\n## 计划\n旧正式计划。"),
-      planToolCall("旧审批提案", { status: "running" }),
-      assistant("阶段：整理需求\n新任务。"),
-    ]);
+    const newTask = readDevWorkflow(
+      [
+        assistant("阶段：方案规划\n\n## 计划\n旧正式计划。"),
+        planToolCall("旧审批提案", { id: "p1", status: "running" }),
+        assistant("阶段：整理需求\n新任务。"),
+      ],
+      [pendingPlan("旧审批提案")],
+    );
     expect(newTask).toMatchObject({
       stage: "requirements",
       plan: null,
@@ -237,6 +241,7 @@ describe("dev workflow markers", () => {
     expect(
       extractPinnedPlan("## Plan\nKeep\n    # Indented code\nAlso keep\n# Review\nDrop."),
     ).toBe("Keep\n    # Indented code\nAlso keep");
+    expect(extractPinnedPlan("> ## Plan\n> 计划正文\n\n# Review\n顶层章节。")).toBe("> 计划正文");
   });
 
   it("ignores fenced examples, including fenced code inside blockquotes", () => {
@@ -356,6 +361,29 @@ describe("dev workflow markers", () => {
         review: "请确认。",
       },
     });
+  });
+
+  it("detects a new task when its requirements marker is backfilled after a newer reply", () => {
+    const remembered = readDevWorkflow([
+      assistant("阶段：整理需求\n旧范围。", { id: "old-req", cursor: { seq: 1 } }),
+      assistant("阶段：方案规划\n\n## 计划\n旧计划。", {
+        id: "old-plan",
+        cursor: { seq: 2 },
+      }),
+      assistant("阶段：评审\n旧评审。", { id: "old-review", cursor: { seq: 3 } }),
+    ])!;
+    const afterReply = applyDevWorkflowUpdates(remembered, [
+      user("新任务补充。", "new-user", { seq: 12 }),
+    ])!;
+    expect(afterReply.cursor).toEqual({ epoch: "epoch-1", seq: 12 });
+
+    const backfilled = readDevWorkflow([
+      assistant("阶段：整理需求\n新范围。", { id: "new-req", cursor: { seq: 10 } }),
+      user("新任务补充。", "new-user", { seq: 12 }),
+    ])!;
+    expect(mergePartialWorkflow(afterReply, backfilled)).toEqual(backfilled);
+    expect(mergePartialWorkflow(afterReply, backfilled).plan).toBeNull();
+    expect(mergePartialWorkflow(afterReply, backfilled).notes).not.toHaveProperty("review");
   });
 
   it("tracks relevant timeline cursors", () => {

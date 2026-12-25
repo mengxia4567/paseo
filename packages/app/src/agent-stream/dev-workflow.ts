@@ -212,6 +212,9 @@ export function extractPinnedPlan(text: string): string | null {
   const body: string[] = [];
   for (const entry of scanned) {
     if (entry.index <= heading.index) continue;
+    if (entry.unfenced && heading.quoteDepth > 0 && entry.quoteDepth < heading.quoteDepth) {
+      break;
+    }
     if (
       entry.unfenced &&
       entry.quoteDepth === heading.quoteDepth &&
@@ -225,16 +228,33 @@ export function extractPinnedPlan(text: string): string | null {
   return plan.length > 0 ? plan : null;
 }
 
-export function readPendingPlan(permissions: readonly PendingPermission[]): string | null {
+interface PendingPlanPermission {
+  requestId: string;
+  text: string;
+}
+
+function readPendingPlanPermissions(
+  permissions: readonly PendingPermission[],
+): PendingPlanPermission[] {
+  const pending: PendingPlanPermission[] = [];
   for (let index = permissions.length - 1; index >= 0; index -= 1) {
     const request = permissions[index]?.request;
     if (!request || request.kind !== "plan") continue;
     const fromMetadata = request.metadata?.planText;
-    if (typeof fromMetadata === "string" && fromMetadata.trim()) return fromMetadata.trim();
+    if (typeof fromMetadata === "string" && fromMetadata.trim()) {
+      pending.push({ requestId: request.id, text: fromMetadata.trim() });
+      continue;
+    }
     const fromInput = request.input?.plan;
-    if (typeof fromInput === "string" && fromInput.trim()) return fromInput.trim();
+    if (typeof fromInput === "string" && fromInput.trim()) {
+      pending.push({ requestId: request.id, text: fromInput.trim() });
+    }
   }
-  return null;
+  return pending;
+}
+
+export function readPendingPlan(permissions: readonly PendingPermission[]): string | null {
+  return readPendingPlanPermissions(permissions)[0]?.text ?? null;
 }
 
 function stripStageLine(text: string): string {
@@ -463,12 +483,50 @@ function visiblePendingPlan(items: readonly StreamItem[]): string | null {
   return newest?.pending && newest.text ? newest.text : null;
 }
 
+function blockedApprovalCallIds(items: readonly StreamItem[]): Set<string> {
+  const blocked = new Set<string>();
+  const pending = new Set<string>();
+  for (const item of items) {
+    if (item.kind === "assistant_message") {
+      const marker = findStageMarker(item.text);
+      if (marker && marker.stage !== "plan") {
+        for (const callId of pending) blocked.add(callId);
+        pending.clear();
+        continue;
+      }
+    }
+    const tool = readPlanToolCall(item);
+    if (!tool || tool.name !== "plan_approval") continue;
+    const isPending =
+      tool.status === "running" || (tool.status === "completed" && tool.approved === null);
+    if (isPending) {
+      pending.add(tool.callId);
+      blocked.delete(tool.callId);
+    } else {
+      pending.delete(tool.callId);
+      blocked.add(tool.callId);
+    }
+  }
+  return blocked;
+}
+
+function resolvePendingPlan(
+  items: readonly StreamItem[],
+  permissions: readonly PendingPermission[],
+): string | null {
+  const blocked = blockedApprovalCallIds(items);
+  for (const permission of readPendingPlanPermissions(permissions)) {
+    if (!blocked.has(permission.requestId)) return permission.text;
+  }
+  return visiblePendingPlan(items);
+}
+
 function applyCurrentApprovalState(
   acc: WorkflowAccumulator,
   items: readonly StreamItem[],
   permissions: readonly PendingPermission[],
 ): void {
-  const pendingText = readPendingPlan(permissions) ?? visiblePendingPlan(items);
+  const pendingText = resolvePendingPlan(items, permissions);
   acc.proposalPlan = pendingText;
   acc.pendingPlan = pendingText !== null;
 }
@@ -480,7 +538,7 @@ export function withLivePlanApproval(
   permissions: readonly PendingPermission[] = [],
 ): DevWorkflowState | null {
   if (!workflow) return null;
-  const pendingText = readPendingPlan(permissions) ?? visiblePendingPlan(items);
+  const pendingText = resolvePendingPlan(items, permissions);
   return {
     ...workflow,
     proposalPlan: pendingText,
@@ -573,12 +631,19 @@ function isNewTask(live: DevWorkflowState, remembered: DevWorkflowState): boolea
   if (!live.seen.includes("requirements") && !live.taskStartCursor && !live.taskStartId) {
     return false;
   }
-  if (live.taskStartCursor && remembered.cursor) {
-    if (live.taskStartCursor.epoch !== remembered.cursor.epoch) return true;
-    return live.taskStartCursor.seq > remembered.cursor.seq;
+  if (live.taskStartCursor && remembered.taskStartCursor) {
+    if (live.taskStartCursor.epoch !== remembered.taskStartCursor.epoch) return true;
+    if (live.taskStartCursor.seq !== remembered.taskStartCursor.seq) {
+      return live.taskStartCursor.seq > remembered.taskStartCursor.seq;
+    }
+    return false;
   }
   if (live.taskStartId && remembered.taskStartId) {
     return live.taskStartId !== remembered.taskStartId;
+  }
+  if (live.taskStartCursor && remembered.cursor) {
+    if (live.taskStartCursor.epoch !== remembered.cursor.epoch) return true;
+    return live.taskStartCursor.seq > remembered.cursor.seq;
   }
   return live.stage === "requirements" && remembered.stage !== "requirements";
 }
