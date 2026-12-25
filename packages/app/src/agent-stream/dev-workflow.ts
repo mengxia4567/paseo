@@ -8,7 +8,6 @@ export const DEV_WORKFLOW_STAGES = [
   "dispatch",
   "review",
   "accept",
-  "deploy",
 ] as const;
 
 export type DevWorkflowStage = (typeof DEV_WORKFLOW_STAGES)[number];
@@ -52,12 +51,6 @@ const STAGE_ALIASES: Record<string, DevWorkflowStage> = {
   验收: "accept",
   accept: "accept",
   acceptance: "accept",
-  部署验证: "deploy",
-  deploy: "deploy",
-  verify: "deploy",
-  推送构建: "deploy",
-  ship: "deploy",
-  release: "deploy",
 };
 
 const STAGE_LINE =

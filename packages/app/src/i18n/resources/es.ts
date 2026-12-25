@@ -573,12 +573,8 @@ export const es: TranslationResources = {
       needsYou: "Responde en el cuadro de abajo para confirmar, o añade tus notas.",
       planApprovalShort: "Revisar plan",
       planApprovalHint: "Plan pendiente: elige Implementar o Denegar en la tarjeta de arriba.",
-      deployHint:
-        "La verificación de despliegue solo es un aviso. Aquí no se publica, compila ni reinicia nada.",
-      deployShort: "Aviso",
       confirmPlaceholder: "Responde para confirmar o añade notas",
       planApprovalPlaceholder: "Añade notas si hace falta; aprueba desde la tarjeta del plan",
-      deployPlaceholder: "La verificación de despliegue solo es un aviso.",
       htmlTooLarge: "Esta vista previa HTML es demasiado grande para mostrarla.",
       skipped: "Omitido",
       skippedMockup: "Este cambio no toca la interfaz, así que se omitió la maqueta.",
@@ -592,7 +588,6 @@ export const es: TranslationResources = {
         dispatch: "Asignar",
         review: "Revisión",
         accept: "Aceptar",
-        deploy: "Verificar despliegue",
       },
       stagesShort: {
         requirements: "Req",
@@ -601,7 +596,6 @@ export const es: TranslationResources = {
         dispatch: "Trabajo",
         review: "Rev",
         accept: "Aceptar",
-        deploy: "Verif",
       },
     },
   },

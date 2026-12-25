@@ -570,12 +570,8 @@ export const ptBR: TranslationResources = {
       needsYou: "Responda na caixa abaixo para confirmar, ou acrescente suas notas.",
       planApprovalShort: "Revisar plano",
       planApprovalHint: "Plano aguardando aprovação: escolha Implementar ou Negar no cartão acima.",
-      deployHint:
-        "A verificação de implantação é só um lembrete. Nada é enviado, compilado ou reiniciado aqui.",
-      deployShort: "Lembrete",
       confirmPlaceholder: "Responda para confirmar ou acrescente notas",
       planApprovalPlaceholder: "Acrescente notas se precisar; aprove no cartão do plano acima",
-      deployPlaceholder: "A verificação de implantação é só um lembrete.",
       htmlTooLarge: "Esta prévia HTML é grande demais para ser exibida.",
       skipped: "Ignorado",
       skippedMockup: "Esta mudança não altera a interface, então o protótipo foi ignorado.",
@@ -589,7 +585,6 @@ export const ptBR: TranslationResources = {
         dispatch: "Distribuir",
         review: "Revisão",
         accept: "Aceite",
-        deploy: "Verificar implantação",
       },
       stagesShort: {
         requirements: "Req",
@@ -598,7 +593,6 @@ export const ptBR: TranslationResources = {
         dispatch: "Tarefa",
         review: "Rev",
         accept: "Aceite",
-        deploy: "Verif",
       },
     },
   },

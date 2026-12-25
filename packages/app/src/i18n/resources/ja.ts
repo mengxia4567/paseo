@@ -572,11 +572,8 @@ export const ja: TranslationResources = {
       planApprovalShort: "承認へ",
       planApprovalHint:
         "計画は承認待ちです。上の計画カードで「実装」または「拒否」を選んでください。",
-      deployHint: "デプロイ確認はリマインダーだけです。ここでは送信、ビルド、再起動をしません。",
-      deployShort: "案内のみ",
       confirmPlaceholder: "確認するか意見を入力",
       planApprovalPlaceholder: "意見はここに入力できます。承認は上の計画カードから",
-      deployPlaceholder: "デプロイ確認は案内だけです。必要なときに進めてください。",
       htmlTooLarge: "この HTML プレビューは大きすぎて表示できません。",
       skipped: "スキップ",
       skippedMockup: "画面変更がないため、効果確認はスキップしました。",
@@ -590,7 +587,6 @@ export const ja: TranslationResources = {
         dispatch: "作業分担",
         review: "レビュー",
         accept: "受け入れ",
-        deploy: "デプロイ確認",
       },
       stagesShort: {
         requirements: "要件",
@@ -599,7 +595,6 @@ export const ja: TranslationResources = {
         dispatch: "分担",
         review: "レビュー",
         accept: "受入",
-        deploy: "確認",
       },
     },
   },

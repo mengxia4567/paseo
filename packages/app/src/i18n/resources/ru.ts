@@ -579,13 +579,9 @@ export const ru: TranslationResources = {
       planApprovalShort: "Проверить план",
       planApprovalHint:
         "План ждёт утверждения: выберите «Реализовать» или «Отклонить» в карточке выше.",
-      deployHint:
-        "Проверка развёртывания только напоминает. Здесь ничего не публикуется, не собирается и не перезапускается.",
-      deployShort: "Напоминание",
       confirmPlaceholder: "Ответьте для подтверждения или добавьте замечание",
       planApprovalPlaceholder:
         "Добавьте замечания при необходимости; утвердите план в карточке выше",
-      deployPlaceholder: "Проверка развёртывания только напоминает.",
       htmlTooLarge: "Этот HTML-просмотр слишком большой для отображения.",
       skipped: "Пропуск",
       skippedMockup: "В этом изменении нет интерфейса, шаг макета пропущен.",
@@ -599,7 +595,6 @@ export const ru: TranslationResources = {
         dispatch: "Поручения",
         review: "Проверка",
         accept: "Приёмка",
-        deploy: "Проверка развёртывания",
       },
       stagesShort: {
         requirements: "Треб",
@@ -608,7 +603,6 @@ export const ru: TranslationResources = {
         dispatch: "Дела",
         review: "Пров",
         accept: "Приём",
-        deploy: "Пров.",
       },
     },
   },

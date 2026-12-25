@@ -565,12 +565,8 @@ export const en = {
       needsYou: "Reply in the box below to confirm, or add your notes.",
       planApprovalShort: "Review plan",
       planApprovalHint: "Plan awaiting approval: choose Implement or Deny on the card above.",
-      deployHint:
-        "Deployment verification is a reminder only. Nothing is pushed, built, or restarted.",
-      deployShort: "Reminder",
       confirmPlaceholder: "Reply to confirm, or add notes",
       planApprovalPlaceholder: "Add notes if needed; use the plan card above to approve",
-      deployPlaceholder: "Deployment verification is a reminder only.",
       htmlTooLarge: "This HTML preview is too large to display.",
       skipped: "Skipped",
       skippedMockup: "This change has no interface work, so the mockup step was skipped.",
@@ -584,7 +580,6 @@ export const en = {
         dispatch: "Dispatch",
         review: "Review",
         accept: "Accept",
-        deploy: "Deploy check",
       },
       stagesShort: {
         requirements: "Req",
@@ -593,7 +588,6 @@ export const en = {
         dispatch: "Work",
         review: "Review",
         accept: "Accept",
-        deploy: "Verify",
       },
     },
   },

@@ -299,7 +299,7 @@ describe("dev workflow markers", () => {
     expect(parseDevWorkflowStage("- 阶段：方案规划\n先写计划。")).toBe("plan");
     expect(parseDevWorkflowStage("> 阶段：评审（请确认）\n看清单。")).toBe("review");
     expect(parseDevWorkflowStage("### 阶段：验收\n看结果。")).toBe("accept");
-    expect(parseDevWorkflowStage("阶段：部署验证\n只提示。")).toBe("deploy");
+    expect(parseDevWorkflowStage("阶段：部署验证\n只提示。")).toBeNull();
     expect(parseDevWorkflowStage("阶段：验收（请确认）\n看清单。")).toBe("accept");
     expect(parseDevWorkflowStage("阶段：方案规划：\n先写计划。")).toBe("plan");
     expect(extractPinnedPlan("## Plan\nKeep the rail.\n\n## Notes\nSkip.")).toBe("Keep the rail.");
@@ -349,7 +349,7 @@ describe("dev workflow markers", () => {
     expect(
       readDevWorkflow([assistant("阶段：评审\n只读看过了。"), user("评审通过。")])?.needsYou,
     ).toBe(false);
-    expect(readDevWorkflow([assistant("阶段：部署验证\n只提示。")])?.needsYou).toBe(false);
+    expect(readDevWorkflow([assistant("阶段：验收\n清单通过。")])?.needsYou).toBe(true);
   });
 
   it("marks mockup skipped when planning jumps to dispatch", () => {

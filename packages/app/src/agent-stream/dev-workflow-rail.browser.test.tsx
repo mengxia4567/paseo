@@ -162,14 +162,14 @@ const reviewBase: DevWorkflowState = {
   taskStartId: "req",
 };
 
-const deployWorkflow: DevWorkflowState = {
-  stage: "deploy",
+const acceptWorkflow: DevWorkflowState = {
+  stage: "accept",
   plan: "正式计划",
   proposalPlan: null,
   pendingPlan: false,
-  needsYou: false,
+  needsYou: true,
   skipped: [],
-  seen: ["requirements", "plan", "mockup", "dispatch", "review", "accept", "deploy"],
+  seen: ["requirements", "plan", "mockup", "dispatch", "review", "accept"],
   notes: {},
   cursor: { epoch: "epoch-1", seq: 20, anchorSeq: 20 },
   taskStartCursor: { epoch: "epoch-1", seq: 1, anchorSeq: 1 },
@@ -321,12 +321,12 @@ describe("development workflow rail", () => {
 
   it("reads live head events before the timeline becomes authoritative", async () => {
     runtime.tail = undefined;
-    runtime.head = [assistant("阶段：部署验证\n只提示。", 1)];
+    runtime.head = [assistant("阶段：验收\n请确认。", 1)];
     runtime.timeline = { status: "painted", older: "available", newer: "none" };
     runtime.epoch = null;
     renderHookProbe();
     await waitFor(40);
-    expect(latest).toMatchObject({ stage: "deploy", needsYou: false });
+    expect(latest).toMatchObject({ stage: "accept", needsYou: true });
   });
 
   it("waits for authoritative sync before rejecting a rewind-tagged cached snapshot", async () => {
@@ -407,15 +407,15 @@ describe("development workflow rail", () => {
     act(() =>
       root.render(
         <QueryClientProvider client={queryClient}>
-          <DevWorkflowRail serverId="server" agentId="agent" workflow={deployWorkflow} />
+          <DevWorkflowRail serverId="server" agentId="agent" workflow={acceptWorkflow} />
         </QueryClientProvider>,
       ),
     );
     await waitFor(30);
     const collapsed = view().getByTestId("dev-workflow-toggle") as HTMLElement;
-    expect(collapsed.textContent).toContain("7/7");
-    expect(collapsed.textContent).toContain("Reminder");
-    expect(collapsed.getAttribute("aria-label")).toContain("Reminder");
+    expect(collapsed.textContent).toContain("6/6");
+    expect(collapsed.textContent).toContain("Reply to confirm");
+    expect(collapsed.getAttribute("aria-label")).toContain("Reply to confirm");
 
     collapsed.focus();
     act(() => collapsed.click());

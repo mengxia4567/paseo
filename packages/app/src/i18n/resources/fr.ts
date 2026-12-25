@@ -575,12 +575,8 @@ export const fr: TranslationResources = {
       planApprovalShort: "Valider le plan",
       planApprovalHint:
         "Plan en attente : choisissez Implémenter ou Refuser sur la carte ci-dessus.",
-      deployHint:
-        "La vérification de déploiement n'est qu'un rappel. Rien n'est poussé, compilé ou redémarré ici.",
-      deployShort: "Rappel",
       confirmPlaceholder: "Répondez pour confirmer, ou ajoutez une remarque",
       planApprovalPlaceholder: "Ajoutez une remarque si besoin ; validez via la carte du plan",
-      deployPlaceholder: "La vérification de déploiement n'est qu'un rappel.",
       htmlTooLarge: "Cet aperçu HTML est trop volumineux pour être affiché.",
       skipped: "Ignoré",
       skippedMockup: "Ce changement ne touche pas l'interface, la maquette a été ignorée.",
@@ -594,7 +590,6 @@ export const fr: TranslationResources = {
         dispatch: "Répartition",
         review: "Revue",
         accept: "Recette",
-        deploy: "Vérif. déploiement",
       },
       stagesShort: {
         requirements: "Besoins",
@@ -603,7 +598,6 @@ export const fr: TranslationResources = {
         dispatch: "Tâches",
         review: "Revue",
         accept: "Recette",
-        deploy: "Vérif.",
       },
     },
   },
