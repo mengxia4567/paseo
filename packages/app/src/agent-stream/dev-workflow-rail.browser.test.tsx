@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { within } from "@testing-library/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n as testI18n } from "@/i18n/i18next";
+import { RetainedPanelActivity } from "@/components/retained-panel";
 import type { AgentToolCallStatus, StreamItem } from "@/types/stream";
 import type { DevWorkflowState } from "./dev-workflow";
 import { rememberWorkflow } from "./dev-workflow-memory";
@@ -13,6 +14,7 @@ void testI18n;
 
 const storage = vi.hoisted(() => new Map<string, string>());
 const runtime = vi.hoisted(() => ({
+  active: true,
   tail: undefined as StreamItem[] | undefined,
   head: undefined as StreamItem[] | undefined,
   timeline: {
@@ -152,6 +154,18 @@ const deployWorkflow: DevWorkflowState = {
   cursor: { epoch: "epoch-1", seq: 20 },
 };
 
+const pendingPlanWorkflow: DevWorkflowState = {
+  stage: "plan",
+  plan: "旧正式计划",
+  proposalPlan: "待审批提案",
+  pendingPlan: true,
+  needsYou: true,
+  skipped: [],
+  seen: ["requirements", "plan"],
+  notes: {},
+  cursor: { epoch: "epoch-1", seq: 20 },
+};
+
 let root: Root;
 let container: HTMLDivElement;
 let queryClient: QueryClient;
@@ -159,6 +173,7 @@ let latest: DevWorkflowState | null = null;
 let revision = 0;
 
 function resetRuntime() {
+  runtime.active = true;
   runtime.tail = undefined;
   runtime.head = undefined;
   runtime.timeline = { status: "synced", older: "none", newer: "none" };
@@ -180,7 +195,9 @@ function renderHookProbe() {
   act(() =>
     root.render(
       <QueryClientProvider client={queryClient}>
-        <HookProbe />
+        <RetainedPanelActivity active={runtime.active}>
+          <HookProbe />
+        </RetainedPanelActivity>
       </QueryClientProvider>,
     ),
   );
@@ -230,7 +247,8 @@ describe("development workflow rail", () => {
     expect(latest).toMatchObject({ stage: "plan", needsYou: true });
     expect(storage.has(workflowKey)).toBe(true);
 
-    runtime.tail = undefined;
+    runtime.active = false;
+    runtime.tail = [assistant("阶段：验收\n不应覆盖已隐藏标签。", 12)];
     renderHookProbe();
     await waitFor(30);
     expect(latest).toMatchObject({ stage: "plan", needsYou: true });
@@ -268,7 +286,7 @@ describe("development workflow rail", () => {
       plan: "旧正式计划。",
       proposalPlan: "待审批提案",
       pendingPlan: true,
-      needsYou: false,
+      needsYou: true,
     });
     await waitFor(320);
     expect(storedWorkflow()).toMatchObject({ plan: "旧正式计划。" });
@@ -277,13 +295,50 @@ describe("development workflow rail", () => {
   });
 
   it("reads live head events before the timeline becomes authoritative", async () => {
-    runtime.tail = [];
+    runtime.tail = undefined;
     runtime.head = [assistant("阶段：部署验证\n只提示。", 1)];
     runtime.timeline = { status: "painted", older: "available", newer: "none" };
     runtime.epoch = null;
     renderHookProbe();
     await waitFor(40);
     expect(latest).toMatchObject({ stage: "deploy", needsYou: false });
+  });
+
+  it("waits for authoritative sync before rejecting a rewind-tagged cached snapshot", async () => {
+    await rememberWorkflow("server", "agent", reviewBase, {
+      epoch: "epoch-1",
+      rewindKey: "epoch-1:5",
+    });
+    runtime.tail = [];
+    runtime.timeline = { status: "painted", older: "available", newer: "none" };
+    runtime.epoch = "epoch-1";
+    runtime.rewind = undefined;
+    renderHookProbe();
+    await waitFor(50);
+    expect(latest).toMatchObject({
+      stage: "review",
+      needsYou: true,
+      cursor: { epoch: "epoch-1", seq: 10 },
+    });
+    expect(storage.has(workflowKey)).toBe(true);
+
+    runtime.timeline = { status: "synced", older: "available", newer: "none" };
+    renderHookProbe();
+    await waitFor(50);
+    expect(latest).toBeNull();
+  });
+
+  it("shows the pending-plan cue instead of chat confirmation when both apply", async () => {
+    act(() =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <DevWorkflowRail serverId="server" agentId="agent" workflow={pendingPlanWorkflow} />
+        </QueryClientProvider>,
+      ),
+    );
+    await waitFor(30);
+    expect(view().getByTestId("dev-workflow-needs-you").textContent).toBe("Review plan");
+    expect(view().getByTestId("dev-workflow-toggle").textContent).not.toContain("Reply to confirm");
   });
 
   it("retains keyboard focus, keeps the pinned plan collapsed, and centers narrow rails", async () => {

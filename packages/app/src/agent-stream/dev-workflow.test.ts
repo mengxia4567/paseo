@@ -127,7 +127,7 @@ describe("dev workflow markers", () => {
       plan: "旧计划",
       proposalPlan: "待审批方案",
       pendingPlan: true,
-      needsYou: false,
+      needsYou: true,
     });
     expect(workflowNeedsYou("plan", true)).toBe(false);
   });
@@ -141,7 +141,7 @@ describe("dev workflow markers", () => {
       plan: "旧正式计划",
       proposalPlan: "待审批提案",
       pendingPlan: true,
-      needsYou: false,
+      needsYou: true,
     });
 
     const approved = readDevWorkflow([
@@ -186,6 +186,13 @@ describe("dev workflow markers", () => {
     expect(extractPinnedPlan("## Plan\nGoal\n### Detail\nKeep\n# Review\nDrop.")).toBe(
       "Goal\n### Detail\nKeep",
     );
+    expect(extractPinnedPlan("## Plan\nKeep\n> # Quote\nAlso keep\n# Review\nDrop.")).toBe(
+      "Keep\n> # Quote\nAlso keep",
+    );
+    expect(extractPinnedPlan("## Plan\nKeep\n   # Review\nDrop.")).toBe("Keep");
+    expect(
+      extractPinnedPlan("## Plan\nKeep\n    # Indented code\nAlso keep\n# Review\nDrop."),
+    ).toBe("Keep\n    # Indented code\nAlso keep");
   });
 
   it("ignores fenced examples, including fenced code inside blockquotes", () => {
@@ -197,6 +204,7 @@ describe("dev workflow markers", () => {
     const quotedFence = "> ```md\n> Stage: Review\n> ````\n阶段：验收\n看结果。";
     expect(parseDevWorkflowStage(quotedFence)).toBe("accept");
     expect(extractPinnedPlan("> ```md\n> ## 计划\n> 示例计划\n> ```\n")).toBeNull();
+    expect(parseDevWorkflowStage("```md\n> ```\nStage: Review\n```\n阶段：验收")).toBe("accept");
     expect(parseDevWorkflowStage("阶段：\n验收")).toBeNull();
     expect(parseDevWorkflowStage("Stage: constructor")).toBeNull();
   });
@@ -251,6 +259,27 @@ describe("dev workflow markers", () => {
       skipped: [],
       seen: ["requirements"],
       notes: { requirements: "新任务。" },
+    });
+  });
+
+  it("discards the previous task when a partial tail contains the new requirements marker", () => {
+    const remembered = readDevWorkflow([
+      assistant("阶段：方案规划\n\n## 计划\n旧计划。", "a1"),
+      assistant("阶段：评审\n旧评审。", "a2"),
+    ])!;
+    const live = readDevWorkflow([
+      assistant("阶段：整理需求\n新范围。", "a3"),
+      assistant("阶段：方案规划\n\n## 计划\n新计划。", "a4"),
+    ])!;
+    expect(mergePartialWorkflow(remembered, live)).toEqual(live);
+    expect(mergePartialWorkflow(remembered, live)).toMatchObject({
+      stage: "plan",
+      plan: "新计划。",
+      skipped: [],
+      notes: {
+        requirements: "新范围。",
+        plan: "## 计划\n新计划。",
+      },
     });
   });
 
@@ -363,5 +392,24 @@ describe("dev workflow markers", () => {
         }),
       ]),
     ).toMatchObject({ plan: "新正式计划。", pendingPlan: false });
+  });
+
+  it("clears an approval hint when neither current permissions nor a running approval remain", () => {
+    const base = readDevWorkflow(
+      [assistant("阶段：方案规划\n\n## 计划\n旧正式计划。")],
+      [pendingPlan("待审批提案")],
+    )!;
+    expect(base).toMatchObject({
+      plan: "旧正式计划。",
+      proposalPlan: "待审批提案",
+      pendingPlan: true,
+      needsYou: true,
+    });
+    expect(applyDevWorkflowUpdates(base, [], [])).toMatchObject({
+      plan: "旧正式计划。",
+      proposalPlan: null,
+      pendingPlan: false,
+      needsYou: true,
+    });
   });
 });

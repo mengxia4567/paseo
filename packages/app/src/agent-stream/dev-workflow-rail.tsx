@@ -12,6 +12,7 @@ import { StyleSheet } from "react-native-unistyles";
 import { useShallow } from "zustand/shallow";
 import { PlanCard } from "@/components/plan-card";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import { useRetainedPanelActive } from "@/components/retained-panel";
 import { CHAT_COLUMN_RAIL_DATASET } from "@/chat-rail";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
@@ -115,22 +116,22 @@ function workflowRailCopy(
 function historyKey(
   serverId: string,
   agentId: string,
-  known: boolean,
+  synced: boolean,
   epoch: string | null,
   rewindKey: string | null,
 ): string {
-  return `${serverId}:${agentId}:${known ? "1" : "0"}:${epoch ?? ""}:${rewindKey ?? ""}`;
+  return `${serverId}:${agentId}:${synced ? "1" : "0"}:${epoch ?? ""}:${rewindKey ?? ""}`;
 }
 
 function persistedSignature(
   serverId: string,
   agentId: string,
-  known: boolean,
+  synced: boolean,
   epoch: string | null,
   rewindKey: string | null,
   workflow: DevWorkflowState,
 ): string {
-  return `${historyKey(serverId, agentId, known, epoch, rewindKey)}\u0000${JSON.stringify([
+  return `${historyKey(serverId, agentId, synced, epoch, rewindKey)}\u0000${JSON.stringify([
     workflow.stage,
     workflow.plan,
     workflow.needsYou,
@@ -152,6 +153,7 @@ function focusControl(node: View | null): void {
 }
 
 export function useDevWorkflow(serverId: string, agentId: string): DevWorkflowState | null {
+  const active = useRetainedPanelActive();
   const streamItems = useAgentStreamTail(serverId, agentId);
   const streamHead = useSessionStore((state) =>
     state.sessions[serverId]?.agentStreamHead.get(agentId),
@@ -171,7 +173,7 @@ export function useDevWorkflow(serverId: string, agentId: string): DevWorkflowSt
     useShallow((state) => {
       const session = state.sessions[serverId];
       if (!session) {
-        return { complete: false, detached: false, known: false, epoch: null, rewindKey: null };
+        return { complete: false, detached: false, synced: false, epoch: null, rewindKey: null };
       }
       const selected = selectAgentTimelineState(session, agentId);
       const rewind = session.agentTimelineLatestRewind.get(agentId);
@@ -180,17 +182,18 @@ export function useDevWorkflow(serverId: string, agentId: string): DevWorkflowSt
         complete:
           selected.status === "synced" && selected.older === "none" && selected.newer === "none",
         detached: selected.status === "synced" && selected.newer === "available",
-        known: selected.status === "synced" || cursor !== undefined,
+        synced: selected.status === "synced",
         epoch: cursor?.epoch ?? null,
         rewindKey: rewind ? `${rewind.epoch}:${rewind.seq}` : null,
       };
     }),
   );
   const combinedItems = useMemo(() => {
-    if (streamItems === undefined) return undefined;
+    if (!active) return undefined;
+    if (streamItems === undefined) return streamHead;
     if (!streamHead || streamHead.length === 0) return streamItems;
     return [...streamItems, ...streamHead];
-  }, [streamHead, streamItems]);
+  }, [active, streamHead, streamItems]);
   const liveSnapshot = useMemo(
     () => (combinedItems ? readDevWorkflow(combinedItems, permissions) : null),
     [combinedItems, permissions],
@@ -202,7 +205,7 @@ export function useDevWorkflow(serverId: string, agentId: string): DevWorkflowSt
   const [restoredKey, setRestoredKey] = useState<string | null>(null);
   const savedRef = useRef<string | null>(null);
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const key = historyKey(serverId, agentId, timeline.known, timeline.epoch, timeline.rewindKey);
+  const key = historyKey(serverId, agentId, timeline.synced, timeline.epoch, timeline.rewindKey);
   const remembered = rememberedState?.key === key ? rememberedState.workflow : null;
   const restored = restoredKey === key;
 
@@ -211,13 +214,13 @@ export function useDevWorkflow(serverId: string, agentId: string): DevWorkflowSt
     const currentKey = historyKey(
       serverId,
       agentId,
-      timeline.known,
+      timeline.synced,
       timeline.epoch,
       timeline.rewindKey,
     );
     void readRememberedWorkflow(serverId, agentId, {
       epoch: timeline.epoch,
-      rewindKey: timeline.known ? timeline.rewindKey : undefined,
+      rewindKey: timeline.synced ? timeline.rewindKey : undefined,
     })
       .catch(() => null)
       .then((saved) => {
@@ -228,7 +231,7 @@ export function useDevWorkflow(serverId: string, agentId: string): DevWorkflowSt
             savedRef.current = persistedSignature(
               serverId,
               agentId,
-              timeline.known,
+              timeline.synced,
               timeline.epoch,
               timeline.rewindKey,
               saved,
@@ -242,7 +245,7 @@ export function useDevWorkflow(serverId: string, agentId: string): DevWorkflowSt
     return () => {
       cancelled = true;
     };
-  }, [agentId, serverId, timeline.epoch, timeline.known, timeline.rewindKey]);
+  }, [agentId, serverId, timeline.epoch, timeline.rewindKey, timeline.synced]);
 
   const effective = useMemo(() => {
     if (!combinedItems) return restored ? remembered : null;
@@ -289,13 +292,13 @@ export function useDevWorkflow(serverId: string, agentId: string): DevWorkflowSt
 
   useEffect(() => {
     if (!combinedItems || timeline.detached) return;
-    if (!timeline.known) return;
+    if (!timeline.synced) return;
     if (!effective) return;
     if (!timeline.complete && !restored) return;
     const signature = persistedSignature(
       serverId,
       agentId,
-      timeline.known,
+      timeline.synced,
       timeline.epoch,
       timeline.rewindKey,
       effective,
@@ -326,8 +329,8 @@ export function useDevWorkflow(serverId: string, agentId: string): DevWorkflowSt
     timeline.complete,
     timeline.detached,
     timeline.epoch,
-    timeline.known,
     timeline.rewindKey,
+    timeline.synced,
   ]);
 
   return effective;

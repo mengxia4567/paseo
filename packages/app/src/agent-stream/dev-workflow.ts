@@ -25,6 +25,7 @@ export interface DevWorkflowState {
   /** A pending approval proposal; never persisted. */
   proposalPlan: string | null;
   pendingPlan: boolean;
+  /** Chat confirmation needed when no plan approval is pending. */
   needsYou: boolean;
   skipped: readonly DevWorkflowStage[];
   seen: readonly DevWorkflowStage[];
@@ -80,9 +81,11 @@ interface ScannedLine {
   content: string;
   index: number;
   unfenced: boolean;
+  quoteDepth: number;
 }
 
 interface PlanToolCallInfo {
+  callId: string;
   text: string;
   status: AgentToolCallStatus;
   approved: boolean | null;
@@ -125,6 +128,10 @@ function stripBlockquotePrefix(line: string): { content: string; depth: number }
   return { content, depth };
 }
 
+function headingContent(content: string): string {
+  return content.replace(/^ {0,3}/, "");
+}
+
 function scanLines(text: string): ScannedLine[] {
   const lines = text.split(/\r?\n/);
   const scanned: ScannedLine[] = [];
@@ -135,25 +142,27 @@ function scanLines(text: string): ScannedLine[] {
     if (fence && depth < fence.quoteDepth) fence = null;
     const trimmed = content.trimStart();
     const marker = /^(`{3,}|~{3,})/.exec(trimmed);
-    if (marker) {
-      const char = marker[1]?.[0] as "`" | "~";
-      const length = marker[1]?.length ?? 0;
-      if (!fence) {
-        fence = { char, length, quoteDepth: depth };
-        scanned.push({ line, content, index, unfenced: false });
-        continue;
-      }
+    if (fence) {
       if (
-        char === fence.char &&
-        length >= fence.length &&
+        depth === fence.quoteDepth &&
+        marker &&
+        marker[1]?.[0] === fence.char &&
+        (marker[1]?.length ?? 0) >= fence.length &&
         trimmed.slice(marker[1]?.length ?? 0).trim() === ""
       ) {
         fence = null;
-        scanned.push({ line, content, index, unfenced: false });
-        continue;
       }
+      scanned.push({ line, content, index, unfenced: false, quoteDepth: depth });
+      continue;
     }
-    scanned.push({ line, content, index, unfenced: fence === null });
+    if (marker) {
+      const char = marker[1]?.[0] as "`" | "~";
+      const length = marker[1]?.length ?? 0;
+      fence = { char, length, quoteDepth: depth };
+      scanned.push({ line, content, index, unfenced: false, quoteDepth: depth });
+      continue;
+    }
+    scanned.push({ line, content, index, unfenced: true, quoteDepth: depth });
   }
   return scanned;
 }
@@ -190,12 +199,20 @@ export function parseDevWorkflowStage(text: string): DevWorkflowStage | null {
 
 export function extractPinnedPlan(text: string): string | null {
   const scanned = scanLines(text);
-  const heading = scanned.find((entry) => entry.unfenced && PLAN_HEADING.test(entry.content));
+  const heading = scanned.find(
+    (entry) => entry.unfenced && PLAN_HEADING.test(headingContent(entry.content)),
+  );
   if (!heading) return null;
   const body: string[] = [];
   for (const entry of scanned) {
     if (entry.index <= heading.index) continue;
-    if (entry.unfenced && NEXT_SECTION_HEADING.test(entry.content)) break;
+    if (
+      entry.unfenced &&
+      entry.quoteDepth === heading.quoteDepth &&
+      NEXT_SECTION_HEADING.test(headingContent(entry.content))
+    ) {
+      break;
+    }
     body.push(entry.line);
   }
   const plan = body.join("\n").trim();
@@ -273,6 +290,7 @@ function readPlanToolCall(item: StreamItem): PlanToolCallInfo | null {
   const data = item.payload.data;
   if (data.detail?.type !== "plan") return null;
   return {
+    callId: data.callId,
     text: data.detail.text.trim(),
     status: data.status,
     approved: typeof data.metadata?.approved === "boolean" ? data.metadata.approved : null,
@@ -333,8 +351,8 @@ function createAccumulator(base?: DevWorkflowState | null): WorkflowAccumulator 
   return {
     stage: base.stage,
     plan: base.plan,
-    proposalPlan: base.pendingPlan ? base.proposalPlan : null,
-    pendingPlan: base.pendingPlan,
+    proposalPlan: null,
+    pendingPlan: false,
     awaitingReply: base.needsYou,
     seen: new Set(base.seen),
     notes: { ...base.notes },
@@ -372,35 +390,21 @@ function applyPlanHeading(acc: WorkflowAccumulator, planHeading: string): void {
 
 function applyPlanToolCall(acc: WorkflowAccumulator, tool: PlanToolCallInfo): void {
   if (tool.status === "running") {
-    acc.proposalPlan = tool.text || acc.proposalPlan;
-    acc.pendingPlan = true;
-    acc.awaitingReply = false;
     return;
   }
   if (tool.approved === true) {
     if (tool.text) acc.plan = tool.text;
-    acc.proposalPlan = null;
-    acc.pendingPlan = false;
     acc.awaitingReply = false;
     return;
   }
   if (tool.approved === false || tool.status === "canceled" || tool.status === "failed") {
-    acc.proposalPlan = null;
-    acc.pendingPlan = false;
     acc.awaitingReply = false;
     return;
   }
   if (tool.name !== "plan_approval") {
     if (tool.text) acc.plan = tool.text;
-    acc.proposalPlan = null;
-    acc.pendingPlan = false;
     acc.awaitingReply = false;
-    return;
   }
-  // A completed approval item without an explicit outcome is still only a proposal.
-  acc.proposalPlan = tool.text || acc.proposalPlan;
-  acc.pendingPlan = true;
-  acc.awaitingReply = false;
 }
 
 function applyParsedItem(acc: WorkflowAccumulator, item: ParsedWorkflowItem): void {
@@ -413,15 +417,35 @@ function applyParsedItem(acc: WorkflowAccumulator, item: ParsedWorkflowItem): vo
   advanceCursor(acc, item.cursor);
 }
 
-function applyPendingPermissions(
+function visiblePendingPlan(items: readonly StreamItem[]): string | null {
+  const byCallId = new Map<string, { order: number; pending: boolean; text: string }>();
+  let nextOrder = 0;
+  for (const item of items) {
+    const tool = readPlanToolCall(item);
+    if (!tool) continue;
+    if (tool.name !== "plan_approval" && tool.status !== "running") continue;
+    const existing = byCallId.get(tool.callId);
+    const order = existing?.order ?? nextOrder++;
+    const pending =
+      tool.status === "running" ||
+      (tool.name === "plan_approval" && tool.status === "completed" && tool.approved === null);
+    byCallId.set(tool.callId, { order, pending, text: tool.text });
+  }
+  let newest: { order: number; pending: boolean; text: string } | null = null;
+  for (const state of byCallId.values()) {
+    if (!newest || state.order > newest.order) newest = state;
+  }
+  return newest?.pending && newest.text ? newest.text : null;
+}
+
+function applyCurrentApprovalState(
   acc: WorkflowAccumulator,
+  items: readonly StreamItem[],
   permissions: readonly PendingPermission[],
 ): void {
-  const pendingText = readPendingPlan(permissions);
-  if (!pendingText) return;
+  const pendingText = readPendingPlan(permissions) ?? visiblePendingPlan(items);
   acc.proposalPlan = pendingText;
-  acc.pendingPlan = true;
-  acc.awaitingReply = false;
+  acc.pendingPlan = pendingText !== null;
 }
 
 function finalizeAccumulator(acc: WorkflowAccumulator): DevWorkflowState | null {
@@ -431,7 +455,7 @@ function finalizeAccumulator(acc: WorkflowAccumulator): DevWorkflowState | null 
     plan: acc.plan,
     proposalPlan: acc.pendingPlan ? acc.proposalPlan : null,
     pendingPlan: acc.pendingPlan,
-    needsYou: acc.pendingPlan ? false : acc.awaitingReply,
+    needsYou: acc.awaitingReply,
     skipped: skippedStages(acc.seen),
     seen: seenList(acc.seen),
     notes: { ...acc.notes },
@@ -448,7 +472,7 @@ export function readDevWorkflow(
     const parsed = parseWorkflowItem(item);
     if (parsed) applyParsedItem(acc, parsed);
   }
-  applyPendingPermissions(acc, permissions);
+  applyCurrentApprovalState(acc, items, permissions);
   return finalizeAccumulator(acc);
 }
 
@@ -472,7 +496,7 @@ export function applyDevWorkflowUpdates(
     }
     applyParsedItem(acc, parsed);
   }
-  applyPendingPermissions(acc, permissions);
+  applyCurrentApprovalState(acc, items, permissions);
   return finalizeAccumulator(acc);
 }
 
@@ -481,7 +505,7 @@ export function mergePartialWorkflow(
   remembered: DevWorkflowState | null,
   live: DevWorkflowState,
 ): DevWorkflowState {
-  if (!remembered || live.stage === "requirements") return live;
+  if (!remembered || live.seen.includes("requirements")) return live;
   const seen = new Set<DevWorkflowStage>([...remembered.seen, ...live.seen]);
   let skipped = skippedStages(seen);
   if (skipped.length === 0 && !seen.has("mockup") && remembered.skipped.includes("mockup")) {
