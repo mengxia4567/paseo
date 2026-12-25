@@ -50,7 +50,11 @@ function readCursor(value: unknown): DevWorkflowCursor | null {
   if (!value || typeof value !== "object") return null;
   const cursor = value as Partial<DevWorkflowCursor>;
   if (typeof cursor.epoch !== "string" || typeof cursor.seq !== "number") return null;
-  return { epoch: cursor.epoch, seq: cursor.seq };
+  return {
+    epoch: cursor.epoch,
+    seq: cursor.seq,
+    anchorSeq: typeof cursor.anchorSeq === "number" ? cursor.anchorSeq : cursor.seq,
+  };
 }
 
 function readNotes(value: unknown): Partial<Record<DevWorkflowStage, string>> {

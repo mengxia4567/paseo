@@ -14,11 +14,16 @@ import {
 interface CursorInput {
   seq: number;
   epoch?: string;
+  anchorSeq?: number;
 }
 
 function timelineCursor(cursor?: CursorInput) {
   return cursor
-    ? { epoch: cursor.epoch ?? "epoch-1", seq: cursor.seq, anchorSeq: cursor.seq }
+    ? {
+        epoch: cursor.epoch ?? "epoch-1",
+        seq: cursor.seq,
+        anchorSeq: cursor.anchorSeq ?? cursor.seq,
+      }
     : undefined;
 }
 
@@ -219,6 +224,28 @@ describe("dev workflow markers", () => {
     });
   });
 
+  it("ignores an older running copy of an already approved plan", () => {
+    const workflow = readDevWorkflow(
+      [
+        assistant("阶段：方案规划\n\n## 计划\n正式计划。"),
+        planToolCall("正式计划", {
+          id: "p1",
+          approved: true,
+          status: "completed",
+          cursor: { seq: 5 },
+        }),
+        planToolCall("旧运行副本", { id: "p1", status: "running", cursor: { seq: 2 } }),
+      ],
+      [pendingPlan("旧运行副本")],
+    );
+    expect(workflow).toMatchObject({
+      plan: "正式计划",
+      proposalPlan: null,
+      pendingPlan: false,
+      needsYou: false,
+    });
+  });
+
   it("parses English aliases, markdown wrappers, and inline punctuation", () => {
     expect(parseDevWorkflowStage("Stage: mockup\nSee the page.")).toBe("mockup");
     expect(parseDevWorkflowStage("Stage: Plan\nWait.")).toBe("plan");
@@ -242,6 +269,9 @@ describe("dev workflow markers", () => {
       extractPinnedPlan("## Plan\nKeep\n    # Indented code\nAlso keep\n# Review\nDrop."),
     ).toBe("Keep\n    # Indented code\nAlso keep");
     expect(extractPinnedPlan("> ## Plan\n> 计划正文\n\n# Review\n顶层章节。")).toBe("> 计划正文");
+    expect(
+      extractPinnedPlan("> ## Plan\n> 计划正文\n```ts\nconst x = 1;\n```\n# Review\n顶层。"),
+    ).toBe("> 计划正文");
   });
 
   it("ignores fenced examples, including fenced code inside blockquotes", () => {
@@ -375,7 +405,7 @@ describe("dev workflow markers", () => {
     const afterReply = applyDevWorkflowUpdates(remembered, [
       user("新任务补充。", "new-user", { seq: 12 }),
     ])!;
-    expect(afterReply.cursor).toEqual({ epoch: "epoch-1", seq: 12 });
+    expect(afterReply.cursor).toEqual({ epoch: "epoch-1", seq: 12, anchorSeq: 12 });
 
     const backfilled = readDevWorkflow([
       assistant("阶段：整理需求\n新范围。", { id: "new-req", cursor: { seq: 10 } }),
@@ -384,6 +414,31 @@ describe("dev workflow markers", () => {
     expect(mergePartialWorkflow(afterReply, backfilled)).toEqual(backfilled);
     expect(mergePartialWorkflow(afterReply, backfilled).plan).toBeNull();
     expect(mergePartialWorkflow(afterReply, backfilled).notes).not.toHaveProperty("review");
+  });
+
+  it("keeps the same task when its requirements message is updated in place", () => {
+    const remembered = readDevWorkflow([
+      assistant("阶段：整理需求\n先写范围。", {
+        id: "req",
+        cursor: { seq: 1, anchorSeq: 1 },
+      }),
+      assistant("阶段：方案规划\n\n## 计划\n正式计划。", {
+        id: "plan",
+        cursor: { seq: 2, anchorSeq: 2 },
+      }),
+      assistant("阶段：评审\n请确认。", { id: "review", cursor: { seq: 3, anchorSeq: 3 } }),
+    ])!;
+    const live = readDevWorkflow([
+      assistant("阶段：整理需求\n补充后的范围。", {
+        id: "req",
+        cursor: { seq: 5, anchorSeq: 1 },
+      }),
+      assistant("阶段：评审\n请确认。", { id: "review", cursor: { seq: 6, anchorSeq: 3 } }),
+    ])!;
+    expect(mergePartialWorkflow(remembered, live)).toMatchObject({
+      plan: "正式计划。",
+      taskStartId: "req",
+    });
   });
 
   it("tracks relevant timeline cursors", () => {
@@ -395,7 +450,7 @@ describe("dev workflow markers", () => {
         cursor: { seq: 4 },
       }),
     ]);
-    expect(workflow?.cursor).toEqual({ epoch: "epoch-1", seq: 4 });
+    expect(workflow?.cursor).toEqual({ epoch: "epoch-1", seq: 4, anchorSeq: 4 });
     expect(workflow?.seen).toEqual(["requirements", "plan"]);
     expect(workflow?.needsYou).toBe(true);
   });

@@ -36,8 +36,8 @@ const reviewWorkflow: DevWorkflowState = {
   skipped: ["mockup"],
   seen: ["requirements", "plan", "dispatch", "review"],
   notes: { review: "看清单。" },
-  cursor: { epoch: "epoch-1", seq: 12 },
-  taskStartCursor: { epoch: "epoch-1", seq: 2 },
+  cursor: { epoch: "epoch-1", seq: 12, anchorSeq: 12 },
+  taskStartCursor: { epoch: "epoch-1", seq: 2, anchorSeq: 2 },
   taskStartId: "req-1",
 };
 
@@ -95,7 +95,7 @@ describe("workflow memory", () => {
         needsYou: true,
         skipped: [],
         seen: ["requirements", "plan"],
-        cursor: { epoch: "epoch-1", seq: 20 },
+        cursor: { epoch: "epoch-1", seq: 20, anchorSeq: 20 },
       },
       { epoch: "epoch-1", rewindKey: null },
     );
@@ -110,7 +110,7 @@ describe("workflow memory", () => {
       skipped: [],
       seen: ["requirements", "plan"],
       notes: reviewWorkflow.notes,
-      cursor: { epoch: "epoch-1", seq: 20 },
+      cursor: { epoch: "epoch-1", seq: 20, anchorSeq: 20 },
       taskStartCursor: reviewWorkflow.taskStartCursor,
       taskStartId: reviewWorkflow.taskStartId,
     });

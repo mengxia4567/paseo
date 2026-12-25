@@ -157,8 +157,8 @@ const reviewBase: DevWorkflowState = {
   skipped: [],
   seen: ["requirements", "plan", "dispatch", "review"],
   notes: { review: "看清单。" },
-  cursor: { epoch: "epoch-1", seq: 10 },
-  taskStartCursor: { epoch: "epoch-1", seq: 1 },
+  cursor: { epoch: "epoch-1", seq: 10, anchorSeq: 10 },
+  taskStartCursor: { epoch: "epoch-1", seq: 1, anchorSeq: 1 },
   taskStartId: "req",
 };
 
@@ -171,8 +171,8 @@ const deployWorkflow: DevWorkflowState = {
   skipped: [],
   seen: ["requirements", "plan", "mockup", "dispatch", "review", "accept", "deploy"],
   notes: {},
-  cursor: { epoch: "epoch-1", seq: 20 },
-  taskStartCursor: { epoch: "epoch-1", seq: 1 },
+  cursor: { epoch: "epoch-1", seq: 20, anchorSeq: 20 },
+  taskStartCursor: { epoch: "epoch-1", seq: 1, anchorSeq: 1 },
   taskStartId: "req",
 };
 
@@ -185,8 +185,8 @@ const pendingPlanWorkflow: DevWorkflowState = {
   skipped: [],
   seen: ["requirements", "plan"],
   notes: {},
-  cursor: { epoch: "epoch-1", seq: 20 },
-  taskStartCursor: { epoch: "epoch-1", seq: 1 },
+  cursor: { epoch: "epoch-1", seq: 20, anchorSeq: 20 },
+  taskStartCursor: { epoch: "epoch-1", seq: 1, anchorSeq: 1 },
   taskStartId: "req",
 };
 

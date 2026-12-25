@@ -16,6 +16,7 @@ export type DevWorkflowStage = (typeof DEV_WORKFLOW_STAGES)[number];
 export interface DevWorkflowCursor {
   epoch: string;
   seq: number;
+  anchorSeq: number;
 }
 
 export interface DevWorkflowState {
@@ -212,7 +213,7 @@ export function extractPinnedPlan(text: string): string | null {
   const body: string[] = [];
   for (const entry of scanned) {
     if (entry.index <= heading.index) continue;
-    if (entry.unfenced && heading.quoteDepth > 0 && entry.quoteDepth < heading.quoteDepth) {
+    if (heading.quoteDepth > 0 && entry.quoteDepth < heading.quoteDepth) {
       break;
     }
     if (
@@ -293,7 +294,11 @@ function cursorOf(item: StreamItem): DevWorkflowCursor | null {
     return null;
   }
   return item.timelineCursor
-    ? { epoch: item.timelineCursor.epoch, seq: item.timelineCursor.seq }
+    ? {
+        epoch: item.timelineCursor.epoch,
+        seq: item.timelineCursor.seq,
+        anchorSeq: item.timelineCursor.anchorSeq,
+      }
     : null;
 }
 
@@ -456,69 +461,96 @@ function applyParsedItem(acc: WorkflowAccumulator, item: ParsedWorkflowItem): vo
   advanceCursor(acc, item.cursor);
 }
 
-function visiblePendingPlan(items: readonly StreamItem[]): string | null {
-  const byCallId = new Map<string, { order: number; pending: boolean; text: string }>();
+interface PlanApprovalScan {
+  pendingText: string | null;
+  blockedCallIds: Set<string>;
+}
+
+function isOlderApprovalCopy(
+  candidate: DevWorkflowCursor | null,
+  current: DevWorkflowCursor | null,
+): boolean {
+  if (!candidate || !current) return false;
+  if (candidate.epoch !== current.epoch) return false;
+  return candidate.seq < current.seq;
+}
+
+interface ApprovalRecord {
+  order: number;
+  pending: boolean;
+  text: string;
+  cursor: DevWorkflowCursor | null;
+  active: boolean;
+}
+
+function blockActiveApprovals(records: Map<string, ApprovalRecord>, blocked: Set<string>): void {
+  for (const [callId, record] of records) {
+    record.active = false;
+    blocked.add(callId);
+  }
+}
+
+function updateApprovalRecord(
+  records: Map<string, ApprovalRecord>,
+  blocked: Set<string>,
+  tool: PlanToolCallInfo,
+  cursor: DevWorkflowCursor | null,
+  nextOrder: number,
+): number {
+  const existing = records.get(tool.callId);
+  if (existing && isOlderApprovalCopy(cursor, existing.cursor)) return nextOrder;
+  const order = existing?.active ? existing.order : nextOrder++;
+  const pending =
+    tool.status === "running" || (tool.status === "completed" && tool.approved === null);
+  records.set(tool.callId, {
+    order,
+    pending,
+    text: tool.text,
+    cursor,
+    active: true,
+  });
+  if (pending) blocked.delete(tool.callId);
+  else blocked.add(tool.callId);
+  return nextOrder;
+}
+
+function scanPlanApprovals(items: readonly StreamItem[]): PlanApprovalScan {
+  const records = new Map<string, ApprovalRecord>();
+  const blocked = new Set<string>();
   let nextOrder = 0;
   for (const item of items) {
     if (item.kind === "assistant_message") {
       const marker = findStageMarker(item.text);
       if (marker && marker.stage !== "plan") {
-        byCallId.clear();
+        blockActiveApprovals(records, blocked);
         nextOrder = 0;
         continue;
       }
     }
     const tool = readPlanToolCall(item);
     if (!tool || tool.name !== "plan_approval") continue;
-    const existing = byCallId.get(tool.callId);
-    const order = existing?.order ?? nextOrder++;
-    const pending =
-      tool.status === "running" || (tool.status === "completed" && tool.approved === null);
-    byCallId.set(tool.callId, { order, pending, text: tool.text });
+    nextOrder = updateApprovalRecord(records, blocked, tool, cursorOf(item), nextOrder);
   }
   let newest: { order: number; pending: boolean; text: string } | null = null;
-  for (const state of byCallId.values()) {
+  for (const state of records.values()) {
+    if (!state.active) continue;
     if (!newest || state.order > newest.order) newest = state;
   }
-  return newest?.pending && newest.text ? newest.text : null;
-}
-
-function blockedApprovalCallIds(items: readonly StreamItem[]): Set<string> {
-  const blocked = new Set<string>();
-  const pending = new Set<string>();
-  for (const item of items) {
-    if (item.kind === "assistant_message") {
-      const marker = findStageMarker(item.text);
-      if (marker && marker.stage !== "plan") {
-        for (const callId of pending) blocked.add(callId);
-        pending.clear();
-        continue;
-      }
-    }
-    const tool = readPlanToolCall(item);
-    if (!tool || tool.name !== "plan_approval") continue;
-    const isPending =
-      tool.status === "running" || (tool.status === "completed" && tool.approved === null);
-    if (isPending) {
-      pending.add(tool.callId);
-      blocked.delete(tool.callId);
-    } else {
-      pending.delete(tool.callId);
-      blocked.add(tool.callId);
-    }
-  }
-  return blocked;
+  return {
+    pendingText: newest?.pending && newest.text ? newest.text : null,
+    blockedCallIds: blocked,
+  };
 }
 
 function resolvePendingPlan(
   items: readonly StreamItem[],
   permissions: readonly PendingPermission[],
 ): string | null {
-  const blocked = blockedApprovalCallIds(items);
+  const scan = scanPlanApprovals(items);
   for (const permission of readPendingPlanPermissions(permissions)) {
-    if (!blocked.has(permission.requestId)) return permission.text;
+    if (!scan.blockedCallIds.has(permission.requestId)) return permission.text;
   }
-  return visiblePendingPlan(items);
+  return scan.pendingText;
 }
 
 function applyCurrentApprovalState(
@@ -633,8 +665,11 @@ function isNewTask(live: DevWorkflowState, remembered: DevWorkflowState): boolea
   }
   if (live.taskStartCursor && remembered.taskStartCursor) {
     if (live.taskStartCursor.epoch !== remembered.taskStartCursor.epoch) return true;
-    if (live.taskStartCursor.seq !== remembered.taskStartCursor.seq) {
-      return live.taskStartCursor.seq > remembered.taskStartCursor.seq;
+    if (live.taskStartId && remembered.taskStartId && live.taskStartId === remembered.taskStartId) {
+      return false;
+    }
+    if (live.taskStartCursor.anchorSeq !== remembered.taskStartCursor.anchorSeq) {
+      return live.taskStartCursor.anchorSeq > remembered.taskStartCursor.anchorSeq;
     }
     return false;
   }
@@ -643,7 +678,10 @@ function isNewTask(live: DevWorkflowState, remembered: DevWorkflowState): boolea
   }
   if (live.taskStartCursor && remembered.cursor) {
     if (live.taskStartCursor.epoch !== remembered.cursor.epoch) return true;
-    return live.taskStartCursor.seq > remembered.cursor.seq;
+    if (live.taskStartCursor.anchorSeq !== remembered.cursor.anchorSeq) {
+      return live.taskStartCursor.anchorSeq > remembered.cursor.anchorSeq;
+    }
+    return false;
   }
   return live.stage === "requirements" && remembered.stage !== "requirements";
 }
