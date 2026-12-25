@@ -22,6 +22,7 @@ interface PlanCardProps {
   outcome?: PlanOutcome;
   footer?: ReactNode;
   disableOuterSpacing?: boolean;
+  defaultExpanded?: boolean;
   testID?: string;
   occurrenceKey?: string;
   itemTimestampMs?: number;
@@ -43,12 +44,15 @@ function PlanCardContent({
   outcome,
   footer,
   disableOuterSpacing = false,
+  defaultExpanded,
   testID,
   occurrenceKey,
   itemTimestampMs,
 }: PlanCardProps) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(outcome !== "rejected" && outcome !== "canceled");
+  const [expanded, setExpanded] = useState(
+    defaultExpanded ?? (outcome !== "rejected" && outcome !== "canceled"),
+  );
   const outerOccurrence = useMarkdownOccurrenceContext();
   const occurrenceValue = useMemo(
     () => ({

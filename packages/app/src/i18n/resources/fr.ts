@@ -567,13 +567,25 @@ export const fr: TranslationResources = {
     workflow: {
       rail: "Étapes de développement",
       pinnedPlan: "Plan épinglé",
-      needsYou: "Cette étape nécessite votre confirmation.",
+      progress: "{{current}}/{{total}}",
+      waiting: "Répondre pour confirmer",
+      expand: "Déplier les étapes",
+      collapse: "Réduire",
+      needsYou: "Répondez dans le champ ci-dessous pour confirmer, ou ajoutez vos remarques.",
+      planApprovalShort: "Valider le plan",
+      planApprovalHint:
+        "Plan en attente : choisissez Implémenter ou Refuser sur la carte ci-dessus.",
       deployHint:
         "La vérification de déploiement n'est qu'un rappel. Rien n'est poussé, compilé ou redémarré ici.",
+      deployShort: "Rappel",
+      confirmPlaceholder: "Répondez pour confirmer, ou ajoutez une remarque",
+      planApprovalPlaceholder: "Ajoutez une remarque si besoin ; validez via la carte du plan",
+      deployPlaceholder: "La vérification de déploiement n'est qu'un rappel.",
       htmlTooLarge: "Cet aperçu HTML est trop volumineux pour être affiché.",
       skipped: "Ignoré",
       skippedMockup: "Ce changement ne touche pas l'interface, la maquette a été ignorée.",
       inspectEmpty: "Pas encore de note pour cette étape.",
+      inspectFuture: "Cette étape n'a pas encore commencé.",
       closeInspect: "Fermer",
       stages: {
         requirements: "Besoins",
