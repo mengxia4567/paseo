@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { StreamItem } from "@/types/stream";
+import type { AgentToolCallStatus, StreamItem } from "@/types/stream";
 import type { PendingPermission } from "@/types/shared";
 import {
+  applyDevWorkflowUpdates,
   extractPinnedPlan,
   mergePartialWorkflow,
   parseDevWorkflowStage,
@@ -9,28 +10,65 @@ import {
   workflowNeedsYou,
 } from "./dev-workflow";
 
-function assistant(text: string, id = "a1"): StreamItem {
-  return { kind: "assistant_message", id, text, timestamp: new Date("2026-12-24T00:00:00Z") };
+interface CursorInput {
+  seq: number;
+  epoch?: string;
 }
 
-function user(text: string, id = "u1"): StreamItem {
-  return { kind: "user_message", id, text, timestamp: new Date("2026-12-24T00:00:01Z") };
+function timelineCursor(cursor?: CursorInput) {
+  return cursor
+    ? { epoch: cursor.epoch ?? "epoch-1", seq: cursor.seq, anchorSeq: cursor.seq }
+    : undefined;
+}
+
+function assistant(
+  text: string,
+  options: string | { id?: string; cursor?: CursorInput } = {},
+): StreamItem {
+  const resolved = typeof options === "string" ? { id: options } : options;
+  const cursor = timelineCursor(resolved.cursor);
+  return {
+    kind: "assistant_message",
+    id: resolved.id ?? "a1",
+    text,
+    timestamp: new Date("2026-12-24T00:00:00Z"),
+    ...(cursor ? { timelineCursor: cursor } : {}),
+  };
+}
+
+function user(text: string, id = "u1", cursor?: CursorInput): StreamItem {
+  const position = timelineCursor(cursor);
+  return {
+    kind: "user_message",
+    id,
+    text,
+    timestamp: new Date("2026-12-24T00:00:01Z"),
+    ...(position ? { timelineCursor: position } : {}),
+  };
 }
 
 function planToolCall(
   text: string,
-  options: { id?: string; approved?: boolean; status?: "running" | "completed" } = {},
+  options: {
+    id?: string;
+    name?: string;
+    approved?: boolean;
+    status?: AgentToolCallStatus;
+    cursor?: CursorInput;
+  } = {},
 ): StreamItem {
+  const cursor = timelineCursor(options.cursor);
   return {
     kind: "tool_call",
     id: options.id ?? "plan-tool",
     timestamp: new Date("2026-12-24T00:00:02Z"),
+    ...(cursor ? { timelineCursor: cursor } : {}),
     payload: {
       source: "agent",
       data: {
         provider: "codex",
         callId: "plan-call",
-        name: "plan",
+        name: options.name ?? "plan_approval",
         status: options.status ?? "completed",
         error: null,
         detail: { type: "plan", text },
@@ -63,13 +101,16 @@ describe("dev workflow markers", () => {
     expect(readDevWorkflow(items)).toEqual({
       stage: "plan",
       plan: "先改配置，再补预览。",
+      proposalPlan: null,
       pendingPlan: false,
       needsYou: true,
       skipped: [],
+      seen: ["requirements", "plan"],
       notes: {
         requirements: "先写目标。",
         plan: "## 计划\n先改配置，再补预览。\n\n## 验收\n网页和手机。",
       },
+      cursor: null,
     });
   });
 
@@ -77,27 +118,54 @@ describe("dev workflow markers", () => {
     expect(readDevWorkflow([assistant("这个报错是空指针。")])).toBeNull();
   });
 
-  it("keeps pending plan approval separate from chat confirmation", () => {
+  it("keeps a pending proposal separate from the formal plan and chat confirmation", () => {
     const workflow = readDevWorkflow(
       [assistant("阶段：方案规划\n\n## 计划\n旧计划")],
-      [pendingPlan("用计划模式写出的方案")],
+      [pendingPlan("待审批方案")],
     );
     expect(workflow).toMatchObject({
-      plan: "用计划模式写出的方案",
+      plan: "旧计划",
+      proposalPlan: "待审批方案",
       pendingPlan: true,
       needsYou: false,
     });
     expect(workflowNeedsYou("plan", true)).toBe(false);
   });
 
-  it("keeps the approved timeline plan after the approval card disappears", () => {
+  it("keeps running approvals transient and promotes the plan only after approval", () => {
+    const running = readDevWorkflow([
+      assistant("阶段：方案规划\n\n## 计划\n旧正式计划"),
+      planToolCall("待审批提案", { status: "running" }),
+    ]);
+    expect(running).toMatchObject({
+      plan: "旧正式计划",
+      proposalPlan: "待审批提案",
+      pendingPlan: true,
+      needsYou: false,
+    });
+
+    const approved = readDevWorkflow([
+      assistant("阶段：方案规划\n\n## 计划\n旧正式计划"),
+      planToolCall("待审批提案", { status: "running" }),
+      planToolCall("待审批提案", { approved: true, status: "completed" }),
+    ]);
+    expect(approved).toMatchObject({
+      plan: "待审批提案",
+      proposalPlan: null,
+      pendingPlan: false,
+      needsYou: false,
+    });
+  });
+
+  it("reads a completed formal plan tool call", () => {
     const workflow = readDevWorkflow([
       assistant("阶段：方案规划\n请确认计划。"),
-      planToolCall("审批后的正式计划", { approved: true }),
+      planToolCall("工具生成的正式计划", { name: "plan", status: "completed" }),
     ]);
     expect(workflow).toMatchObject({
       stage: "plan",
-      plan: "审批后的正式计划",
+      plan: "工具生成的正式计划",
+      proposalPlan: null,
       pendingPlan: false,
       needsYou: false,
     });
@@ -115,13 +183,20 @@ describe("dev workflow markers", () => {
     expect(parseDevWorkflowStage("阶段：方案规划：\n先写计划。")).toBe("plan");
     expect(extractPinnedPlan("## Plan\nKeep the rail.\n\n## Notes\nSkip.")).toBe("Keep the rail.");
     expect(extractPinnedPlan("##计划\n只改脚本。\n\n##验收\n通过。")).toBe("只改脚本。");
+    expect(extractPinnedPlan("## Plan\nGoal\n### Detail\nKeep\n# Review\nDrop.")).toBe(
+      "Goal\n### Detail\nKeep",
+    );
   });
 
-  it("ignores examples inside fenced code and malformed stage lines", () => {
+  it("ignores fenced examples, including fenced code inside blockquotes", () => {
     const fencedText = "```md\n阶段：验收\n## 计划\n示例计划\n```\n普通说明。";
     expect(parseDevWorkflowStage(fencedText)).toBeNull();
     expect(extractPinnedPlan(fencedText)).toBeNull();
     expect(readDevWorkflow([assistant(fencedText)])).toBeNull();
+
+    const quotedFence = "> ```md\n> Stage: Review\n> ````\n阶段：验收\n看结果。";
+    expect(parseDevWorkflowStage(quotedFence)).toBe("accept");
+    expect(extractPinnedPlan("> ```md\n> ## 计划\n> 示例计划\n> ```\n")).toBeNull();
     expect(parseDevWorkflowStage("阶段：\n验收")).toBeNull();
     expect(parseDevWorkflowStage("Stage: constructor")).toBeNull();
   });
@@ -161,6 +236,38 @@ describe("dev workflow markers", () => {
     expect(workflow?.stage).toBe("accept");
   });
 
+  it("starts a clean workflow when requirements begins again in full history", () => {
+    const workflow = readDevWorkflow([
+      assistant("阶段：方案规划\n\n## 计划\n旧计划。", "a1"),
+      assistant("阶段：验收\n旧验收。", "a2"),
+      assistant("阶段：整理需求\n新任务。", "a3"),
+    ]);
+    expect(workflow).toMatchObject({
+      stage: "requirements",
+      plan: null,
+      proposalPlan: null,
+      pendingPlan: false,
+      needsYou: true,
+      skipped: [],
+      seen: ["requirements"],
+      notes: { requirements: "新任务。" },
+    });
+  });
+
+  it("tracks relevant timeline cursors", () => {
+    const workflow = readDevWorkflow([
+      assistant("阶段：整理需求\n先写范围。", { id: "a1", cursor: { seq: 2 } }),
+      user("就按这个范围。", "u1", { seq: 3 }),
+      assistant("阶段：方案规划\n\n## 计划\n正式计划。", {
+        id: "a2",
+        cursor: { seq: 4 },
+      }),
+    ]);
+    expect(workflow?.cursor).toEqual({ epoch: "epoch-1", seq: 4 });
+    expect(workflow?.seen).toEqual(["requirements", "plan"]);
+    expect(workflow?.needsYou).toBe(true);
+  });
+
   it("merges a partial tail without dropping earlier plan, notes, or skipped state", () => {
     const remembered = readDevWorkflow([
       assistant("阶段：方案规划\n\n## 计划\n只改脚本。", "a1"),
@@ -179,21 +286,82 @@ describe("dev workflow markers", () => {
     });
   });
 
-  it("does not revive a pending-only plan in a partial merge", () => {
+  it("lets a real mockup stage cancel a remembered skipped inference", () => {
+    const remembered = readDevWorkflow([
+      assistant("阶段：方案规划\n\n## 计划\n只改脚本。", "a1"),
+      assistant("阶段：分派干活\n当前会话做完。", "a2"),
+    ]);
+    const live = readDevWorkflow([
+      assistant("阶段：方案规划\n\n## 计划\n只改脚本。", "a1"),
+      assistant("阶段：效果呈现\n效果图已确认。", "a2"),
+      assistant("阶段：分派干活\n当前会话做完。", "a3"),
+    ]);
+    expect(mergePartialWorkflow(remembered, live!).skipped).toEqual([]);
+    expect(mergePartialWorkflow(remembered, live!).seen).toContain("mockup");
+  });
+
+  it("does not revive a pending-only proposal in a partial merge", () => {
     const remembered = readDevWorkflow(
-      [assistant("阶段：方案规划\n请确认。")],
-      [pendingPlan("待审批计划")],
+      [assistant("阶段：方案规划\n\n## 计划\n正式旧计划")],
+      [pendingPlan("待审批提案")],
     );
-    const live = readDevWorkflow([assistant("阶段：方案规划\n请确认。")]);
+    const live = readDevWorkflow([assistant("阶段：方案规划\n\n## 计划\n正式旧计划")]);
     expect(mergePartialWorkflow(remembered, live!)).toMatchObject({
-      plan: null,
+      plan: "正式旧计划",
+      proposalPlan: null,
       pendingPlan: false,
+      needsYou: true,
     });
   });
 
-  it("starts clean when requirements begins again in the same session", () => {
+  it("starts clean when requirements begins again in a partial merge", () => {
     const remembered = readDevWorkflow([assistant("阶段：验收\n旧任务。", "a1")])!;
     const live = readDevWorkflow([assistant("阶段：整理需求\n新任务。", "a2")])!;
     expect(mergePartialWorkflow(remembered, live)).toEqual(live);
+  });
+
+  it("applies newer replies and plan events when the stage marker is on an older page", () => {
+    const base = readDevWorkflow([
+      assistant("阶段：评审\n请确认。", { id: "a1", cursor: { seq: 10 } }),
+    ])!;
+    const updated = applyDevWorkflowUpdates(base, [
+      user("旧消息", "u0", { seq: 5 }),
+      user("评审通过。", "u1", { seq: 11 }),
+    ]);
+    expect(updated).toMatchObject({
+      stage: "review",
+      needsYou: false,
+      cursor: { epoch: "epoch-1", seq: 11 },
+    });
+  });
+
+  it("applies an approved plan card to a remembered plan-stage state", () => {
+    const base = readDevWorkflow(
+      [assistant("阶段：方案规划\n\n## 计划\n旧正式计划。", { id: "a1", cursor: { seq: 10 } })],
+      [pendingPlan("待审批提案")],
+    )!;
+    const updated = applyDevWorkflowUpdates(base, [
+      planToolCall("新正式计划。", {
+        approved: true,
+        status: "completed",
+        cursor: { seq: 12 },
+      }),
+    ]);
+    expect(updated).toMatchObject({
+      plan: "新正式计划。",
+      proposalPlan: null,
+      pendingPlan: false,
+      needsYou: false,
+      cursor: { epoch: "epoch-1", seq: 12 },
+    });
+    expect(
+      applyDevWorkflowUpdates(updated!, [
+        planToolCall("过期拒绝", {
+          approved: false,
+          status: "completed",
+          cursor: { seq: 6 },
+        }),
+      ]),
+    ).toMatchObject({ plan: "新正式计划。", pendingPlan: false });
   });
 });

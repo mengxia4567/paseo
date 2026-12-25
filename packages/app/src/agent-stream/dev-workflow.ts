@@ -1,4 +1,4 @@
-import type { StreamItem } from "@/types/stream";
+import type { AgentToolCallStatus, StreamItem } from "@/types/stream";
 import type { PendingPermission } from "@/types/shared";
 
 export const DEV_WORKFLOW_STAGES = [
@@ -13,15 +13,24 @@ export const DEV_WORKFLOW_STAGES = [
 
 export type DevWorkflowStage = (typeof DEV_WORKFLOW_STAGES)[number];
 
+export interface DevWorkflowCursor {
+  epoch: string;
+  seq: number;
+}
+
 export interface DevWorkflowState {
   stage: DevWorkflowStage;
-  /** The plan shown in the rail: a pending approval plan, a timeline plan, or a `## 计划` block. */
+  /** The formal plan persisted with the workflow. */
   plan: string | null;
-  /** True when the displayed plan is waiting on the plan approval card rather than chat text. */
+  /** A pending approval proposal; never persisted. */
+  proposalPlan: string | null;
   pendingPlan: boolean;
   needsYou: boolean;
   skipped: readonly DevWorkflowStage[];
+  seen: readonly DevWorkflowStage[];
   notes: Partial<Record<DevWorkflowStage, string>>;
+  /** Latest relevant timeline event folded into this state. */
+  cursor: DevWorkflowCursor | null;
 }
 
 const STAGE_ALIASES: Record<string, DevWorkflowStage> = {
@@ -47,9 +56,9 @@ const STAGE_ALIASES: Record<string, DevWorkflowStage> = {
 };
 
 const STAGE_LINE =
-  /^[ \t]*(?:>[ \t]*)*(?:(?:#{1,6}|[-*+]|\d+[.)])[ \t]+)?(?:\*\*|__|\*|_|`)?[ \t]*(?:阶段|Stage)[ \t]*(?:\*\*|__|\*|_|`)?[ \t]*[:：][ \t]*(?:\*\*|__|\*|_|`)?[ \t]*(.+?)[ \t]*(?:\*\*|__|\*|_|`)?[ \t]*$/i;
+  /^[ \t]*(?:(?:#{1,6}|[-*+]|\d+[.)])[ \t]+)?(?:\*\*|__|\*|_|`)?[ \t]*(?:阶段|Stage)[ \t]*(?:\*\*|__|\*|_|`)?[ \t]*[:：][ \t]*(?:\*\*|__|\*|_|`)?[ \t]*(.+?)[ \t]*(?:\*\*|__|\*|_|`)?[ \t]*$/i;
 const PLAN_HEADING = /^##[ \t]*(?:计划|Plan)[ \t]*$/i;
-const NEXT_SECTION_HEADING = /^##(?!#)/;
+const NEXT_SECTION_HEADING = /^#{1,2}(?!#)/;
 const NEEDS_YOU_STAGES = new Set<DevWorkflowStage>([
   "requirements",
   "plan",
@@ -63,16 +72,57 @@ const NOTE_LIMIT = 280;
 interface FenceState {
   char: "`" | "~";
   length: number;
+  quoteDepth: number;
 }
 
 interface ScannedLine {
   line: string;
+  content: string;
   index: number;
   unfenced: boolean;
 }
 
+interface PlanToolCallInfo {
+  text: string;
+  status: AgentToolCallStatus;
+  approved: boolean | null;
+  name: string;
+}
+
+interface ParsedWorkflowItem {
+  cursor: DevWorkflowCursor | null;
+  user: boolean;
+  stage: DevWorkflowStage | null;
+  note: string | null;
+  planHeading: string | null;
+  planTool: PlanToolCallInfo | null;
+}
+
+interface WorkflowAccumulator {
+  stage: DevWorkflowStage | null;
+  plan: string | null;
+  proposalPlan: string | null;
+  pendingPlan: boolean;
+  awaitingReply: boolean;
+  seen: Set<DevWorkflowStage>;
+  notes: Partial<Record<DevWorkflowStage, string>>;
+  cursor: DevWorkflowCursor | null;
+}
+
 export function workflowNeedsYou(stage: DevWorkflowStage, pendingPlan = false): boolean {
   return !pendingPlan && NEEDS_YOU_STAGES.has(stage);
+}
+
+function stripBlockquotePrefix(line: string): { content: string; depth: number } {
+  let content = line;
+  let depth = 0;
+  while (true) {
+    const match = /^ {0,3}>[ \t]?/.exec(content);
+    if (!match) break;
+    content = content.slice(match[0].length);
+    depth += 1;
+  }
+  return { content, depth };
 }
 
 function scanLines(text: string): ScannedLine[] {
@@ -81,14 +131,16 @@ function scanLines(text: string): ScannedLine[] {
   let fence: FenceState | null = null;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
-    const trimmed = line.trimStart();
+    const { content, depth } = stripBlockquotePrefix(line);
+    if (fence && depth < fence.quoteDepth) fence = null;
+    const trimmed = content.trimStart();
     const marker = /^(`{3,}|~{3,})/.exec(trimmed);
     if (marker) {
       const char = marker[1]?.[0] as "`" | "~";
       const length = marker[1]?.length ?? 0;
       if (!fence) {
-        fence = { char, length };
-        scanned.push({ line, index, unfenced: false });
+        fence = { char, length, quoteDepth: depth };
+        scanned.push({ line, content, index, unfenced: false });
         continue;
       }
       if (
@@ -97,11 +149,11 @@ function scanLines(text: string): ScannedLine[] {
         trimmed.slice(marker[1]?.length ?? 0).trim() === ""
       ) {
         fence = null;
-        scanned.push({ line, index, unfenced: false });
+        scanned.push({ line, content, index, unfenced: false });
         continue;
       }
     }
-    scanned.push({ line, index, unfenced: fence === null });
+    scanned.push({ line, content, index, unfenced: fence === null });
   }
   return scanned;
 }
@@ -126,7 +178,7 @@ function parseStageLine(line: string): DevWorkflowStage | null {
 function findStageMarker(text: string): { stage: DevWorkflowStage; lineIndex: number } | null {
   for (const entry of scanLines(text)) {
     if (!entry.unfenced) continue;
-    const stage = parseStageLine(entry.line);
+    const stage = parseStageLine(entry.content);
     if (stage) return { stage, lineIndex: entry.index };
   }
   return null;
@@ -138,12 +190,12 @@ export function parseDevWorkflowStage(text: string): DevWorkflowStage | null {
 
 export function extractPinnedPlan(text: string): string | null {
   const scanned = scanLines(text);
-  const heading = scanned.find((entry) => entry.unfenced && PLAN_HEADING.test(entry.line));
+  const heading = scanned.find((entry) => entry.unfenced && PLAN_HEADING.test(entry.content));
   if (!heading) return null;
   const body: string[] = [];
   for (const entry of scanned) {
     if (entry.index <= heading.index) continue;
-    if (entry.unfenced && NEXT_SECTION_HEADING.test(entry.line)) break;
+    if (entry.unfenced && NEXT_SECTION_HEADING.test(entry.content)) break;
     body.push(entry.line);
   }
   const plan = body.join("\n").trim();
@@ -164,7 +216,7 @@ export function readPendingPlan(permissions: readonly PendingPermission[]): stri
 
 function stripStageLine(text: string): string {
   const scanned = scanLines(text);
-  const marker = scanned.find((entry) => entry.unfenced && parseStageLine(entry.line) !== null);
+  const marker = scanned.find((entry) => entry.unfenced && parseStageLine(entry.content) !== null);
   if (!marker) return text.trim();
   return scanned
     .filter((entry) => entry.index !== marker.index)
@@ -185,33 +237,205 @@ function skippedStages(seen: ReadonlySet<DevWorkflowStage>): DevWorkflowStage[] 
   return afterPlan.some((stage) => seen.has(stage)) ? ["mockup"] : [];
 }
 
-/** Merge a partial tail with the last known snapshot without reviving a pending-only plan. */
-export function mergePartialWorkflow(
-  remembered: DevWorkflowState | null,
-  live: DevWorkflowState,
-): DevWorkflowState {
-  if (!remembered || live.stage === "requirements") return live;
-  const fallbackPlan = remembered.pendingPlan ? null : remembered.plan;
-  return {
-    stage: live.stage,
-    plan: live.plan ?? fallbackPlan,
-    pendingPlan: live.pendingPlan,
-    needsYou: live.needsYou,
-    skipped: live.skipped.length > 0 ? live.skipped : remembered.skipped,
-    notes: { ...remembered.notes, ...live.notes },
-  };
+function seenList(seen: ReadonlySet<DevWorkflowStage>): DevWorkflowStage[] {
+  return DEV_WORKFLOW_STAGES.filter((stage) => seen.has(stage));
 }
 
-function readPlanToolCall(item: StreamItem): { text: string | null; resolved: boolean } | null {
+function cursorOf(item: StreamItem): DevWorkflowCursor | null {
+  if (
+    item.kind !== "user_message" &&
+    item.kind !== "assistant_message" &&
+    item.kind !== "tool_call"
+  ) {
+    return null;
+  }
+  return item.timelineCursor
+    ? { epoch: item.timelineCursor.epoch, seq: item.timelineCursor.seq }
+    : null;
+}
+
+function laterCursor(
+  first: DevWorkflowCursor | null,
+  second: DevWorkflowCursor | null,
+): DevWorkflowCursor | null {
+  if (!first) return second;
+  if (!second) return first;
+  if (first.epoch !== second.epoch) return first;
+  return first.seq >= second.seq ? first : second;
+}
+
+function advanceCursor(acc: WorkflowAccumulator, cursor: DevWorkflowCursor | null): void {
+  acc.cursor = laterCursor(acc.cursor, cursor);
+}
+
+function readPlanToolCall(item: StreamItem): PlanToolCallInfo | null {
   if (item.kind !== "tool_call" || item.payload.source !== "agent") return null;
   const data = item.payload.data;
   if (data.detail?.type !== "plan") return null;
   return {
-    text: data.detail.text.trim() || null,
-    resolved:
-      data.metadata?.approved === true ||
-      data.metadata?.approved === false ||
-      data.status === "running",
+    text: data.detail.text.trim(),
+    status: data.status,
+    approved: typeof data.metadata?.approved === "boolean" ? data.metadata.approved : null,
+    name: data.name,
+  };
+}
+
+function parseWorkflowItem(item: StreamItem): ParsedWorkflowItem | null {
+  const cursor = cursorOf(item);
+  if (item.kind === "user_message") {
+    return {
+      cursor,
+      user: true,
+      stage: null,
+      note: null,
+      planHeading: null,
+      planTool: null,
+    };
+  }
+  if (item.kind === "assistant_message") {
+    const marker = findStageMarker(item.text);
+    const planHeading = extractPinnedPlan(item.text);
+    if (!marker && !planHeading) return null;
+    return {
+      cursor,
+      user: false,
+      stage: marker?.stage ?? null,
+      note: marker ? clipNote(item.text) : null,
+      planHeading,
+      planTool: null,
+    };
+  }
+  const planTool = readPlanToolCall(item);
+  if (!planTool) return null;
+  return {
+    cursor,
+    user: false,
+    stage: null,
+    note: null,
+    planHeading: null,
+    planTool,
+  };
+}
+
+function createAccumulator(base?: DevWorkflowState | null): WorkflowAccumulator {
+  if (!base) {
+    return {
+      stage: null,
+      plan: null,
+      proposalPlan: null,
+      pendingPlan: false,
+      awaitingReply: false,
+      seen: new Set(),
+      notes: {},
+      cursor: null,
+    };
+  }
+  return {
+    stage: base.stage,
+    plan: base.plan,
+    proposalPlan: base.pendingPlan ? base.proposalPlan : null,
+    pendingPlan: base.pendingPlan,
+    awaitingReply: base.needsYou,
+    seen: new Set(base.seen),
+    notes: { ...base.notes },
+    cursor: base.cursor,
+  };
+}
+
+function applyStageMarker(
+  acc: WorkflowAccumulator,
+  stage: DevWorkflowStage,
+  note: string | null,
+): void {
+  if (stage === "requirements" && acc.stage !== null && acc.stage !== "requirements") {
+    acc.plan = null;
+    acc.proposalPlan = null;
+    acc.pendingPlan = false;
+    acc.seen.clear();
+    acc.notes = {};
+  }
+  acc.stage = stage;
+  acc.seen.add(stage);
+  acc.awaitingReply = workflowNeedsYou(stage);
+  if (stage !== "plan") {
+    acc.proposalPlan = null;
+    acc.pendingPlan = false;
+  }
+  if (note) acc.notes[stage] = note;
+}
+
+function applyPlanHeading(acc: WorkflowAccumulator, planHeading: string): void {
+  const changed = acc.plan !== planHeading;
+  acc.plan = planHeading;
+  if (acc.stage === "plan" && !acc.pendingPlan && changed) acc.awaitingReply = true;
+}
+
+function applyPlanToolCall(acc: WorkflowAccumulator, tool: PlanToolCallInfo): void {
+  if (tool.status === "running") {
+    acc.proposalPlan = tool.text || acc.proposalPlan;
+    acc.pendingPlan = true;
+    acc.awaitingReply = false;
+    return;
+  }
+  if (tool.approved === true) {
+    if (tool.text) acc.plan = tool.text;
+    acc.proposalPlan = null;
+    acc.pendingPlan = false;
+    acc.awaitingReply = false;
+    return;
+  }
+  if (tool.approved === false || tool.status === "canceled" || tool.status === "failed") {
+    acc.proposalPlan = null;
+    acc.pendingPlan = false;
+    acc.awaitingReply = false;
+    return;
+  }
+  if (tool.name !== "plan_approval") {
+    if (tool.text) acc.plan = tool.text;
+    acc.proposalPlan = null;
+    acc.pendingPlan = false;
+    acc.awaitingReply = false;
+    return;
+  }
+  // A completed approval item without an explicit outcome is still only a proposal.
+  acc.proposalPlan = tool.text || acc.proposalPlan;
+  acc.pendingPlan = true;
+  acc.awaitingReply = false;
+}
+
+function applyParsedItem(acc: WorkflowAccumulator, item: ParsedWorkflowItem): void {
+  if (item.user) {
+    acc.awaitingReply = false;
+  }
+  if (item.stage) applyStageMarker(acc, item.stage, item.note);
+  if (item.planHeading) applyPlanHeading(acc, item.planHeading);
+  if (item.planTool) applyPlanToolCall(acc, item.planTool);
+  advanceCursor(acc, item.cursor);
+}
+
+function applyPendingPermissions(
+  acc: WorkflowAccumulator,
+  permissions: readonly PendingPermission[],
+): void {
+  const pendingText = readPendingPlan(permissions);
+  if (!pendingText) return;
+  acc.proposalPlan = pendingText;
+  acc.pendingPlan = true;
+  acc.awaitingReply = false;
+}
+
+function finalizeAccumulator(acc: WorkflowAccumulator): DevWorkflowState | null {
+  if (!acc.stage) return null;
+  return {
+    stage: acc.stage,
+    plan: acc.plan,
+    proposalPlan: acc.pendingPlan ? acc.proposalPlan : null,
+    pendingPlan: acc.pendingPlan,
+    needsYou: acc.pendingPlan ? false : acc.awaitingReply,
+    skipped: skippedStages(acc.seen),
+    seen: seenList(acc.seen),
+    notes: { ...acc.notes },
+    cursor: acc.cursor,
   };
 }
 
@@ -219,48 +443,59 @@ export function readDevWorkflow(
   items: readonly StreamItem[],
   permissions: readonly PendingPermission[] = [],
 ): DevWorkflowState | null {
-  let stage: DevWorkflowStage | null = null;
-  let plan: string | null = null;
-  let awaitingReply = false;
-  const seen = new Set<DevWorkflowStage>();
-  const notes: Partial<Record<DevWorkflowStage, string>> = {};
-
+  const acc = createAccumulator(null);
   for (const item of items) {
-    if (item.kind === "user_message") {
-      awaitingReply = false;
-      continue;
-    }
-    if (item.kind === "assistant_message") {
-      const marker = findStageMarker(item.text);
-      if (marker) {
-        stage = marker.stage;
-        seen.add(stage);
-        awaitingReply = workflowNeedsYou(stage);
-        const note = clipNote(item.text);
-        if (note) notes[stage] = note;
-      }
-      const nextPlan = extractPinnedPlan(item.text);
-      if (nextPlan) {
-        plan = nextPlan;
-        if (stage === "plan") awaitingReply = workflowNeedsYou(stage);
-      }
-      continue;
-    }
-    const toolPlan = readPlanToolCall(item);
-    if (!toolPlan) continue;
-    if (toolPlan.text) plan = toolPlan.text;
-    if (toolPlan.resolved && stage === "plan") awaitingReply = false;
+    const parsed = parseWorkflowItem(item);
+    if (parsed) applyParsedItem(acc, parsed);
   }
+  applyPendingPermissions(acc, permissions);
+  return finalizeAccumulator(acc);
+}
 
-  const pendingPlanText = readPendingPlan(permissions);
-  const pendingPlan = pendingPlanText !== null;
-  if (!stage) return null;
+/**
+ * Fold newer timeline rows onto a remembered state when the stage marker itself is on an
+ * older page. Events at or before the remembered cursor are already represented.
+ */
+export function applyDevWorkflowUpdates(
+  base: DevWorkflowState | null,
+  items: readonly StreamItem[],
+  permissions: readonly PendingPermission[] = [],
+): DevWorkflowState | null {
+  if (!base) return null;
+  const acc = createAccumulator(base);
+  for (const item of items) {
+    const parsed = parseWorkflowItem(item);
+    if (!parsed) continue;
+    if (parsed.cursor && acc.cursor) {
+      if (parsed.cursor.epoch !== acc.cursor.epoch) continue;
+      if (parsed.cursor.seq <= acc.cursor.seq) continue;
+    }
+    applyParsedItem(acc, parsed);
+  }
+  applyPendingPermissions(acc, permissions);
+  return finalizeAccumulator(acc);
+}
+
+/** Merge a partial tail with the last known snapshot without reviving a pending-only plan. */
+export function mergePartialWorkflow(
+  remembered: DevWorkflowState | null,
+  live: DevWorkflowState,
+): DevWorkflowState {
+  if (!remembered || live.stage === "requirements") return live;
+  const seen = new Set<DevWorkflowStage>([...remembered.seen, ...live.seen]);
+  let skipped = skippedStages(seen);
+  if (skipped.length === 0 && !seen.has("mockup") && remembered.skipped.includes("mockup")) {
+    skipped = ["mockup"];
+  }
   return {
-    stage,
-    plan: pendingPlanText ?? plan,
-    pendingPlan,
-    needsYou: pendingPlan ? false : awaitingReply,
-    skipped: skippedStages(seen),
-    notes,
+    stage: live.stage,
+    plan: live.plan ?? remembered.plan,
+    proposalPlan: live.proposalPlan,
+    pendingPlan: live.pendingPlan,
+    needsYou: live.needsYou,
+    skipped,
+    seen: seenList(seen),
+    notes: { ...remembered.notes, ...live.notes },
+    cursor: laterCursor(live.cursor, remembered.cursor),
   };
 }

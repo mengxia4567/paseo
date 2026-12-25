@@ -1,5 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AccessibilityInfo,
+  ScrollView,
+  Text,
+  View,
+  findNodeHandle,
+  type LayoutChangeEvent,
+} from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { useShallow } from "zustand/shallow";
@@ -7,12 +14,14 @@ import { PlanCard } from "@/components/plan-card";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { CHAT_COLUMN_RAIL_DATASET } from "@/chat-rail";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { isWeb } from "@/constants/platform";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useAgentStreamTail } from "@/agent-stream/use-agent-stream-tail";
 import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
 import type { PendingPermission } from "@/types/shared";
 import {
   DEV_WORKFLOW_STAGES,
+  applyDevWorkflowUpdates,
   mergePartialWorkflow,
   readDevWorkflow,
   type DevWorkflowStage,
@@ -29,6 +38,7 @@ import {
 const EMPTY_PERMISSIONS: PendingPermission[] = [];
 const COLLAPSED_ACCESSIBILITY_STATE = { expanded: false };
 const EXPANDED_ACCESSIBILITY_STATE = { expanded: true };
+const PERSIST_DEBOUNCE_MS = 250;
 
 function stageState(
   stage: DevWorkflowStage,
@@ -70,21 +80,82 @@ function inspectBody(
   return t("agentStream.workflow.inspectEmpty");
 }
 
-function sessionKey(serverId: string, agentId: string, rewindKey: string | null): string {
-  return `${serverId}:${agentId}:${rewindKey ?? ""}`;
+function workflowRailCopy(
+  t: (key: string) => string,
+  workflow: DevWorkflowState,
+  progress: string,
+  currentLabel: string,
+) {
+  let badge = "";
+  if (workflow.pendingPlan) {
+    badge = t("agentStream.workflow.planApprovalShort");
+  } else if (workflow.stage === "deploy") {
+    badge = t("agentStream.workflow.deployShort");
+  } else if (workflow.needsYou) {
+    badge = t("agentStream.workflow.waiting");
+  }
+  let detailHint: string | null = null;
+  if (workflow.pendingPlan) {
+    detailHint = t("agentStream.workflow.planApprovalHint");
+  } else if (workflow.stage === "deploy") {
+    detailHint = t("agentStream.workflow.deployHint");
+  } else if (workflow.needsYou) {
+    detailHint = t("agentStream.workflow.needsYou");
+  }
+  return {
+    badge,
+    detailHint,
+    accented: workflow.pendingPlan || workflow.needsYou || workflow.stage === "deploy",
+    expandLabel: [progress, currentLabel, badge, t("agentStream.workflow.expand")]
+      .filter(Boolean)
+      .join(" · "),
+  };
 }
 
-function workflowSignature(
+function historyKey(
   serverId: string,
   agentId: string,
+  known: boolean,
+  epoch: string | null,
+  rewindKey: string | null,
+): string {
+  return `${serverId}:${agentId}:${known ? "1" : "0"}:${epoch ?? ""}:${rewindKey ?? ""}`;
+}
+
+function persistedSignature(
+  serverId: string,
+  agentId: string,
+  known: boolean,
+  epoch: string | null,
   rewindKey: string | null,
   workflow: DevWorkflowState,
 ): string {
-  return `${sessionKey(serverId, agentId, rewindKey)}\u0000${JSON.stringify(workflow)}`;
+  return `${historyKey(serverId, agentId, known, epoch, rewindKey)}\u0000${JSON.stringify([
+    workflow.stage,
+    workflow.plan,
+    workflow.needsYou,
+    workflow.skipped,
+    workflow.seen,
+    workflow.notes,
+    workflow.cursor,
+  ])}`;
+}
+
+function focusControl(node: View | null): void {
+  if (!node) return;
+  if (isWeb) {
+    (node as unknown as { focus?: () => void }).focus?.();
+    return;
+  }
+  const handle = findNodeHandle(node);
+  if (handle) AccessibilityInfo.setAccessibilityFocus(handle);
 }
 
 export function useDevWorkflow(serverId: string, agentId: string): DevWorkflowState | null {
   const streamItems = useAgentStreamTail(serverId, agentId);
+  const streamHead = useSessionStore((state) =>
+    state.sessions[serverId]?.agentStreamHead.get(agentId),
+  );
   const permissions = useSessionStore(
     useShallow((state) => {
       const all = state.sessions[serverId]?.pendingPermissions;
@@ -99,19 +170,30 @@ export function useDevWorkflow(serverId: string, agentId: string): DevWorkflowSt
   const timeline = useSessionStore(
     useShallow((state) => {
       const session = state.sessions[serverId];
-      if (!session) return { complete: false, rewindKey: null };
+      if (!session) {
+        return { complete: false, detached: false, known: false, epoch: null, rewindKey: null };
+      }
       const selected = selectAgentTimelineState(session, agentId);
       const rewind = session.agentTimelineLatestRewind.get(agentId);
+      const cursor = session.agentTimelineCursor.get(agentId);
       return {
         complete:
           selected.status === "synced" && selected.older === "none" && selected.newer === "none",
+        detached: selected.status === "synced" && selected.newer === "available",
+        known: selected.status === "synced" || cursor !== undefined,
+        epoch: cursor?.epoch ?? null,
         rewindKey: rewind ? `${rewind.epoch}:${rewind.seq}` : null,
       };
     }),
   );
-  const live = useMemo(
-    () => readDevWorkflow(streamItems ?? [], permissions),
-    [permissions, streamItems],
+  const combinedItems = useMemo(() => {
+    if (streamItems === undefined) return undefined;
+    if (!streamHead || streamHead.length === 0) return streamItems;
+    return [...streamItems, ...streamHead];
+  }, [streamHead, streamItems]);
+  const liveSnapshot = useMemo(
+    () => (combinedItems ? readDevWorkflow(combinedItems, permissions) : null),
+    [combinedItems, permissions],
   );
   const [rememberedState, setRememberedState] = useState<{
     key: string;
@@ -119,21 +201,38 @@ export function useDevWorkflow(serverId: string, agentId: string): DevWorkflowSt
   } | null>(null);
   const [restoredKey, setRestoredKey] = useState<string | null>(null);
   const savedRef = useRef<string | null>(null);
-  const key = sessionKey(serverId, agentId, timeline.rewindKey);
+  const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const key = historyKey(serverId, agentId, timeline.known, timeline.epoch, timeline.rewindKey);
   const remembered = rememberedState?.key === key ? rememberedState.workflow : null;
   const restored = restoredKey === key;
 
   useEffect(() => {
     let cancelled = false;
-    const currentKey = sessionKey(serverId, agentId, timeline.rewindKey);
-    void readRememberedWorkflow(serverId, agentId, timeline.rewindKey)
+    const currentKey = historyKey(
+      serverId,
+      agentId,
+      timeline.known,
+      timeline.epoch,
+      timeline.rewindKey,
+    );
+    void readRememberedWorkflow(serverId, agentId, {
+      epoch: timeline.epoch,
+      rewindKey: timeline.known ? timeline.rewindKey : undefined,
+    })
       .catch(() => null)
       .then((saved) => {
         if (cancelled) return;
         const alreadyAdvanced = savedRef.current?.startsWith(`${currentKey}\u0000`) === true;
         if (!alreadyAdvanced) {
           if (saved) {
-            savedRef.current = workflowSignature(serverId, agentId, timeline.rewindKey, saved);
+            savedRef.current = persistedSignature(
+              serverId,
+              agentId,
+              timeline.known,
+              timeline.epoch,
+              timeline.rewindKey,
+              saved,
+            );
           }
           setRememberedState({ key: currentKey, workflow: saved });
         }
@@ -143,34 +242,93 @@ export function useDevWorkflow(serverId: string, agentId: string): DevWorkflowSt
     return () => {
       cancelled = true;
     };
-  }, [agentId, serverId, timeline.rewindKey]);
+  }, [agentId, serverId, timeline.epoch, timeline.known, timeline.rewindKey]);
 
   const effective = useMemo(() => {
-    if (live) {
-      return !timeline.complete && restored ? mergePartialWorkflow(remembered, live) : live;
+    if (!combinedItems) return restored ? remembered : null;
+    if (timeline.detached) return restored ? remembered : null;
+    if (liveSnapshot) {
+      if (timeline.complete) return liveSnapshot;
+      return restored ? mergePartialWorkflow(remembered, liveSnapshot) : liveSnapshot;
     }
     if (timeline.complete) return null;
-    return restored ? remembered : null;
-  }, [live, remembered, restored, timeline.complete]);
+    if (!restored || !remembered) return restored ? remembered : null;
+    return applyDevWorkflowUpdates(remembered, combinedItems, permissions);
+  }, [
+    combinedItems,
+    liveSnapshot,
+    permissions,
+    remembered,
+    restored,
+    timeline.complete,
+    timeline.detached,
+  ]);
 
   useEffect(() => {
-    if (!effective) return;
-    if (!timeline.complete && !restored) return;
-    const signature = workflowSignature(serverId, agentId, timeline.rewindKey, effective);
-    if (savedRef.current === signature) return;
-    savedRef.current = signature;
-    setRememberedState({ key, workflow: effective });
-    void rememberWorkflow(serverId, agentId, effective, timeline.rewindKey);
-  }, [agentId, effective, key, restored, serverId, timeline.complete, timeline.rewindKey]);
-
-  useEffect(() => {
-    if (!timeline.complete || live || !restored) return;
+    if (!combinedItems || timeline.detached) return;
+    if (!timeline.complete || liveSnapshot || !restored) return;
+    if (persistTimerRef.current) {
+      clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
     const cleared = `${key}\u0000cleared`;
     if (savedRef.current === cleared) return;
     savedRef.current = cleared;
     setRememberedState({ key, workflow: null });
     void forgetWorkflow(serverId, agentId);
-  }, [agentId, key, live, restored, serverId, timeline.complete]);
+  }, [
+    agentId,
+    combinedItems,
+    key,
+    liveSnapshot,
+    restored,
+    serverId,
+    timeline.complete,
+    timeline.detached,
+  ]);
+
+  useEffect(() => {
+    if (!combinedItems || timeline.detached) return;
+    if (!timeline.known) return;
+    if (!effective) return;
+    if (!timeline.complete && !restored) return;
+    const signature = persistedSignature(
+      serverId,
+      agentId,
+      timeline.known,
+      timeline.epoch,
+      timeline.rewindKey,
+      effective,
+    );
+    if (savedRef.current === signature) return;
+    const timer = setTimeout(() => {
+      if (persistTimerRef.current === timer) persistTimerRef.current = null;
+      if (savedRef.current === signature) return;
+      savedRef.current = signature;
+      setRememberedState({ key, workflow: effective });
+      void rememberWorkflow(serverId, agentId, effective, {
+        epoch: timeline.epoch,
+        rewindKey: timeline.rewindKey,
+      });
+    }, PERSIST_DEBOUNCE_MS);
+    persistTimerRef.current = timer;
+    return () => {
+      clearTimeout(timer);
+      if (persistTimerRef.current === timer) persistTimerRef.current = null;
+    };
+  }, [
+    agentId,
+    combinedItems,
+    effective,
+    key,
+    restored,
+    serverId,
+    timeline.complete,
+    timeline.detached,
+    timeline.epoch,
+    timeline.known,
+    timeline.rewindKey,
+  ]);
 
   return effective;
 }
@@ -193,6 +351,24 @@ export function DevWorkflowRail({
   });
   const [inspect, setInspect] = useState<DevWorkflowStage | null>(null);
   const collapseTouchedRef = useRef(false);
+  const toggleRef = useRef<View>(null);
+  const stageRefs = useRef<Partial<Record<DevWorkflowStage, View | null>>>({});
+  const stageRefSetters = useMemo(() => {
+    const setters = {} as Record<DevWorkflowStage, (node: View | null) => void>;
+    for (const stage of DEV_WORKFLOW_STAGES) {
+      setters[stage] = (node) => {
+        stageRefs.current[stage] = node;
+      };
+    }
+    return setters;
+  }, []);
+  const restoreToggleFocusRef = useRef(false);
+  const restoreInspectFocusRef = useRef<DevWorkflowStage | null>(null);
+  const railRef = useRef<ScrollView>(null);
+  const railWidthRef = useRef(0);
+  const chipLayoutsRef = useRef<Partial<Record<DevWorkflowStage, { x: number; width: number }>>>(
+    {},
+  );
   const collapsed = collapseState.key === key ? collapseState.collapsed : true;
 
   useEffect(() => {
@@ -215,19 +391,64 @@ export function DevWorkflowRail({
     setInspect(null);
   }, [key]);
 
+  useEffect(() => {
+    if (restoreToggleFocusRef.current) {
+      restoreToggleFocusRef.current = false;
+      restoreInspectFocusRef.current = null;
+      focusControl(toggleRef.current);
+      return;
+    }
+    const stage = restoreInspectFocusRef.current;
+    if (!stage) return;
+    restoreInspectFocusRef.current = null;
+    focusControl(stageRefs.current[stage] ?? null);
+  }, [collapsed, inspect]);
+
+  const scrollCurrentIntoView = useStableEvent(() => {
+    const stage = workflow?.stage;
+    if (!stage) return;
+    const layout = chipLayoutsRef.current[stage];
+    const viewport = railWidthRef.current;
+    if (!layout || viewport <= 0) return;
+    const x = Math.max(0, layout.x + layout.width / 2 - viewport / 2);
+    railRef.current?.scrollTo({ x, animated: false });
+  });
+
+  useEffect(() => {
+    if (collapsed) return;
+    const frame = requestAnimationFrame(scrollCurrentIntoView);
+    return () => cancelAnimationFrame(frame);
+  }, [collapsed, compact, scrollCurrentIntoView, workflow?.stage]);
+
+  const handleStageLayout = useStableEvent(
+    (stage: DevWorkflowStage, layout: { x: number; width: number }) => {
+      chipLayoutsRef.current[stage] = layout;
+      if (workflow?.stage === stage) scrollCurrentIntoView();
+    },
+  );
+  const handleRailLayout = useStableEvent((event: LayoutChangeEvent) => {
+    railWidthRef.current = event.nativeEvent.layout.width;
+    scrollCurrentIntoView();
+  });
+
   const inspectStage = useStableEvent((stage: DevWorkflowStage) => {
     setInspect((current) => (current === stage ? null : stage));
   });
-  const closeInspect = useStableEvent(() => setInspect(null));
+  const closeInspect = useStableEvent(() => {
+    restoreInspectFocusRef.current = inspect;
+    setInspect(null);
+  });
   const toggleCollapsed = useStableEvent(() => {
     const next = !collapsed;
     collapseTouchedRef.current = true;
+    restoreToggleFocusRef.current = true;
     setCollapseState({ key, collapsed: next });
     if (next) setInspect(null);
     void rememberWorkflowCollapsed(serverId, agentId, next);
   });
 
   if (!workflow) return null;
+  const displayedPlan = workflow.proposalPlan ?? workflow.plan;
   const inspecting = collapsed ? null : inspectBody(t, workflow, inspect);
   const currentIndex = DEV_WORKFLOW_STAGES.indexOf(workflow.stage);
   const currentLabel = stageLabel(t, workflow.stage, compact);
@@ -235,31 +456,18 @@ export function DevWorkflowRail({
     current: currentIndex + 1,
     total: DEV_WORKFLOW_STAGES.length,
   });
-  let badge = "";
-  if (workflow.pendingPlan) {
-    badge = t("agentStream.workflow.planApprovalShort");
-  } else if (workflow.stage === "deploy") {
-    badge = t("agentStream.workflow.deployShort");
-  } else if (workflow.needsYou) {
-    badge = t("agentStream.workflow.waiting");
-  }
-  const accented = workflow.pendingPlan || workflow.needsYou || workflow.stage === "deploy";
-  const expandLabel = [progress, currentLabel, badge, t("agentStream.workflow.expand")]
-    .filter(Boolean)
-    .join(" · ");
-  let detailHint: string | null = null;
-  if (workflow.pendingPlan) {
-    detailHint = t("agentStream.workflow.planApprovalHint");
-  } else if (workflow.stage === "deploy") {
-    detailHint = t("agentStream.workflow.deployHint");
-  } else if (workflow.needsYou) {
-    detailHint = t("agentStream.workflow.needsYou");
-  }
+  const { badge, detailHint, accented, expandLabel } = workflowRailCopy(
+    t,
+    workflow,
+    progress,
+    currentLabel,
+  );
 
   if (collapsed) {
     return (
       <View style={styles.wrapMin} testID="dev-workflow-rail" dataSet={CHAT_COLUMN_RAIL_DATASET}>
         <PressHighlight
+          ref={toggleRef}
           onPress={toggleCollapsed}
           accessibilityRole="button"
           accessibilityLabel={expandLabel}
@@ -287,6 +495,7 @@ export function DevWorkflowRail({
       <View style={styles.head}>
         <Text style={styles.headTitle}>{t("agentStream.workflow.rail")}</Text>
         <PressHighlight
+          ref={toggleRef}
           onPress={toggleCollapsed}
           accessibilityRole="button"
           accessibilityLabel={t("agentStream.workflow.collapse")}
@@ -306,8 +515,11 @@ export function DevWorkflowRail({
         testID="dev-workflow-expanded"
       >
         <ScrollView
+          ref={railRef}
           horizontal
           nestedScrollEnabled
+          onLayout={handleRailLayout}
+          testID="dev-workflow-rail-scroll"
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.rail}
           accessibilityRole="tablist"
@@ -316,12 +528,14 @@ export function DevWorkflowRail({
           {DEV_WORKFLOW_STAGES.map((stage, index) => (
             <StageChip
               key={stage}
+              ref={stageRefSetters[stage]}
               index={index}
               stage={stage}
               compact={compact}
               state={stageState(stage, workflow.stage, workflow.skipped)}
               selected={inspect === stage}
               onInspect={inspectStage}
+              onLayout={handleStageLayout}
             />
           ))}
         </ScrollView>
@@ -343,10 +557,10 @@ export function DevWorkflowRail({
             <Text style={styles.inspectBody}>{inspecting}</Text>
           </View>
         ) : null}
-        {workflow.plan ? (
+        {displayedPlan ? (
           <PlanCard
             title={t("agentStream.workflow.pinnedPlan")}
-            text={workflow.plan}
+            text={displayedPlan}
             defaultExpanded={false}
             disableOuterSpacing
             testID="dev-workflow-pinned-plan"
@@ -357,23 +571,28 @@ export function DevWorkflowRail({
   );
 }
 
-function StageChip({
-  index,
-  stage,
-  compact,
-  state,
-  selected,
-  onInspect,
-}: {
+interface StageChipProps {
   index: number;
   stage: DevWorkflowStage;
   compact: boolean;
   state: "done" | "current" | "todo" | "skipped";
   selected: boolean;
   onInspect: (stage: DevWorkflowStage) => void;
-}) {
+  onLayout?: (stage: DevWorkflowStage, layout: { x: number; width: number }) => void;
+}
+
+const StageChip = forwardRef<View, StageChipProps>(function StageChip(
+  { index, stage, compact, state, selected, onInspect, onLayout },
+  ref,
+) {
   const { t } = useTranslation();
   const handlePress = useStableEvent(() => onInspect(stage));
+  const handleLayout = useStableEvent((event: LayoutChangeEvent) => {
+    onLayout?.(stage, {
+      x: event.nativeEvent.layout.x,
+      width: event.nativeEvent.layout.width,
+    });
+  });
   const accessibilityState = useMemo(() => ({ selected }), [selected]);
   const label = stageLabel(t, stage, compact);
   let accessibilityLabel = label;
@@ -389,6 +608,8 @@ function StageChip({
   }
   return (
     <PressHighlight
+      ref={ref}
+      onLayout={handleLayout}
       onPress={handlePress}
       accessibilityRole="tab"
       accessibilityLabel={accessibilityLabel}
@@ -415,7 +636,7 @@ function StageChip({
       </Text>
     </PressHighlight>
   );
-}
+});
 
 const styles = StyleSheet.create((theme) => ({
   wrap: {

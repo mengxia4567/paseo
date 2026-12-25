@@ -30,10 +30,13 @@ const collapsedKey = "@paseo:dev-workflow-collapsed:server:agent";
 const reviewWorkflow: DevWorkflowState = {
   stage: "review",
   plan: "只改脚本。",
+  proposalPlan: null,
   pendingPlan: false,
   needsYou: true,
   skipped: ["mockup"],
+  seen: ["requirements", "plan", "dispatch", "review"],
   notes: { review: "看清单。" },
+  cursor: { epoch: "epoch-1", seq: 12 },
 };
 
 describe("workflow memory", () => {
@@ -51,29 +54,60 @@ describe("workflow memory", () => {
     await expect(readWorkflowCollapsed("server", "agent")).resolves.toBe(true);
   });
 
-  it("restores a workflow only while its timeline rewind is unchanged", async () => {
-    await rememberWorkflow("server", "agent", reviewWorkflow, "epoch-1:5");
-    await expect(readRememberedWorkflow("server", "agent", "epoch-1:5")).resolves.toEqual(
+  it("restores a workflow only while its rewind and history epoch remain valid", async () => {
+    const history = { epoch: "epoch-1", rewindKey: "epoch-1:5" };
+    await rememberWorkflow("server", "agent", reviewWorkflow, history);
+    await expect(readRememberedWorkflow("server", "agent", history)).resolves.toEqual(
       reviewWorkflow,
     );
-    await expect(readRememberedWorkflow("server", "agent", "epoch-1:7")).resolves.toBeNull();
-    await rememberWorkflow("server", "agent", { ...reviewWorkflow, needsYou: false }, "epoch-1:7");
-    await expect(readRememberedWorkflow("server", "agent", "epoch-1:7")).resolves.toMatchObject({
-      needsYou: false,
-    });
-  });
-
-  it("does not keep a pending-only plan as a permanent snapshot", async () => {
+    await expect(
+      readRememberedWorkflow("server", "agent", { epoch: "epoch-1", rewindKey: "epoch-1:7" }),
+    ).resolves.toBeNull();
+    await expect(
+      readRememberedWorkflow("server", "agent", { epoch: "epoch-2", rewindKey: "epoch-1:5" }),
+    ).resolves.toBeNull();
+    await expect(
+      readRememberedWorkflow("server", "agent", { epoch: null, rewindKey: "epoch-1:5" }),
+    ).resolves.toEqual(reviewWorkflow);
     await rememberWorkflow(
       "server",
       "agent",
-      { ...reviewWorkflow, stage: "plan", plan: "待审批计划", pendingPlan: true },
-      null,
+      { ...reviewWorkflow, needsYou: false },
+      { epoch: "epoch-1", rewindKey: "epoch-1:7" },
     );
-    await expect(readRememberedWorkflow("server", "agent", null)).resolves.toMatchObject({
+    await expect(
+      readRememberedWorkflow("server", "agent", { epoch: "epoch-1", rewindKey: "epoch-1:7" }),
+    ).resolves.toMatchObject({ needsYou: false });
+  });
+
+  it("stores only the formal plan and never a pending proposal", async () => {
+    await rememberWorkflow(
+      "server",
+      "agent",
+      {
+        ...reviewWorkflow,
+        stage: "plan",
+        plan: "旧正式计划",
+        proposalPlan: "待审批提案",
+        pendingPlan: true,
+        needsYou: false,
+        seen: ["requirements", "plan"],
+        cursor: { epoch: "epoch-1", seq: 20 },
+      },
+      { epoch: "epoch-1", rewindKey: null },
+    );
+    await expect(
+      readRememberedWorkflow("server", "agent", { epoch: "epoch-1", rewindKey: null }),
+    ).resolves.toEqual({
       stage: "plan",
-      plan: null,
+      plan: "旧正式计划",
+      proposalPlan: null,
       pendingPlan: false,
+      needsYou: false,
+      skipped: ["mockup"],
+      seen: ["requirements", "plan"],
+      notes: reviewWorkflow.notes,
+      cursor: { epoch: "epoch-1", seq: 20 },
     });
   });
 
@@ -85,18 +119,24 @@ describe("workflow memory", () => {
         plan: 123,
         skipped: ["bogus", "mockup"],
         notes: { plan: "有效记录", bad: 42 },
+        cursor: { epoch: "epoch-1", seq: "bad" },
       }),
     );
-    await expect(readRememberedWorkflow("server", "agent", null)).resolves.toEqual({
+    await expect(
+      readRememberedWorkflow("server", "agent", { epoch: null, rewindKey: null }),
+    ).resolves.toEqual({
       stage: "plan",
       plan: null,
+      proposalPlan: null,
       pendingPlan: false,
       needsYou: true,
       skipped: ["mockup"],
+      seen: ["plan"],
       notes: { plan: "有效记录" },
+      cursor: null,
     });
     await forgetWorkflow("server", "agent");
-    await expect(readRememberedWorkflow("server", "agent", null)).resolves.toBeNull();
+    await expect(readRememberedWorkflow("server", "agent")).resolves.toBeNull();
   });
 
   it("keeps the UI usable when storage rejects", async () => {

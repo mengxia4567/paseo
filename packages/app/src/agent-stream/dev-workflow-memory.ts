@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   DEV_WORKFLOW_STAGES,
   workflowNeedsYou,
+  type DevWorkflowCursor,
   type DevWorkflowStage,
   type DevWorkflowState,
 } from "./dev-workflow";
@@ -9,12 +10,20 @@ import {
 const STORE_PREFIX = "@paseo:dev-workflow:";
 const COLLAPSED_PREFIX = "@paseo:dev-workflow-collapsed:";
 
+export interface WorkflowHistoryMark {
+  epoch?: string | null;
+  rewindKey?: string | null;
+}
+
 interface StoredWorkflow {
   stage: DevWorkflowStage;
   plan: string | null;
   needsYou?: boolean;
   skipped: DevWorkflowStage[];
+  seen?: DevWorkflowStage[];
   notes: Partial<Record<DevWorkflowStage, string>>;
+  cursor?: DevWorkflowCursor | null;
+  epoch?: string | null;
   rewindKey?: string | null;
 }
 
@@ -30,10 +39,41 @@ function isStage(value: unknown): value is DevWorkflowStage {
   return typeof value === "string" && (DEV_WORKFLOW_STAGES as readonly string[]).includes(value);
 }
 
+function uniqueStages(values: readonly DevWorkflowStage[]): DevWorkflowStage[] {
+  const stages = new Set(values);
+  return DEV_WORKFLOW_STAGES.filter((stage) => stages.has(stage));
+}
+
+function readCursor(value: unknown): DevWorkflowCursor | null {
+  if (!value || typeof value !== "object") return null;
+  const cursor = value as Partial<DevWorkflowCursor>;
+  if (typeof cursor.epoch !== "string" || typeof cursor.seq !== "number") return null;
+  return { epoch: cursor.epoch, seq: cursor.seq };
+}
+
+function readNotes(value: unknown): Partial<Record<DevWorkflowStage, string>> {
+  const notes: Partial<Record<DevWorkflowStage, string>> = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return notes;
+  for (const stage of DEV_WORKFLOW_STAGES) {
+    const note = (value as Record<string, unknown>)[stage];
+    if (typeof note === "string") notes[stage] = note;
+  }
+  return notes;
+}
+
+function readSeen(stored: StoredWorkflow, notes: Partial<Record<DevWorkflowStage, string>>) {
+  if (Array.isArray(stored.seen)) return uniqueStages(stored.seen.filter(isStage));
+  const fallback = new Set<DevWorkflowStage>([stored.stage]);
+  for (const stage of DEV_WORKFLOW_STAGES) {
+    if (notes[stage] !== undefined) fallback.add(stage);
+  }
+  return DEV_WORKFLOW_STAGES.filter((stage) => fallback.has(stage));
+}
+
 export async function readRememberedWorkflow(
   serverId: string,
   agentId: string,
-  rewindKey?: string | null,
+  history: WorkflowHistoryMark = {},
 ): Promise<DevWorkflowState | null> {
   let raw: string | null;
   try {
@@ -51,24 +91,31 @@ export async function readRememberedWorkflow(
   if (!parsed || typeof parsed !== "object") return null;
   const stored = parsed as StoredWorkflow;
   if (!isStage(stored.stage)) return null;
-  if (rewindKey !== undefined && (stored.rewindKey ?? null) !== rewindKey) return null;
-  const notes: Partial<Record<DevWorkflowStage, string>> = {};
-  if (stored.notes && typeof stored.notes === "object" && !Array.isArray(stored.notes)) {
-    for (const stage of DEV_WORKFLOW_STAGES) {
-      const value = (stored.notes as Record<string, unknown>)[stage];
-      if (typeof value === "string") notes[stage] = value;
-    }
+  if (history.rewindKey !== undefined && (stored.rewindKey ?? null) !== history.rewindKey) {
+    return null;
   }
+  if (
+    history.epoch != null &&
+    typeof stored.epoch === "string" &&
+    stored.epoch.length > 0 &&
+    stored.epoch !== history.epoch
+  ) {
+    return null;
+  }
+  const notes = readNotes(stored.notes);
   return {
     stage: stored.stage,
     plan: typeof stored.plan === "string" ? stored.plan : null,
+    proposalPlan: null,
     pendingPlan: false,
     needsYou:
       typeof stored.needsYou === "boolean"
         ? stored.needsYou
         : workflowNeedsYou(stored.stage, false),
-    skipped: Array.isArray(stored.skipped) ? stored.skipped.filter(isStage) : [],
+    skipped: Array.isArray(stored.skipped) ? uniqueStages(stored.skipped.filter(isStage)) : [],
+    seen: readSeen(stored, notes),
     notes,
+    cursor: readCursor(stored.cursor),
   };
 }
 
@@ -76,15 +123,18 @@ export async function rememberWorkflow(
   serverId: string,
   agentId: string,
   workflow: DevWorkflowState,
-  rewindKey: string | null = null,
+  history: WorkflowHistoryMark = {},
 ): Promise<void> {
   const stored: StoredWorkflow = {
     stage: workflow.stage,
-    plan: workflow.pendingPlan ? null : workflow.plan,
+    plan: workflow.plan,
     needsYou: workflow.needsYou,
     skipped: [...workflow.skipped],
+    seen: [...workflow.seen],
     notes: workflow.notes,
-    rewindKey,
+    cursor: workflow.cursor,
+    epoch: history.epoch ?? null,
+    rewindKey: history.rewindKey ?? null,
   };
   try {
     await AsyncStorage.setItem(storeKey(serverId, agentId), JSON.stringify(stored));
